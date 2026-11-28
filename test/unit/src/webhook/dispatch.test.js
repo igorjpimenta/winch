@@ -279,6 +279,39 @@ test("recover requeues offers beyond the cap, keeping the oldest", () => {
   assert.equal(store.admission.get(offers[3].id).status, "queued");
 });
 
+test("recover does not mint admissions under the caller's harness for another harness's work", () => {
+  const foreign = seedAssigned({ agent: "doppler-worker", harness: "opencode" });
+  observeEvent(foreign.row);
+
+  const result = recover(store, {
+    harness: "test",
+    mutate: true,
+    config: { ...store.config, dispatchHarnessMax: 4 },
+  });
+  assert.equal(result.start.length, 0, "another harness's task never reaches this consumer");
+  assert.equal(store.admission.queued("test").length, 0, "no admission is minted under the caller's harness");
+});
+
+test("recover withholds starts for items parked on a gate", () => {
+  const { task, row } = seedAssigned({ agent: "worker", harness: "test" });
+  observeEvent(row);
+  tick(store, { reachable: ["test"] });
+  store.task.update(task.id, { status: "blocked", actor: "system" });
+
+  const result = recover(store, { harness: "test", mutate: false });
+  assert.equal(result.start.length, 0, "blocked items are not offered to their own harness");
+});
+
+test("recover withholds queued admissions after reassignment", () => {
+  const { task, row } = seedAssigned({ agent: "worker", harness: "test" });
+  observeEvent(row);
+  store.task.assign({ id: task.id, agentId: "doppler-worker", harness: "opencode", actor: "test:atlas" });
+
+  const result = recover(store, { harness: "test", mutate: true });
+  assert.equal(result.start.length, 0, "the old harness's consumer is not woken");
+  assert.equal(store.admission.queued("test").length, 1, "the stale row is left unoffered");
+});
+
 test("register and recover endpoints are available on the server", async () => {
   receiver = await wakeReceiver();
   srv = await startDispatchServer({ store, port: 0, intervalMs: 20 });

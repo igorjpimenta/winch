@@ -121,6 +121,15 @@ function trimOffers(store, harness, at, config) {
   return { offered, keptOffers, activeHarness, activeGlobal, otherReserved };
 }
 
+// A start row wakes a consumer to work an item, so the admission's harness
+// must still be the item's assignee harness (reassignment leaves stale rows)
+// and the item must not be parked on a gate — otherwise a consumer keeps
+// waking for work its harness can never claim, or work a human now owns.
+function startEligible(store, itemId, harness) {
+  const item = store.task.get(itemId);
+  return Boolean(item) && item.assignee_harness === harness && item.status !== "blocked";
+}
+
 export function recover(store, { harness, consumerId = null, at = Date.now(), config = store.config, mutate = false } = {}) {
   if (mutate) store.admission.expire({
     at,
@@ -182,6 +191,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
   for (const live of keptOffers) {
     if (consumerId && live.active_consumer_id && live.active_consumer_id !== consumerId) continue;
     if (running.has(live.id)) continue;
+    if (!startEligible(store, live.item_id, harness)) continue;
     if (consumerId) {
       if (windowFree <= 0) continue;
       windowFree--;
@@ -214,6 +224,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
   ));
   if (mutate) for (const row of store.admission.queued(harness, at)) {
     if (free <= 0 || (consumerId && windowFree <= 0)) break;
+    if (!startEligible(store, row.item_id, harness)) continue;
     const next = store.admission.markOffered(row.id, at, {
       pickActive: (attemptNo) => pickConsumer(store, { ...row, attempt_no: attemptNo }),
       leaseMs: config.dispatchConsumerTtlMs,
@@ -246,6 +257,10 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
     if (free <= 0 || (consumerId && windowFree <= 0)) break;
     const agent = candidate.task.assignee_agent;
     if (!agent || isHuman(agent, candidate.task.assignee_harness)) continue;
+    // readyTasks applies its harness filter only when agentId is set, and
+    // recover passes harness alone — without this, another harness's ready
+    // task would be re-admitted under the caller's harness.
+    if (candidate.task.assignee_harness !== harness) continue;
     const busy = store.db.prepare(`
       SELECT 1 FROM admission_queue WHERE item_id=? AND harness=? AND ended_at IS NULL
     `).get(candidate.task.id, harness);
