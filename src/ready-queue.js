@@ -14,6 +14,7 @@
 //           then created_at ASC.
 
 import { depsResolved } from "./deps.js";
+import { HUMAN_AGENT, HUMAN_HARNESS } from "./reserved.js";
 
 function effectiveCaps(task, story) {
   if (Array.isArray(task.capabilities) && task.capabilities.length > 0) return task.capabilities;
@@ -33,7 +34,7 @@ function capMatch(required, offered) {
  * @param {{agentId?: string, harness?: string, capabilities?: string[], limit?: number}} opts
  */
 export function readyTasks(store, opts = {}) {
-  const { agentId, harness, capabilities, limit, ignoreCapabilities = false } = opts;
+  const { agentId, harness, capabilities, limit, ignoreCapabilities = false, includeHuman = false } = opts;
   const candidates = store.item.list({ kind: "task", status: "ready" });
   const ready = [];
   for (const task of candidates) {
@@ -42,11 +43,13 @@ export function readyTasks(store, opts = {}) {
     if (story.status !== "ready" && story.status !== "in_progress") continue;
     const epic = task.epic_id ? store.item.get(task.epic_id) : null;
     if (!epic) continue;
-    if (agentId) {
-      if (task.assignee_agent !== agentId) continue;
-      // Legacy assignments carry the wildcard harness; new ones name it.
-      if (harness && task.assignee_harness !== harness) continue;
-    }
+    // Human work is ready for a person, never for a dispatcher's wake list.
+    if (!includeHuman
+        && (task.assignee_agent === HUMAN_AGENT || task.assignee_harness === HUMAN_HARNESS)) continue;
+    if (agentId && task.assignee_agent !== agentId) continue;
+    // A named harness binds even without an agent: the caller asked for work
+    // this harness can run, and another harness's rows would eat its limit.
+    if (harness && task.assignee_harness !== harness) continue;
     const required = effectiveCaps(task, story);
     if (!ignoreCapabilities && !capMatch(required, capabilities)) continue;
     if (!depsResolved(store, task.id)) continue;

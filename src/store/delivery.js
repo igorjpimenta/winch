@@ -65,6 +65,15 @@ export function createDeliveryApi({ core }) {
       `).run(at, at, before).changes;
     },
 
+    // A hand-off left unsettled past its lease is not running: nobody will
+    // settle it, and leaving it 'delivered' makes the log claim live children.
+    settleOrphans({ before, at = now() } = {}) {
+      return db.prepare(`
+        UPDATE webhook_deliveries SET status='dead', settled_at=?, updated_at=?
+         WHERE status='delivered' AND settled_at IS NULL AND delivered_at < ?
+      `).run(at, at, before).changes;
+    },
+
     recordAttempt({ deliveryId, attemptNo, status, responseStatus = null, error = null, at = now() }) {
       db.prepare(`
         INSERT INTO webhook_delivery_attempts(delivery_id, attempt_no, status, response_status, error, created_at)
