@@ -463,6 +463,18 @@ test("offering a child moves the parent cursor to its childKey", () => {
 });
 
 
+test("a second pump over the same store refuses to start", async (t) => {
+  const first = await startDispatchServer({ store, port: 0, intervalMs: 60000 });
+  t.after(async () => { await first.close(); });
+  assert.throws(
+    () => startDispatchServer({ store, port: 0, intervalMs: 60000 }),
+    /another dispatch pump is serving this store/,
+  );
+  await first.close();
+  const again = await startDispatchServer({ store, port: 0, intervalMs: 60000 });
+  t.after(async () => { await again.close(); });
+});
+
 test("only the attempt owner is delivered", async (t) => {
   const owner = await wakeReceiver({ status: 202 });
   const other = await wakeReceiver({ status: 202 });
@@ -600,6 +612,22 @@ test("recover re-admits ready work for its own harness, capability tags included
   const result = recover(store, { harness: "test", consumerId: "a", at: Date.now(), mutate: true });
   assert.deepEqual(result.start.map((s) => s.itemId), [mine.task.id],
     "a capability-tagged task is dispatched and another harness's task is not");
+});
+
+test("a live wake for the item keeps the resume from spawning a second child", () => {
+  store.webhook.upsert({ topic: "dispatch", id: "a", harness: "test", instanceId: "a", url: "http://127.0.0.1:1/wake", bearer: "tok" });
+  const { task, row } = seedAssigned();
+  observeEvent(row);
+  const [offer] = tick(store, { reachable: ["test"] });
+  store.task.claim({ id: task.id, agentId: "worker", harness: "test", session: "s", consumerId: "a" });
+  store.delivery.markRunning({ admissionId: offer.id, attemptNo: offer.attempt_no ?? 1, consumerId: "a", at: Date.now() });
+
+  const during = recover(store, { harness: "test", consumerId: "a", at: Date.now(), mutate: true });
+  assert.equal(during.resume.length, 0, "the wake that is still running owns the attempt");
+
+  store.delivery.settle({ admissionId: offer.id, attemptNo: offer.attempt_no ?? 1, consumerId: "a", at: Date.now() });
+  const after = recover(store, { harness: "test", consumerId: "a", at: Date.now(), mutate: true });
+  assert.equal(after.resume.length, 1, "once the wake settles, the attempt is resumable again");
 });
 
 test("read-only recover does not mutate the queue", () => {
