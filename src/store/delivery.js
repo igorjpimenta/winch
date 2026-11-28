@@ -130,6 +130,14 @@ export function createDeliveryApi({ core }) {
     // Running = delivered, not yet settled, within the settle lease. The lease
     // is what frees the window when a receiver dies without settling; a live
     // child re-marks its row on every redundant wake, refreshing it.
+    liveItemIds({ after = 0 } = {}) {
+      return db.prepare(`
+        SELECT DISTINCT q.item_id FROM webhook_deliveries d
+          JOIN admission_queue q ON q.id=d.admission_id
+         WHERE d.status='delivered' AND d.settled_at IS NULL AND d.delivered_at >= ?
+      `).all(after).map((r) => r.item_id);
+    },
+
     runningCount(consumerId, { after = 0 } = {}) {
       return db.prepare(`
         SELECT COUNT(DISTINCT admission_id) AS n FROM webhook_deliveries
