@@ -47,6 +47,16 @@ export function createResumeApi({ core }) {
       return Boolean(db.prepare(`SELECT 1 FROM resume_deliveries WHERE ${where.join(" AND ")} LIMIT 1`).get(...args));
     },
 
+    prune({ at = now(), keepMs = 7 * 24 * 60 * 60 * 1000 } = {}) {
+      const stale = db.prepare(`
+        DELETE FROM resume_deliveries
+         WHERE (settled_at IS NULL
+                AND item_id NOT IN (SELECT item_id FROM item_state WHERE status='in_progress'))
+            OR handed_at < ?
+      `).run(at - keepMs).changes;
+      return stale;
+    },
+
     runningCount(consumerId, { after = 0 } = {}) {
       return db.prepare(`
         SELECT COUNT(DISTINCT item_id || '/' || attempt_key) AS n FROM resume_deliveries

@@ -29,7 +29,7 @@ export function tick(store, { config: override = null } = {}) {
   const swept = store.task.sweepExpired({});
   const resolved = store.task.resumeDependencyWaits({ at: nowTs });
   const waits = store.task.recordGateWaits({ now: nowTs });
-  const claimable = readyTasks(store, { limit: cfg.scanLimit }).map((r) => ({
+  const claimable = readyTasks(store, { limit: cfg.scanLimit, includeHuman: true }).map((r) => ({
     taskId: r.task.id,
     title: r.task.title,
     executionKind: r.task.execution_kind,

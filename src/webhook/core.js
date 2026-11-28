@@ -205,6 +205,8 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
     }
   }
 
+  if (mutate) store.resume.prune({ at });
+
   const start = [];
   for (const live of keptOffers) {
     if (consumerId && live.active_consumer_id && live.active_consumer_id !== consumerId) continue;
@@ -269,7 +271,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
   // A ready task whose last admission expired is otherwise dormant: only a new
   // item event would enqueue it again. Recovery is the restart path, so it
   // re-admits ready assigned work for this harness within the same caps.
-  if (mutate) for (const candidate of readyTasks(store, { harness, limit: free + 1 })) {
+  if (mutate) for (const candidate of readyTasks(store, { harness, ignoreCapabilities: true, limit: free + 1 })) {
     if (free <= 0 || (consumerId && windowFree <= 0)) break;
     const agent = candidate.task.assignee_agent;
     if (!agent || isHuman(agent, candidate.task.assignee_harness)) continue;

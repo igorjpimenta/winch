@@ -195,6 +195,7 @@ export async function deliverDue(store, { config = store.config, logger = null, 
   promoteStranded(store, { at, config });
   const leaseMs = config.dispatchDeliveryLeaseMs ?? 300000;
   store.delivery.releaseStale({ before: at - leaseMs, at });
+  store.delivery.settleOrphans({ before: at - leaseMs, at });
   const due = store.delivery.claimDue({ at, limit: 200, admissionId });
   const results = [];
   for (const delivery of due) {
