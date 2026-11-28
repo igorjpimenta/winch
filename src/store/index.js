@@ -97,6 +97,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   }
 
   const store = {
+    dbPath: finalPath,
     db,
     orm,
     path: finalPath,

@@ -185,6 +185,9 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
   const settleAfter = at - (config.dispatchDeliveryLeaseMs ?? 300000);
   const wakeMax = config.dispatchWakeMax ?? 8;
   const running = store.delivery.runningAdmissionIds({ consumerId, after: settleAfter });
+  const liveItems = new Set(
+    store.delivery.liveItemIds({ after: settleAfter }),
+  );
   const runningForConsumer = consumerId
     ? store.delivery.runningCount(consumerId, { after: settleAfter })
       + store.resume.runningCount(consumerId, { after: settleAfter })
@@ -196,6 +199,9 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
   // spawn another child for the same in_progress attempt.
   const resume = [];
   for (const row of resumeAll) {
+    // A live wake for the item already spawned its child; a resume now would
+    // spawn a second one under a different dedupe key on the receiver.
+    if (liveItems.has(row.task.id)) continue;
     const rowConsumer = row.consumerId ?? consumerId;
     if (store.resume.isRunning(row.task.id, { attemptKey: row.attemptKey, consumerId: rowConsumer, after: settleAfter })) continue;
     if (consumerId) {

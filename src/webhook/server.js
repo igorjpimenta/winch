@@ -2,7 +2,9 @@
 // Executors register here and winch POSTs webhook wakes from here; webhook
 // delivery is the main event driver.
 
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { observe, recover, tick as dispatchTick } from "./core.js";
 import { deliverDue, deliverWake } from "./delivery.js";
 import { StaleRegistrationError } from "../store/webhook.js";
@@ -33,7 +35,31 @@ function normalizeUsage(raw) {
   return out;
 }
 
-export function startDispatchServer({ store, port = null, host = "127.0.0.1", intervalMs = null, logger } = {}) {
+// Two pumps over one store double every hand-off: each marks the attempt
+// running and posts its own wake, and a start wake and a resume wake carry
+// different dedupe keys on the receiver, so both spawn a child. The lock makes
+// a second pump a startup error instead of a silent duplicate.
+function claimServeLock(store, lockPath) {
+  const payload = JSON.stringify({ pid: process.pid, startedAt: Date.now() });
+  try {
+    fs.writeFileSync(lockPath, payload, { flag: "wx" });
+    return { path: lockPath, release: () => { try { fs.unlinkSync(lockPath); } catch {} } };
+  } catch (err) {
+    if (err?.code !== "EEXIST") throw err;
+  }
+  let held = null;
+  try { held = JSON.parse(fs.readFileSync(lockPath, "utf8")); } catch {}
+  const pid = Number(held?.pid);
+  if (Number.isInteger(pid) && pid > 0) {
+    let alive = true;
+    try { process.kill(pid, 0); } catch (err) { alive = err?.code === "EPERM"; }
+    if (alive) throw new Error(`winch: another dispatch pump is serving this store (pid ${pid}); stop it first`);
+  }
+  fs.writeFileSync(lockPath, payload);
+  return { path: lockPath, release: () => { try { fs.unlinkSync(lockPath); } catch {} } };
+}
+
+export function startDispatchServer({ store, port = null, host = "127.0.0.1", intervalMs = null, logger, lockPath = null } = {}) {
   const cfg = store.config ?? {};
   const listenPort = port ?? cfg.dispatchPort ?? DEFAULT_DISPATCH_PORT;
   const pollMs = intervalMs ?? cfg.dispatchIntervalMs ?? 1000;
@@ -47,6 +73,8 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
   }
   let closing = false;
   let pumping = false;
+  const lockFile = lockPath ?? path.join(path.dirname(store.dbPath ?? "."), "serve.lock");
+  const serveLock = claimServeLock(store, lockFile);
 
   const pruneConsumers = () => {
     try { store.webhook.prune({ topic: "dispatch", before: Date.now() - consumerTtlMs }); } catch {}
@@ -268,7 +296,7 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
             closing = true;
             clearInterval(timer);
             if (sweeper) clearInterval(sweeper);
-            server.close(() => res());
+            server.close(() => { serveLock.release(); res(); });
           }),
       });
     });
