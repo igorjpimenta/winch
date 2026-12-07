@@ -50,6 +50,15 @@ localhost-only unless `--host` says otherwise:
 It also sweeps expired managed leases on `WINCH_DISPATCH_SWEEP_MS`. Disabled
 rows are retained for audit; manual rows are never swept.
 
+One pump serves a store. The server takes an exclusive `serve.lock` beside the
+database and refuses to start while a live pid holds it:
+
+    winch: another dispatch pump is serving this store (pid 47389); stop it first
+
+A lock left by a dead process is replaced on the next start. Two pumps are not
+merely wasteful: each hands off the same attempt, and the receiver sees a start
+wake and a resume wake with different dedupe keys, so both spawn a child.
+
 Management endpoints accept `Authorization: Bearer $WINCH_DISPATCH_TOKEN` when
 that variable is set. A non-loopback `--host` refuses to start without it.
 

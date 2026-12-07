@@ -104,8 +104,15 @@ export function createAdmissionApi({ core }) {
       "SELECT COALESCE(MAX(attempt_no),0)+1 AS n FROM admission_attempts WHERE admission_id=?"
     ).get(id).n;
     const active = activeConsumerId ?? (typeof pickActive === "function" ? pickActive(attemptNo) : null);
-    db.prepare("INSERT INTO admission_attempts(admission_id, attempt_no, offered_at, active_consumer_id, lease_until) VALUES (?, ?, ?, ?, ?)")
-      .run(id, attemptNo, at, active, leaseMs == null ? null : at + leaseMs);
+    // Two writers can offer the same queued row at once (a probe racing the
+    // pump). The live-attempt index makes the loser a no-op instead of a
+    // constraint error that aborts the whole reconcile cycle.
+    const inserted = db.prepare(`
+      INSERT INTO admission_attempts(admission_id, attempt_no, offered_at, active_consumer_id, lease_until)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(admission_id) WHERE ended_at IS NULL DO NOTHING
+    `).run(id, attemptNo, at, active, leaseMs == null ? null : at + leaseMs);
+    if (inserted.changes === 0) return null;
     const r = db.prepare("UPDATE admission_queue SET status='offered' WHERE id=? AND status='queued' AND ended_at IS NULL")
       .run(id);
     if (r.changes === 0) {

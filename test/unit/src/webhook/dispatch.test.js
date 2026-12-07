@@ -496,6 +496,17 @@ test("offering a child moves the parent cursor to its childKey", () => {
 });
 
 
+test("a second writer offering the same row does not abort the cycle", () => {
+  const { task, row } = seedAssigned();
+  observeEvent(row);
+  const queued = store.admission.queued("test")[0];
+  assert.ok(queued, "the event admitted the task");
+  store.db.prepare("INSERT INTO admission_attempts(admission_id, attempt_no, offered_at) VALUES (?, 1, ?)").run(queued.id, Date.now());
+  assert.equal(store.admission.markOffered(queued.id, Date.now()), null,
+    "the loser of the race is a no-op, not a constraint error");
+  assert.equal(store.admission.get(queued.id).status, "queued", "the row stays queued for the winner");
+});
+
 test("a second pump over the same store refuses to start", async (t) => {
   const first = await startDispatchServer({ store, port: 0, intervalMs: 60000 });
   t.after(async () => { await first.close(); });
