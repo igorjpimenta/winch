@@ -1,7 +1,7 @@
 import { createWinchHooks } from "./hooks.js";
 import { stampWinchEvent } from "./identity.js";
 import { startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
-import { carriesItemId, isFinalAssistant, remember, reportAssistantUsage } from "./usage.js";
+import { carriesItemId, infoFromStepEnded, isFinalAssistant, remember, reportAssistantUsage } from "./usage.js";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os, { hostname } from "node:os";
@@ -206,13 +206,28 @@ export default {
     });
     if (typeof ctx.event?.subscribe === "function") {
       const controller = new AbortController();
+      // V2 has no message.* events: the host validates subscription types and
+      // silently ignores unknown ones. session.step.ended is the per-step
+      // finish frame and carries the same tokens/cost snapshot the V1
+      // message.info did, minus the model ref — fetched once per session.
+      const models = new Map();
       void (async () => {
         try {
-          for await (const event of ctx.event.subscribe({ types: ["message.updated"], signal: controller.signal })) {
-            if (event?.type !== "message.updated") continue;
-            const info = event.properties?.info;
-            if (!engaged.has(info?.sessionID) || !isFinalAssistant(info) || !remember(reported, info.id)) continue;
-            const agent = agents.get(info?.sessionID) ?? info?.agent ?? process.env.WINCH_AGENT ?? null;
+          for await (const event of ctx.event.subscribe({ types: ["session.step.ended"], signal: controller.signal })) {
+            if (event?.type !== "session.step.ended") continue;
+            const data = event.data ?? {};
+            if (!data.sessionID || !engaged.has(data.sessionID)) continue;
+            let model = models.get(data.sessionID);
+            if (model === undefined) {
+              try {
+                const session = await ctx.session.get({ sessionID: data.sessionID });
+                model = session?.model ?? null;
+              } catch { model = null; }
+              models.set(data.sessionID, model);
+            }
+            const info = infoFromStepEnded(data, model);
+            if (!isFinalAssistant(info) || !remember(reported, info.id)) continue;
+            const agent = agents.get(data.sessionID) ?? process.env.WINCH_AGENT ?? null;
             reportAssistantUsage({ info, harness, agent, logger: console });
           }
         } catch { /* subscription closed */ }

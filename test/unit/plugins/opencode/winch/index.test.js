@@ -126,3 +126,61 @@ test("a winch call without an item id does not arm reporting", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("v2 setup reports usage from session.step.ended, not message.updated", async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => { calls.push({ url, opts }); return { ok: true }; };
+  try {
+    const mod = await import("../../../../../plugins/opencode/winch/index.js");
+    // A stub host: the subscription yields one v2 step event for a session
+    // stamped by the tool hook, and none for an unstamped one. The agent is
+    // learned the way setup learns it — from the context hook — and the
+    // model ref comes from the session, which the adapter fetches once.
+    let stampInput = null;
+    let contextHook = null;
+    const ctx = {
+      options: {},
+      session: {
+        hook: async (name, cb) => { if (name === "context") contextHook = cb; },
+        get: async ({ sessionID }) => {
+          assert.equal(sessionID, "ses_v2");
+          return { model: { providerID: "acme", id: "reasoner" } };
+        },
+      },
+      tool: {
+        hook: async (_name, cb) => { stampInput = cb; },
+      },
+      event: {
+        subscribe: async function* ({ types, signal }) {
+          assert.deepEqual(types, ["session.step.ended"]);
+          yield { type: "session.step.ended", data: {
+            sessionID: "ses_v2", assistantMessageID: "msg_v2", finish: "stop",
+            tokens: { input: 10, output: 5, cache: { read: 3, write: 0 } }, cost: 0.2,
+          } };
+          yield { type: "session.step.ended", data: {
+            sessionID: "ses_v2", assistantMessageID: "msg_v2", finish: "stop",
+            tokens: { input: 10, output: 5, cache: { read: 3, write: 0 } }, cost: 0.2,
+          } };
+          yield { type: "session.step.ended", data: {
+            sessionID: "ses_stranger", assistantMessageID: "msg_x", finish: "stop",
+            tokens: { input: 9, output: 1, cache: { read: 0, write: 0 } }, cost: 0.1,
+          } };
+        },
+      },
+    };
+    const dispose = await mod.default.setup(ctx);
+    assert.equal(typeof dispose, "function", "setup returns the cleanup");
+    await contextHook({ sessionID: "ses_v2", agent: "build" });
+    await stampInput({ tool: "winch__backlog_claim", sessionID: "ses_v2", input: { taskId: "TASK-1" } }, { args: {} });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(calls.length, 1, "one report per message id");
+    const body = JSON.parse(calls[0].opts.body);
+    assert.equal(body.sessionKey, "opencode:build:ses_v2");
+    assert.equal(body.usage.model, "acme/reasoner", "model resolved from the session");
+    assert.equal(body.usage.cacheRead, 3);
+    dispose();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
