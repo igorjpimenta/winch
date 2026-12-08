@@ -953,3 +953,87 @@ test("a settle notification on the server frees the running window", async () =>
   const next = await deliverWake(store, offers[1], { config, at: Date.now() + 1100 });
   assert.equal(next.ok, true, "the settled window admits the waiting wake");
 });
+
+// The dispatch loop under load: a burst, a lost child and the lease — the
+// sequencing the live queue is checked against. These need their own store:
+// the shared fixture expires offers in 50 ms, which would fight the clock the
+// assertions move.
+const SOAK_LEASE_MS = 300000;
+
+function soakStore(config, name = "soak.sqlite") {
+  store.close();
+  store = createStore({ dbPath: path.join(dir, name), config });
+  store.webhook.upsert({ topic: "dispatch", id: "a", harness: "test", instanceId: "a", url: "http://127.0.0.1:9/wake", bearer: "tok" });
+}
+
+function soakReady(count) {
+  const epic = store.epic.create({ title: "E", status: "in_progress" });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const tasks = [];
+  for (let i = 0; i < count; i++) {
+    const task = store.task.create({ storyId: story.id, title: `T${i}` });
+    store.task.assign({ id: task.id, agentId: "worker", harness: "test", actor: "test" });
+    store.task.update(task.id, { status: "ready", actor: "test" });
+    tasks.push(task);
+  }
+  return tasks;
+}
+
+function liveAdmissionsPerItem() {
+  return store.db.prepare(`
+    SELECT item_id, COUNT(*) AS n FROM admission_queue
+     WHERE ended_at IS NULL GROUP BY item_id HAVING n > 1
+  `).all();
+}
+
+function claimFor(start) {
+  store.task.claim({ id: start.itemId, agentId: "worker", harness: "test", session: `s-${start.itemId}`, consumerId: "a" });
+}
+
+test("a burst is handed once, a lost child resumes once, and the lease frees it again", () => {
+  soakStore({
+    dispatchWakeMax: 8,
+    dispatchHarnessMax: 8,
+    dispatchGlobalMax: 16,
+    dispatchOfferMs: 120000,
+    dispatchOfferBackoffMs: 1000,
+    dispatchOfferMaxBackoffMs: 2000,
+    dispatchOfferMaxAttempts: 3,
+    dispatchDeliveryLeaseMs: SOAK_LEASE_MS,
+  });
+  soakReady(8);
+  const t0 = Date.now();
+
+  const burst = recover(store, { harness: "test", consumerId: "a", at: t0, mutate: true });
+  assert.equal(burst.start.length, 8, "every slot is filled by the burst");
+  assert.equal(new Set(burst.start.map((s) => s.itemId)).size, 8, "one hand-off per item");
+  assert.deepEqual(liveAdmissionsPerItem(), [], "no item carries two live admissions");
+
+  const again = recover(store, { harness: "test", consumerId: "a", at: t0 + 1000, mutate: true });
+  assert.equal(again.start.length, 0, "a handed item is not handed twice");
+
+  for (const start of burst.start) claimFor(start);
+
+  const lost = burst.start[0];
+  store.delivery.settle({ admissionId: lost.admissionId, attemptNo: lost.attemptNo, consumerId: "a", at: t0 + 2000 });
+  const resumed = recover(store, { harness: "test", consumerId: "a", at: t0 + 3000, mutate: true });
+  assert.deepEqual(resumed.resume.map((r) => r.task.id), [lost.itemId], "only the dead child's attempt is resumed");
+
+  const duplicate = recover(store, { harness: "test", consumerId: "a", at: t0 + 4000, mutate: true });
+  assert.equal(duplicate.resume.length, 0, "a resumed attempt is not resumed again inside the lease");
+
+  const afterLease = recover(store, { harness: "test", consumerId: "a", at: t0 + SOAK_LEASE_MS + 10000, mutate: true });
+  assert.equal(afterLease.resume.length, 8, "every attempt whose child never settled is resumable after the lease");
+  assert.equal(new Set(afterLease.resume.map((r) => r.task.id)).size, 8, "each attempt once");
+});
+
+test("the wake window caps a burst instead of the queue draining in one pass", () => {
+  soakStore({ dispatchWakeMax: 2, dispatchHarnessMax: 8, dispatchGlobalMax: 16, dispatchOfferMs: 120000 }, "window.sqlite");
+  soakReady(3);
+  const at = Date.now();
+  const first = recover(store, { harness: "test", consumerId: "a", at, mutate: true });
+  assert.equal(first.start.length, 2, "only the window's worth is handed");
+  assert.equal(first.free, 6, "the cap is the window, not the queue");
+  const second = recover(store, { harness: "test", consumerId: "a", at: at + 1000, mutate: true });
+  assert.equal(second.start.length, 0, "the closed window holds the third");
+});
