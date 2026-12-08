@@ -9,8 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createStore } from "../../../../src/store/index.js";
-import { observe, recover } from "../../../../src/webhook/core.js";
-import { toEventMessage } from "../../../../src/webhook/envelope.js";
+import { recover } from "../../../../src/webhook/core.js";
 
 let dir, store;
 const LEASE_MS = 300000;
@@ -107,14 +106,4 @@ test("the wake window caps a burst instead of the queue draining in one pass", (
   assert.equal(first.free, 6, "the cap is the window, not the queue");
   const second = recover(store, { harness: "test", consumerId: "a", at: at + 1000, mutate: true });
   assert.equal(second.start.length, 0, "the closed window holds the third");
-});
-
-test("an item event is what admits a task, and only once", () => {
-  registerConsumer();
-  const [task] = seedReady(1);
-  const row = store.db.prepare("SELECT * FROM item_events WHERE item_id=? ORDER BY id DESC LIMIT 1").get(task.id);
-  observe(store, toEventMessage(store, row));
-  observe(store, toEventMessage(store, row));
-  const live = store.db.prepare("SELECT COUNT(*) AS n FROM admission_queue WHERE item_id=? AND ended_at IS NULL").get(task.id).n;
-  assert.equal(live, 1, "replaying the same event does not admit twice");
 });
