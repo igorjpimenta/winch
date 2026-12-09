@@ -58,8 +58,8 @@ test("serve --mcp rejects unknown transports", () => {
   assert.match(r.stderr, /must be stdio or http/);
 });
 
-test("serve --ws is no longer a flag", () => {
-  const r = run("serve", "--ws");
+test("serve rejects an unknown flag", () => {
+  const r = run("serve", "--nope");
   assert.equal(r.status, 2);
   assert.match(r.stderr, /usage: winch serve/);
 });
