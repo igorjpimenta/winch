@@ -43,7 +43,7 @@ function loadConfig(values) {
 
 const USAGE = `usage: winch <command>
 
-  serve --mcp stdio|http [--port N] [--host H]
+  serve --mcp stdio|http [--port N] [--host H] [--config JSON|PATH]
                                       serve the backlog tools over MCP stdio or Streamable HTTP
                                       (stdio harness from WINCH_HARNESS env only; agent+session stamped per call)
   watch                                  one watcher tick (JSON manifest on stdout)
@@ -53,7 +53,7 @@ const USAGE = `usage: winch <command>
   resolve <taskId> [--note N]            human closes a HITL child; frees parked parents
   release-epic --epic <id> [--task ID] [--version V] [--base B]
   merge-detect [--dry-run]               apply merged/closed PR outcomes
-  webhook serve [--port N] [--host H]     serve dispatch registration, recovery and the wake pump
+  webhook serve [--port N] [--host H] [--config JSON|PATH]  serve dispatch registration, recovery and the wake pump
   webhook bearer                           generate a dispatch bearer
   webhook register --topic T [--harness H] [--executor E] --url U [--id I] [--bearer B] [--timeout-ms N]
                                            register or replace a webhook subscription
