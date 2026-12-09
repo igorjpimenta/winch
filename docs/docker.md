@@ -24,6 +24,9 @@ its port, and set the management token because the bind is not loopback:
 
 Use one dispatch process per database; it owns retries, offer expiry, and
 handing an attempt to another consumer. Keep the MCP and dispatch containers on the same SQLite
-volume, and do not run two dispatch replicas against it. Set the same
+volume, and do not run two dispatch replicas against it: the second takes the
+`serve.lock` conflict and exits, so under `--restart unless-stopped` it loops
+on `another dispatch pump is serving this store`. A lock left by a killed
+container is replaced on the next start. Set the same
 `WINCH_DISPATCH_URL` and `WINCH_DISPATCH_TOKEN` on the MCP/CLI side so enqueue
 notifications reach this server.
