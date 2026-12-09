@@ -1,9 +1,10 @@
 // usage.js — report per-turn LLM usage to winch's dispatch server.
 //
-// OpenCode emits `message.updated` on its event bus; an assistant message with
-// `finish` (or a completed timestamp) is final and carries the accumulated
-// `cost` and the last step's token snapshot. Posting is fire-and-forget and
-// idempotent per message id (the server dedups on turnRef).
+// Legacy hosts emit `message.updated` and this module reads the message's own
+// info shape. The current host has no message.* events; index.js maps
+// `session.step.ended` into that same info shape before calling in here.
+// Posting is fire-and-forget and idempotent per message id (the server dedups
+// on turnRef).
 
 import { DEFAULT_DISPATCH_URL } from "./dispatch.js";
 
@@ -22,6 +23,24 @@ function hasNumbers(usage) {
 // same message id appears earlier in `message.updated` without usage totals.
 export function isFinalAssistant(info) {
   return !!info && info.role === "assistant" && (info.finish != null || info.time?.completed != null);
+}
+
+// session.step.ended data -> the assistant-message info shape a legacy
+// `message.updated` carried, so both hosts share one reporting path. The
+// model ref is not on the current event (the step carries no provider/model
+// fields); callers resolve it once per session from the session itself.
+export function infoFromStepEnded(data, model = null) {
+  if (!data) return null;
+  return {
+    sessionID: data.sessionID ?? null,
+    id: data.assistantMessageID ?? null,
+    role: "assistant",
+    finish: data.finish ?? null,
+    tokens: data.tokens ?? null,
+    cost: data.cost,
+    providerID: model?.providerID ?? null,
+    modelID: model?.id ?? null,
+  };
 }
 
 // AssistantMessage -> { agent, session, usage, turnRef } | null
