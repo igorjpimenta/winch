@@ -20,8 +20,8 @@ export function stampWinchIdentity(input, output, { agent = null, consumerId = n
   return true;
 }
 
-// V2: the tool hook hands one mutable event instead of (input, output). Same
-// rule — the pair is stamped unconditionally.
+// Current host: the tool hook hands one mutable event instead of (input,
+// output). Same rule — the pair is stamped unconditionally.
 export function stampWinchEvent(event, agent, consumerId = null, instanceId = null) {
   if (!isWinchTool(event?.tool)) return false;
   const input = event.input && typeof event.input === "object" ? event.input : {};

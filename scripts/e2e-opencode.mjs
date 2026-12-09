@@ -4,7 +4,7 @@
 // and a live server, so it is a check a person runs deliberately.
 //
 //   node scripts/e2e-opencode.mjs
-//   node scripts/e2e-opencode.mjs --harness opencode2 --reload
+//   node scripts/e2e-opencode.mjs --reload
 //
 // The model is whichever the harness instance resolves for itself — the
 // script never names one, so a run exercises the agent's own configuration.
@@ -12,7 +12,7 @@
 // The claim under test is the one the plugin exists for: a winch call made by a
 // session reaches the server with the session's own agent and session stamped,
 // and the model's copy of those fields never survives. `--reload` adds one more:
-// that a v2 server started without the MCP entry picks it up on a later turn of
+// that a server started without the MCP entry picks it up on a later turn of
 // the same session.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -26,19 +26,7 @@ import { createStore } from "../src/store/index.js";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TIMEOUT_MS = Number(process.env.WINCH_E2E_TIMEOUT_MS ?? 240_000);
 const args = process.argv.slice(2);
-const harness = args.includes("--harness")
-  ? args[args.indexOf("--harness") + 1]
-  : "opencode";
 const reload = args.includes("--reload");
-
-if (harness !== "opencode" && harness !== "opencode2") {
-  console.error(`e2e-opencode: --harness must be opencode or opencode2, got ${JSON.stringify(harness)}`);
-  process.exit(2);
-}
-if (reload && harness !== "opencode2") {
-  console.error("e2e-opencode: --reload describes the v2 config reload; use --harness opencode2.");
-  process.exit(2);
-}
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "winch-e2e-"));
 // XDG roots are parents; the harness appends its own "opencode" directory.
@@ -94,13 +82,7 @@ function writeConfig({ port, withMcp }) {
     mcp: withMcp ? { winch: mcpEntry(port) } : {},
     permission: { bash: { "*": "allow" }, shell: { "*": "allow" } },
   };
-  if (harness === "opencode") {
-    config.plugin = [
-      new URL("file://" + path.join(ROOT, "plugins", "opencode", "winch", "index.js")).href,
-    ];
-  } else {
-    config.plugins = [path.join(ROOT, "plugins", "opencode", "winch")];
-  }
+  config.plugins = [path.join(ROOT, "plugins", "opencode", "winch")];
   fs.writeFileSync(path.join(cfgDir, "opencode.json"), `${JSON.stringify(config, null, 2)}\n`);
 }
 
@@ -139,10 +121,11 @@ async function waitForServer(port) {
 }
 
 function runHarness(prompt, { continueSession }) {
-  const bin = harness === "opencode" ? "opencode" : "opencode2";
-  const argv = ["run", "--auto"];
+  const bin = "opencode";
+  // A private server keeps the run off the user's background service, which
+  // would otherwise read the real config instead of the scratch roots.
+  const argv = ["run", "--auto", "--standalone"];
   if (continueSession) argv.push("--continue");
-  if (harness === "opencode2") argv.push("--standalone");
   argv.push(prompt);
 
   return new Promise((resolve, reject) => {
@@ -230,7 +213,7 @@ try {
   }
 
   console.log("ok: winch roundtrip");
-  console.log(`  harness: ${harness}${reload ? " (config reload between turns)" : ""}`);
+  console.log(`  harness: opencode${reload ? " (config reload between turns)" : ""}`);
   console.log(`  agent/session: ${/winch: backlog_get from (opencode:[^:\s]+:ses_\S+)/.exec(serverLog)?.[1] ?? "(see log)"}`);
   cleanup();
 } catch (err) {

@@ -224,8 +224,8 @@ MCP tool call. It needs the winch MCP server configured and `WINCH_AGENT` when
 the session agent cannot be captured.
 
 OpenCode reads config from `opencode.json(c)` (project root or `.opencode/`,
-global at `~/.config/opencode/`). V1 configs normalize into V2, but write V2
-canonical form for new setup:
+global at `~/.config/opencode/`). Legacy v1 configs normalize into the current
+form; write the current form for new setup:
 
     {
       "$schema": "https://opencode.ai/config.json",
