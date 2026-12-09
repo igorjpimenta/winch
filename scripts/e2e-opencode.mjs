@@ -41,11 +41,14 @@ if (reload && harness !== "opencode2") {
 }
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "winch-e2e-"));
-const dataDir = path.join(root, "data");
-const stateDir = path.join(root, "state");
+// XDG roots are parents; the harness appends its own "opencode" directory.
+const cfgHome = path.join(root, "cfg");
+const dataHome = path.join(root, "data");
+const stateHome = path.join(root, "state");
+const cfgDir = path.join(cfgHome, "opencode");
+const dataDir = path.join(dataHome, "opencode");
 const project = path.join(root, "project");
-const cfgDir = path.join(root, "cfg", "opencode");
-for (const dir of [cfgDir, dataDir, stateDir, project]) fs.mkdirSync(dir, { recursive: true });
+for (const dir of [cfgDir, dataDir, stateHome, project]) fs.mkdirSync(dir, { recursive: true });
 
 // Credentials are the one thing a scratch data directory cannot invent. Copy
 // the user's auth file when present; a missing one fails at the model call with
@@ -145,7 +148,15 @@ function runHarness(prompt, { continueSession }) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, argv, {
       cwd: project,
-      env: { ...process.env, XDG_CONFIG_HOME: path.join(root, "cfg") },
+      // All three roots must point into the scratch tree. Without the data
+      // and state ones the harness reads the real ~/.local/share/opencode,
+      // so the copied auth is dead and the run writes into live state.
+      env: {
+        ...process.env,
+        XDG_CONFIG_HOME: cfgHome,
+        XDG_DATA_HOME: dataHome,
+        XDG_STATE_HOME: stateHome,
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
