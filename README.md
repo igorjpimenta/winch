@@ -168,8 +168,9 @@ notify; a non-loopback bind refuses without it. See
 `attemptId`, `leaseEpoch`, and `ownerInstance`, so a restarted harness resumes
 that attempt instead of re-claiming it. The winner is recorded on the work
 attempt; only that consumer gets the resume, and a claim that never named a
-consumer is not fanned out. Standby consumers do
-not resume the same attempt. Its first call is `backlog_update` with the
+consumer is not handed out at all. A resume is handed once per attempt per
+consumer until the receiver settles it or the delivery lease expires. Its
+first call is `backlog_update` with the
 returned `attemptId` and `leaseEpoch`; a stale attempt or epoch gets
 `stale_claim`. Expired leases return work to `ready` through the normal sweep.
 

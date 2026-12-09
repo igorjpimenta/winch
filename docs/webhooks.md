@@ -251,8 +251,9 @@ epic creator), and `epic.completed` (to the epic creator).
   `pending` for retry); the admission row becomes `active` when the item is
   claimed and closes when the item closes.
 - A failed delivery, an expired offer, or a wake that is never claimed
-  requeues with exponential backoff. The relay claims rows with a delivery
-  lease, so two servers cannot send the same row concurrently. Offer TTL,
+  requeues with exponential backoff. The pump claims each row with a delivery
+  lease, so a retry never overlaps an in-flight send; one pump serves a store
+  (see [Serving](#serving)). Offer TTL,
   delivery backoff, attempts, per-harness cap and global cap are in
   [Configuration](configuration.md).
 
