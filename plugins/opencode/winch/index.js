@@ -173,14 +173,15 @@ function start({ cfg = {}, harness, logger }) {
   return dispatch;
 }
 
-// One package, two hosts: V1 calls server() and gets the object hooks; V2
-// reads id/setup() and gets the domain hooks. Both stamp the same identity pair.
+// One package, two hosts: legacy v1 calls server() and gets the object hooks;
+// the current host reads id/setup() and gets the domain hooks. Both stamp the
+// same identity pair.
 export default {
   id: "winch-opencode",
   async setup(ctx) {
     // SessionContext (the "context" hook event) carries both sessionID and
-    // the session's agent; session.get() in this beta returns a projection
-    // without agent, so the request hook is the reliable source.
+    // the session's agent; session.get() returns a projection without the
+    // agent, so the request hook is the reliable source.
     const cfg = ctx.options ?? {};
     const harness = cfg.winchHarness ?? process.env.WINCH_HARNESS ?? "opencode";
     const consumerId = consumerIdFor(harness, cfg);

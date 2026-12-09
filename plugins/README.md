@@ -164,8 +164,9 @@ slots (`src/mcp.js`) and reads them as a whole pair (`src/identity.js`); the
 companion stamps them unconditionally, so a model-supplied pair never
 survives.
 
-`@igorjpimenta/winch-opencode` is that companion, and it is dual-entry: V1
-opencode calls `server()` (object hooks), V2 calls `setup()` — which learns
+`@igorjpimenta/winch-opencode` is that companion, and it is dual-entry:
+legacy v1 opencode calls `server()` (object hooks); the current host calls
+`setup()` — which learns
 the session's agent from `ctx.session.hook("context")` and stamps in
 `ctx.tool.hook("execute.before")`. No SDK dependency: a plain
 `{ id, setup, server }` export satisfies both loaders.
@@ -195,8 +196,8 @@ The plugin config mirrors OpenClaw: `dispatchEnabled`, `winchHarness`,
 `winchConsumerId`, `winchExecutorId`, `dispatchReconcileMs`, and a port for the
 loopback listener.
 `dispatchUrl` and the state path are gone; use `WINCH_DISPATCH_URL` and
-`WINCH_WEBHOOK_BEARER` instead. OpenCode V1 reads only the environment; V2
-reads `ctx.options` first.
+`WINCH_WEBHOOK_BEARER` instead. Legacy v1 OpenCode reads only the environment;
+the current host reads `ctx.options` first.
 
 ### Local (stdio) — the strong shape
 
@@ -246,17 +247,17 @@ spawns. Read the bearer from a `0600` file, not from the environment:
   stamp any identity the schema accepts. Keep the listener on loopback and
   treat the bearer as the trust boundary; use stdio where that matters.
 
-### v2
+### Hot reload
 
 Pin `"codemode": false` on the server entry when you want winch tools on the
 model's native tool list (the shape the adapter's hooks are verified against).
-On v2, hot config reload reconciles MCP at the next step boundary, so adding
-this entry does not require restarting a running session. That claim is checked
-by `scripts/e2e-opencode.mjs --harness opencode2 --reload`, which starts a
-session without the entry, adds it, and calls a winch tool on the next turn.
+Hot config reload reconciles MCP at the next step boundary, so adding this
+entry does not require restarting a running session. That claim is checked by
+`scripts/e2e-opencode.mjs --reload`, which starts a session without the entry,
+adds it, and calls a winch tool on the next turn.
 
-The hook learns the agent from `chat.message` / `chat.params` (V1) or the
-`context` hook (V2) per session, and falls back to `WINCH_AGENT`. Agent and
+The hook learns the agent from `chat.message` / `chat.params` (legacy v1) or
+the `context` hook (current) per session, and falls back to `WINCH_AGENT`. Agent and
 session are stamped on every winch call, so claims are attributed to the real
 caller instead of being refused.
 

@@ -53,11 +53,11 @@ test("chat.params also teaches the agent", async () => {
   assert.equal(output.args.winch_instance, "");
 });
 
-test("v2 event stamping writes the same unconditional pair", async () => {
-  const event = { tool: "winch_backlog_claim", sessionID: "ses_v2", input: { taskId: "TASK-1" } };
+test("event stamping writes the same unconditional pair", async () => {
+  const event = { tool: "winch_backlog_claim", sessionID: "ses_current", input: { taskId: "TASK-1" } };
   assert.equal(stampWinchEvent(event, "build"), true);
-  assert.deepEqual(event.input, { taskId: "TASK-1", winch_agent: "build", winch_session: "ses_v2", winch_consumer: "", winch_instance: "" });
-  const forged = { tool: "winch_backlog_claim", sessionID: "ses_v2", input: { winch_agent: "forged" } };
+  assert.deepEqual(event.input, { taskId: "TASK-1", winch_agent: "build", winch_session: "ses_current", winch_consumer: "", winch_instance: "" });
+  const forged = { tool: "winch_backlog_claim", sessionID: "ses_current", input: { winch_agent: "forged" } };
   stampWinchEvent(forged, "build");
   assert.equal(forged.input.winch_agent, "build");
   assert.equal(stampWinchEvent({ tool: "read", sessionID: "s" }, "build"), false);
@@ -66,8 +66,8 @@ test("v2 event stamping writes the same unconditional pair", async () => {
 test("the package exposes both host entrypoints", async () => {
   const mod = await import("../../../../../plugins/opencode/winch/index.js");
   const def = mod.default;
-  assert.equal(typeof def.setup, "function", "v2 setup");
-  assert.equal(typeof def.server, "function", "v1 server");
+  assert.equal(typeof def.setup, "function", "current setup");
+  assert.equal(typeof def.server, "function", "legacy v1 server");
   assert.equal(def.id, "winch-opencode");
   const hooks = await def.server();
   assert.equal(typeof hooks["tool.execute.before"], "function");
