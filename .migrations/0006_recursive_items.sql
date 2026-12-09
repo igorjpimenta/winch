@@ -231,7 +231,7 @@ SELECT 'ATT-legacy-' || t.id, t.id, MAX(COALESCE(t.attempt_count, 1), 1),
  WHERE t.claimed_at IS NOT NULL OR t.attempt_count > 0
     OR t.status IN ('in_progress', 'blocked', 'done', 'cancelled');
 --> statement-breakpoint
--- Event ids are preserved: the WebSocket cursor is an id, and a reopen must
+-- Event ids are preserved: the event cursor is an id, and a reopen must
 -- not replay or skip history.
 INSERT INTO item_events (id, item_id, attempt_id, session_id, from_status, to_status, kind, actor, note, payload_json, created_at)
 SELECT e.id, e.task_id,

@@ -81,8 +81,8 @@ empty usage object returns `400`. The row links `item_id` (NOT NULL),
 `turnRef` is unique per `(harness, agent_id, external_session_id)`, so retries
 are idempotent and a duplicate returns `{"duplicate":true}`. A session is bound
 to its item at claim and on any item-touching call; `backlog_accept_wake`
-carries only an admission id, so on its own it does not bind. This endpoint
-replaces the former WebSocket usage frame.
+carries only an admission id, so on its own it does not bind. This endpoint is
+the only write path for usage rows.
 
 ### Trigger points
 
