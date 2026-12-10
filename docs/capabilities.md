@@ -50,6 +50,16 @@ exposes.
 A layer is one row per item, keyed by `item_id` and cascading from `items`. The
 mechanic is the same for every capability:
 
+```mermaid
+flowchart LR
+  N[no layer] -->|item created while on| A[active]
+  N -->|first ensure while on| A
+  A -->|capability off: drain| D[draining]
+  D -->|capability on: promote| A
+  A -->|item closed| X[row and resource removed]
+  D -->|item closed| X
+```
+
 - The row is created with the item while the capability is on, or lazily the
   first time something needs it. `ensure` is idempotent and never changes
   `state`, so a wake cannot resurrect a capability that is off.
@@ -88,9 +98,18 @@ Both return:
 { "name": "workspace", "itemId": "TASK-…", "enabled": true, "state": "active", "path": "/…/TASK-…" }
 ```
 
+```mermaid
+flowchart LR
+  W["wake names the capability"] --> R["read(name, item)"]
+  R --> L{layer row?}
+  L -->|yes| P["state: active or draining, path: row.path"]
+  L -->|no| Z["state: null, path: null"]
+```
+
 `state` and `path` are `null` when the item has no layer — a capability without
 a layer reports `null` for both, and its data lives in its own read. All reads
-are side-effect free: polling one never creates a directory or a row.
+are side-effect free: a read never creates a directory or a row, so polling one
+can never provision.
 
 ## `workspace`
 
@@ -100,6 +119,16 @@ are side-effect free: polling one never creates a directory or a row.
 | `path` | absolute directory |
 | `state` | `active` or `draining` |
 | `created_at`, `updated_at` | row timestamps |
+
+```mermaid
+flowchart TD
+  S["task created, or first wake"] --> E{"capability enabled?"}
+  E -->|no| N["no layer; the wake names no capability"]
+  E -->|yes| H{"row exists?"}
+  H -->|yes| M["mkdir row.path, keep state"]
+  H -->|no| C["root = config.root, else db-dir/workspaces"]
+  C --> D["mkdir root/item_id, insert row: active"]
+```
 
 - Applies to tasks only. Directories are named after the item id, so a
   closed-and-reopened task gets the same directory back without a tombstone.

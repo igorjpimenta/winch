@@ -120,6 +120,6 @@ Claim leases, attempt caps, and gate checks:
 - **Claim**: atomic CAS under a lease. Highest-priority ready task selected when no id given. Human work uses the reserved `human` / `human_in_the_loop` pair: it keeps `ready`/`in_progress` but is never claimable by an agent.
 - **Dependencies**: forward-only, cycle-checked. Cancelled and dropped deps count as resolved; a dependency-wait parent returns to `ready` when every dep is terminal.
 - **Gates**: `backlog_block` opens a gate when `gateType` is given; `backlog_resume` returns it to `ready` and clears the assignment. A caller that names another actor is refused. A block with `blockedBy` and no `gateType` is a dependency wait, not a gate.
-- **Close**: closing the last task closes its story; closing the last story closes the epic and wakes the planner. A closed task's workspace row and directory are removed on the next sweep; the `workspace.removed` event keeps the path.
+- **Close**: closing the last task closes its story; closing the last story closes the epic and wakes the planner.
 - **Lease sweeper**: claims self-heal on next tick when the lease expires without heartbeats.
 - **Fencing**: wake-owned attempts carry `ownerInstance` and `leaseEpoch`; `backlog_update`, `backlog_done` and `backlog_block` refuse a missing or stale epoch. When an active lease expires without a settle, the delivery pump moves the attempt to another consumer of the harness with `leaseEpoch + 1` and delivers it as `execution: "active"` to that consumer alone.
