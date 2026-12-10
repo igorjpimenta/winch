@@ -1,0 +1,123 @@
+# Capabilities
+
+A capability is something a deployment has turned on that gives items
+something extra: a directory, an endpoint, a runner. Winch keeps two things
+apart:
+
+- the **registry** (`capabilities`) — one toggle and its settings per
+  capability this deployment has touched;
+- the **layer** — the per-item data the capability owns, in its own table.
+
+## Available capabilities
+
+| capability | applies to | adds | layer table | config |
+|---|---|---|---|---|
+| `workspace` | tasks | a directory winch owns per task; the session runs in it | `workspaces` | `root` |
+
+## The registry
+
+Capabilities are toggles, not code paths. The vocabulary, the prerequisites
+and what happens when one is absent live in code; the table stores only state.
+A missing row means "not toggled": `enabled()` reports it as on.
+
+| column | meaning |
+|---|---|
+| `name` | capability name (`workspace`, …); the identity and lookup key |
+| `enabled` | `1` / `0` toggle |
+| `config_json` | capability-specific settings, `{}` when it has none |
+| `updated_at` | when the row last changed |
+
+## Capabilities are code
+
+Each capability is a module under `src/capabilities/` and declares:
+
+- `meta` — its name, the item kinds it applies to, and the layer table if it
+  has one;
+- its layer API when it has one (`create`, `ensure`, `read`, `drop`, …);
+- the helpers its consumers call.
+
+`src/capabilities/index.js` maps the modules, builds the registry instance and
+derives an item's capability list. `src/store/capabilities.js` only stores the
+toggles: `get`, `enabled`, `names`, `set`, `list`, `read`.
+
+Adding a capability is a module, a `CAPABILITIES` entry, a layer table and its
+migration if it owns per-item data, and a seed row when it ships on. The
+registry needs no change: `set()` drains or promotes whatever layer the module
+exposes.
+
+## Layers
+
+A layer is one row per item, keyed by `item_id` and cascading from `items`. The
+mechanic is the same for every capability:
+
+- The row is created with the item while the capability is on, or lazily the
+  first time something needs it. `ensure` is idempotent and never changes
+  `state`, so a wake cannot resurrect a capability that is off.
+- Switching the capability off moves every `active` row to `draining` in the
+  same transaction as the toggle: a running receiver keeps what it already has
+  until the item closes, no new row is created, and nothing is deleted.
+- Switching it on promotes `draining` back to `active` in place. Enabling never
+  invents a row for an item that had none.
+- Closing an item drops its row together with whatever the capability owns.
+  Cleanup is a sweep off the dispatch tick, never part of the status write.
+- Nothing about a layer is stored on `items`; it reaches the item read already
+  derived.
+
+## Item contract
+
+Every item read carries both:
+
+- `tags` — the requirements recorded in `item_tags`; independent of any
+  capability.
+- `capabilities` — the enabled registry names that apply to the item's kind,
+  plus any live layer. A draining layer stays listed so a resumed session keeps
+  what it already has. Neither is a stored column.
+
+## Reading a capability
+
+The wake payload names capabilities, never their data: a task with a layer gets
+`"capabilities": ["workspace"]` and no path. A receiver reads the layer with
+either surface:
+
+- `backlog_capability_read({ name: "workspace", itemId })`
+- `GET /capabilities/workspace?item=TASK-…`
+
+Both return:
+
+```json
+{ "name": "workspace", "itemId": "TASK-…", "enabled": true, "state": "active", "path": "/…/TASK-…" }
+```
+
+`state` and `path` are `null` when the item has no layer — a capability without
+a layer reports `null` for both, and its data lives in its own read. All reads
+are side-effect free: polling one never creates a directory or a row.
+
+## `workspace`
+
+| column | meaning |
+|---|---|
+| `item_id` | the task; primary key, one row per task, cascades from `items` |
+| `path` | absolute directory |
+| `state` | `active` or `draining` |
+| `created_at`, `updated_at` | row timestamps |
+
+- Applies to tasks only. Directories are named after the item id, so a
+  closed-and-reopened task gets the same directory back without a tombstone.
+- The root is deployment state and lives on the capability row, not in the
+  process environment:
+
+  ```json
+  { "root": "/srv/winch/workspaces" }
+  ```
+
+  The server that owns the database sets it through the registry:
+  `store.capability.set("workspace", { config: { root: "/srv/winch/workspaces" } })`.
+
+- Missing or empty `root` means `<db dir>/workspaces`, beside the database, so a
+  temp DB kept by a test keeps its workspaces with it. It is read when a layer
+  is created, so the next layer picks a new root up without a restart; a written
+  `path` is never relocated. `store.workspaceRoot` reports the root in effect.
+- Closing a task drops the row and the directory together; the
+  `workspace.removed` event keeps the path for audit. There is no tombstone.
+- Consumers call `ensureWorkspace` before a wake names the capability and
+  `cleanupClosedWorkspaces` from the dispatch tick.

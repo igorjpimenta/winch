@@ -294,11 +294,19 @@ Winch POSTs this JSON body:
       "harness": "openclaw",
       "agent": "worker",
       "eventId": 42,
+      "capabilities": ["workspace"],
       "offerExpiresAt": 1730000000000,
       "execution": "active",
       "leaseEpoch": 0,
       "at": 1729999880000
     }
+
+`capabilities` names the capabilities that apply to this item, never their
+data. A task with a layer gets `["workspace"]`: read the path with
+`backlog_capability_read` or `GET /capabilities/workspace?item=TASK-…` and start
+the agent there. An empty list means the item has no layer (a planner wake, or
+the capability is off), so the host's own directory applies. See
+[capabilities.md](capabilities.md).
 
 The receiver should verify the bearer, keep the request bounded, and return 2xx
 once the wake is queued locally. The receiver is the attempt's owner and is the

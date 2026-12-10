@@ -12,7 +12,7 @@ Winch is harness-agnostic: the server contains no harness-specific code. The
 adapters under `plugins/` are optional and installed per harness; the MCP
 contract itself is the only integration surface.
 
-- **Spec in the records** - goal, acceptance criteria, dependencies, capabilities all written once by the planner.
+- **Spec in the records** - goal, acceptance criteria, dependencies, tags all written once by the planner.
 - **Atomic claim** - CAS under a lease; highest-priority ready task selected when no id is given.
 - **Dependency DAG** - forward-only deps, cycle-checked, cancelled deps count as resolved.
 - **Webhook wakes** - every work-making transition fans out to consumer webhooks; subscribers wake agents, no polling.
@@ -325,6 +325,13 @@ flowchart LR
 
 Claim leases, attempt caps, and gate rules: [lifecycle](docs/lifecycle.md).
 
+A task can carry a `workspace` capability: a directory owned by winch, at a
+path derived from the item id. Rows live in `workspaces` (`active` or
+`draining`), not on `items`; the wake names the capability and the receiver
+reads the path with `backlog_capability_read` or `GET /capabilities/workspace`.
+Switching the capability off drains live layers without deleting them, and
+closing a task drops its row and directory. [Capabilities](docs/capabilities.md).
+
 ## Documentation
 
 | Goal | Start here |
@@ -332,6 +339,7 @@ Claim leases, attempt caps, and gate rules: [lifecycle](docs/lifecycle.md).
 | Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
+| Capability registry, layers, capability read | [Capabilities](docs/capabilities.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 
@@ -490,7 +498,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | "refused caller identity" with a reserved agent | Agent is `human`, the human-assignment sentinel | Use a real agent name; `human` is a target, not a caller |
 | "not found: ITM-..." | Item id does not exist | Check the id; tasks may have been dropped or never created |
 | "is in_progress, not ready" | Task already claimed | Wait for completion or reassign via `backlog_assign` |
-| "not_ready" on claim | Unmet dependency or capability mismatch | Check deps with `backlog_get`; offer matching capabilities |
+| "not_ready" on claim | Unmet dependency or tag mismatch | Check deps with `backlog_get`; offer matching capabilities |
 
 ## Why the name?
 
