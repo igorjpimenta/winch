@@ -55,8 +55,8 @@ test("legacy data is copied into the recursive tree without losing ids or event 
   assert.equal(task.status, "done");
   assert.equal(task.assignee_agent, null, "legacy assignment is dropped");
   assert.equal(task.attempt_count, 1);
-  assert.deepEqual(story.capabilities, ["verify"]);
-  assert.deepEqual(task.capabilities, ["build"]);
+  assert.deepEqual(story.tags, ["verify"]);
+  assert.deepEqual(task.tags, ["build"]);
   assert.equal(store.dep.listOutgoing("TASK-1")[0].to_id, "EPIC-1");
 
   const attempts = store.attempt.list({ itemId: "TASK-1" });

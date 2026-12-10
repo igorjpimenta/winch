@@ -3,6 +3,8 @@
 // the request; the work is only accepted when the receiver wins the execution
 // lease (a task claim, or the dispatcher's active-consumer lease).
 
+import { ensureWorkspace } from "../capabilities/workspace.js";
+
 const DEFAULT_TIMEOUT_MS = 3000;
 const MAX_BODY_CHARS = 500;
 
@@ -31,7 +33,10 @@ function hasSuccessor(store, row) {
   return consumersFor(store, row.harness).some((consumer) => consumer.id !== row.active_consumer_id);
 }
 
-export function wakePayload(row, { at = Date.now(), offerMs = 120000, execution = "active", leaseEpoch = 0 } = {}) {
+// The payload names capabilities, never their data: a receiver that wants a
+// path or a repo calls the capability read. Adding a capability therefore
+// never changes this shape.
+export function wakePayload(row, { at = Date.now(), offerMs = 120000, execution = "active", leaseEpoch = 0, capabilities = [] } = {}) {
   return {
     type: "wake",
     admissionId: row.id,
@@ -41,6 +46,7 @@ export function wakePayload(row, { at = Date.now(), offerMs = 120000, execution 
     harness: row.harness,
     agent: row.agent_id,
     eventId: row.event_id ?? null,
+    capabilities,
     offerExpiresAt: at + offerMs,
     execution,
     leaseEpoch,
@@ -82,7 +88,7 @@ export function ensureDeliveries(store, row, { at = Date.now() } = {}) {
     attemptNo: row.attempt_no,
     itemId: row.item_id,
     sourceEventId: row.event_id ?? null,
-    payload: wakePayload(row, { at, leaseEpoch: row.lease_epoch ?? 0 }),
+    payload: wakePayload(row, { at, leaseEpoch: row.lease_epoch ?? 0, capabilities: store.item.get(row.item_id)?.capabilities ?? [] }),
     at,
   });
   store.delivery.ensure({
@@ -120,11 +126,35 @@ async function deliverOne(store, delivery, row, { config, logger, at }) {
     store.delivery.recordAttempt({ deliveryId: delivery.id, attemptNo: delivery.attempts + 1, status: "cancelled", error: "not the attempt owner", at });
     return { ok: false, consumerId: delivery.consumer_id, status: 0, error: "not the attempt owner" };
   }
+  // A task with a layer gets its directory before any wake leaves: a receiver
+  // must never be told "workspace" and then find no directory behind it. A
+  // failure is tracked on the delivery, not the endpoint: the receiver is
+  // healthy, the directory is not.
+  try {
+    ensureWorkspace(store, row.item_id);
+  } catch (err) {
+    const error = `workspace: ${err?.message ?? err}`;
+    const attempts = delivery.attempts + 1;
+    const maxAttempts = config.dispatchDeliveryMaxAttempts ?? 5;
+    if (attempts >= maxAttempts) {
+      store.delivery.markDead(delivery.id, { error, at });
+      store.delivery.recordAttempt({ deliveryId: delivery.id, attemptNo: attempts, status: "dead", error, at });
+    } else {
+      const base = config.dispatchDeliveryBackoffMs ?? 30000;
+      const max = config.dispatchDeliveryMaxBackoffMs ?? 300000;
+      const nextAt = at + Math.min(max, base * 2 ** Math.max(0, attempts - 1));
+      store.delivery.markRetry(delivery.id, { error, nextAt, at });
+      store.delivery.recordAttempt({ deliveryId: delivery.id, attemptNo: attempts, status: "retry", error, at });
+    }
+    logger?.warn?.(`winch: dispatch wake ${row.id} deferred: ${error}`);
+    return { ok: false, consumerId: delivery.consumer_id, status: 0, error, execution: "active" };
+  }
   const execution = "active";
   const payload = wakePayload(row, {
     offerMs: config.dispatchOfferMs,
     execution,
     leaseEpoch: row.lease_epoch ?? 0,
+    capabilities: store.item.get(row.item_id)?.capabilities ?? [],
   });
   const timeout = endpoint.timeoutMs ?? config.webhookTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const result = await postWake(endpoint, payload, timeout);

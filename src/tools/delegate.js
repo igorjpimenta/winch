@@ -98,7 +98,7 @@ export function createDelegateTools({ store, logger }) {
           status: "backlog",
           executionKind: args.executionKind ?? "manual",
           executionArgs: args.executionArgs,
-          capabilities: args.capabilities ?? parent.capabilities,
+          tags: args.tags ?? parent.tags,
           assigned: worker,
           assigneeHarness: worker === HUMAN_AGENT ? HUMAN_HARNESS : identity.harness,
           childKey,

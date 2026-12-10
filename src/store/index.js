@@ -10,6 +10,7 @@
 // transition (claim + attempt + event, gate + event, drop) runs inside one
 // BEGIN IMMEDIATE transaction.
 
+import path from "node:path";
 import { resolveConfig } from "../config.js";
 import { resolveDbPath } from "../paths.js";
 import { openDatabase } from "../db.js";
@@ -40,6 +41,8 @@ import { createDispatchEventApi } from "./dispatch-events.js";
 import { observe } from "../webhook/core.js";
 import { toEventMessage } from "../webhook/envelope.js";
 import { createUsageApi } from "./usage.js";
+import { createCapabilityApi } from "./capabilities.js";
+import { createCapabilityRegistry } from "../capabilities/index.js";
 
 export { MAX_ATTEMPTS };
 export { EPIC_STATUSES, STORY_STATUSES, TASK_STATUSES, EXECUTION_KINDS, ITEM_KINDS };
@@ -48,10 +51,20 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   const finalPath = dbPath || resolveDbPath();
   const { sqlite: db, orm } = openDatabase({ dbPath: finalPath, logger });
   const cfg = resolveConfig({ explicit: explicitConfig ?? {} });
+  // Fallback only: the workspace root itself is `config_json` on the capability
+  // row. Beside the database (not in the OS temp dir) means directories survive
+  // a reboot only as long as the DB does, and a temp DB kept by a test keeps
+  // its workspaces with it.
+  const defaultWorkspaceRoot = path.join(path.dirname(finalPath), "workspaces");
   const core = createCore({ db, cfg });
 
   const apis = {};
-  apis.item = createItemApi({ core });
+  // Every capability is a module under `src/capabilities/`; the registry binds
+  // the toggle to the instances. Off drains a layer, on promotes it.
+  const capabilities = createCapabilityRegistry({ core, defaultWorkspaceRoot });
+  apis.workspace = capabilities.workspace;
+  apis.capability = createCapabilityApi({ core, capabilities });
+  apis.item = createItemApi({ core, apis });
   apis.attempt = createAttemptApi({ core });
   apis.artifact = createArtifactApi({ core });
   apis.epic = createEpicApi({ core, apis });
@@ -101,6 +114,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     db,
     orm,
     path: finalPath,
+    get workspaceRoot() { return apis.workspace.root(); },
     config: cfg,
     item: apis.item,
     state: {
@@ -125,6 +139,8 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     epic: apis.epic,
     story: apis.story,
     task: apis.task,
+    capability: apis.capability,
+    workspace: apis.workspace,
     dep: apis.dep,
     webhook: apis.webhook,
     itemKindOf(id) { return apis.item.kindOf(id); },

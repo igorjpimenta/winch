@@ -14,8 +14,8 @@ test("plan writes a whole demand into records and wires dependencies", async () 
       title: "Slugify",
       acceptance: "accent + punctuation handled",
       tasks: [
-        { title: "Build", description: "stdlib only, CLI", capabilities: ["build"] },
-        { title: "Test", description: "edge cases", capabilities: ["verify"], dependsOn: ["s0t0"] },
+        { title: "Build", description: "stdlib only, CLI", tags: ["build"] },
+        { title: "Test", description: "edge cases", tags: ["verify"], dependsOn: ["s0t0"] },
       ],
     }],
   });
@@ -28,7 +28,7 @@ test("plan writes a whole demand into records and wires dependencies", async () 
   assert.equal(h.store.story.get(body.stories[0].id).status, "backlog");
   assert.equal(h.store.task.get(build.id).status, "backlog");
   assert.equal(h.store.task.get(build.id).description, "stdlib only, CLI");
-  assert.deepEqual(h.store.task.get(build.id).capabilities, ["build"]);
+  assert.deepEqual(h.store.task.get(build.id).tags, ["build"]);
   const got = JSON.parse((await h.call("backlog_get", { id: verify.id })).content[0].text);
   assert.equal(got.dependencies[0].id, build.id);
   assert.equal(got.readiness.ready, false);
@@ -71,7 +71,7 @@ test("append adds tasks to a story, unassigned, with an appended row", async () 
   const res = await h.call("backlog_append", {
     storyId: story.id,
     tasks: [
-      { title: "Handle CRLF input", description: "found while testing", capabilities: ["build"] },
+      { title: "Handle CRLF input", description: "found while testing", tags: ["build"] },
       { title: "Add regression test", dependsOn: ["a0"] },
     ],
   }, { harness: "test", agent: "tester", session: "s-append" });

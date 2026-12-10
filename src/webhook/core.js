@@ -162,6 +162,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
     ownerInstance: r.owner_instance ?? null,
     leaseExpiresAt: r.expires_at ?? null,
     consumerId: r.consumer_id ?? null,
+    capabilities: store.item.get(r.item_id)?.capabilities ?? [],
     needsRepair: r.attempt_id == null,
   }));
 
@@ -242,6 +243,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
       offerExpiresAt: (live.offered_at ?? at) + config.dispatchOfferMs,
       activeConsumerId: live.active_consumer_id ?? null,
       leaseEpoch: live.lease_epoch ?? 0,
+      capabilities: store.item.get(live.item_id)?.capabilities ?? [],
       status: live.status,
     });
     // Handing a row over in this response starts its child: mark it running
@@ -276,6 +278,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
       offerExpiresAt: at + config.dispatchOfferMs,
       activeConsumerId: next.active_consumer_id ?? null,
       leaseEpoch: next.lease_epoch ?? 0,
+      capabilities: store.item.get(next.item_id)?.capabilities ?? [],
       status: "offered",
     });
     if (consumerId) {
@@ -318,6 +321,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
       offerExpiresAt: at + config.dispatchOfferMs,
       activeConsumerId: next.active_consumer_id ?? null,
       leaseEpoch: next.lease_epoch ?? 0,
+      capabilities: store.item.get(next.item_id)?.capabilities ?? [],
       status: "offered",
     });
     if (consumerId) {

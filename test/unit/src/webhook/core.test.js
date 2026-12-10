@@ -2,7 +2,7 @@
 // assigned work after a harness restart.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
@@ -176,6 +176,9 @@ test("webhook delivery sends the admission id and bearer", async () => {
   assert.equal(receiver.rows[0].body.admissionId, offer.id);
   assert.equal(receiver.rows[0].body.itemId, row.item_id);
   assert.equal(receiver.rows[0].body.attemptNo, offer.attempt_no);
+  assert.deepEqual(receiver.rows[0].body.capabilities, ["workspace"]);
+  assert.equal(receiver.rows[0].body.workspace, undefined, "the payload names the capability, not its path");
+  assert.ok(existsSync(store.capability.read("workspace", row.item_id).path), "the layer exists before the wake leaves");
   assert.equal(store.admission.get(offer.id).status, "offered");
 });
 
@@ -337,6 +340,24 @@ test("register and recover endpoints are available on the server", async () => {
   assert.equal(rec.status, 200);
   const body = await rec.json();
   assert.ok(Array.isArray(body.start));
+});
+
+test("the capability route reads the layer without provisioning it", async () => {
+  srv = await startDispatchServer({ store, port: 0, intervalMs: 60000 });
+  const base = `http://127.0.0.1:${srv.port}`;
+  const { story } = hierarchy();
+
+  store.capability.set("workspace", { enabled: false });
+  const task = store.task.create({ storyId: story.id, title: "T" });
+  store.capability.set("workspace", { enabled: true });
+
+  const res = await fetch(`${base}/capabilities/workspace?item=${task.id}`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { name: "workspace", itemId: task.id, enabled: true, state: null, path: null });
+  assert.equal(store.workspace.get(task.id), null, "the route creates no row");
+
+  const missing = await fetch(`${base}/capabilities/workspace`);
+  assert.equal(missing.status, 400);
 });
 
 test("recover endpoint offers queued work", async () => {

@@ -7,6 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { observe, recover, tick as dispatchTick } from "./core.js";
 import { deliverDue, deliverWake } from "./delivery.js";
+import { cleanupClosedWorkspaces, ensureWorkspace } from "../capabilities/workspace.js";
 import { StaleRegistrationError } from "../store/webhook.js";
 import { eventsSince, lastEventId, toEventMessage, HISTORY_LIMIT } from "./envelope.js";
 
@@ -82,6 +83,7 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
   const sweeper = sweepMs > 0
     ? setInterval(() => {
         try { store.task.sweepExpired({}); } catch {}
+        try { cleanupClosedWorkspaces(store); } catch (err) { logger?.warn?.(`winch: workspace cleanup failed: ${err?.message ?? err}`); }
         pruneConsumers();
       }, sweepMs)
     : null;
@@ -150,6 +152,48 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
     } finally {
       pumping = false;
     }
+  }
+
+  // Recover hands rows to a receiver, so their directories must exist before
+  // the response leaves. A failure withholds the row and resets its delivery
+  // mark so the pump retries it instead of losing it.
+  function prepareRecoverRows(result, { consumerId, at }) {
+    const prepared = new Map();
+    const prepare = (itemId) => {
+      if (!prepared.has(itemId)) {
+        try {
+          ensureWorkspace(store, itemId);
+          prepared.set(itemId, { capabilities: store.item.get(itemId)?.capabilities ?? [] });
+        } catch (error) {
+          prepared.set(itemId, { error });
+        }
+      }
+      return prepared.get(itemId);
+    };
+    const reason = (err) => String(err?.message ?? err);
+    const start = [];
+    for (const row of result.start ?? []) {
+      const p = prepare(row.itemId);
+      if (p.error) {
+        store.delivery.resetForConsumer(row.admissionId, row.attemptNo, row.activeConsumerId ?? consumerId, { at });
+        logger?.warn?.(`winch: recover withholding ${row.itemId}: workspace ${reason(p.error)}`);
+        continue;
+      }
+      start.push({ ...row, capabilities: p.capabilities });
+    }
+    const resume = [];
+    for (const row of result.resume ?? []) {
+      const itemId = row.task?.id;
+      if (!itemId) continue;
+      const p = prepare(itemId);
+      if (p.error) {
+        store.resume.settle({ itemId, attemptKey: row.attemptKey ?? null, consumerId, at });
+        logger?.warn?.(`winch: recover withholding resume ${itemId}: workspace ${reason(p.error)}`);
+        continue;
+      }
+      resume.push({ ...row, capabilities: p.capabilities ?? row.capabilities ?? [] });
+    }
+    return { ...result, start, resume };
   }
 
   const server = http.createServer(async (req, res) => {
@@ -229,14 +273,16 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
       const body = await readJson(req, res);
       if (body === undefined) return;
       try {
+        const at = Date.now();
+        const consumerId = String(body.consumerId ?? "").trim() || null;
         const result = recover(store, {
           harness: String(body.harness ?? "").trim(),
-          consumerId: String(body.consumerId ?? "").trim() || null,
-          at: Date.now(),
+          consumerId,
+          at,
           config: cfg,
           mutate: true,
         });
-        json(res, 200, result);
+        json(res, 200, prepareRecoverRows(result, { consumerId, at }));
       } catch (err) {
         json(res, 400, { error: String(err?.message ?? err) });
       }
@@ -274,6 +320,19 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
       } catch (err) {
         json(res, 400, { error: String(err?.message ?? err) });
       }
+      return;
+    }
+    // The capability read: the only place a receiver learns a layer's data.
+    // Side-effect free, so a poll cannot create a directory or a row.
+    if (req.method === "GET" && url.pathname.startsWith("/capabilities/")) {
+      if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
+      const name = decodeURIComponent(url.pathname.slice("/capabilities/".length));
+      const itemId = url.searchParams.get("item");
+      if (!name || !itemId) {
+        json(res, 400, { error: "capability read requires /capabilities/:name?item=ITEM" });
+        return;
+      }
+      json(res, 200, store.capability.read(name, itemId));
       return;
     }
     json(res, 404, { error: "not found" });

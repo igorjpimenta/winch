@@ -64,6 +64,24 @@ export const items = sqliteTable("items", {
   index("idx_items_kind_created").on(table.kind, table.createdAt),
 ]);
 
+// The workspace capability's layer: one row per task that has one, created
+// when the capability is enabled (at task creation, or lazily at wake) and
+// deleted with its directory when the task closes. `draining` means the
+// capability was switched off while this task still runs: the directory stays
+// until close, and no new row is created while the toggle is off. A task with
+// no row has no layer at all — there is no tombstone.
+export const workspaces = sqliteTable("workspaces", {
+  itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
+  path: text("path").notNull(),
+  state: text("state").notNull().default("active"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("uq_workspaces_path").on(table.path),
+  check("workspaces_state", sql`${table.state} IN ('active', 'draining')`),
+  index("idx_workspaces_state").on(table.state),
+]);
+
 export const itemState = sqliteTable("item_state", {
   itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
   revision: integer("revision").notNull().default(0),
@@ -95,6 +113,17 @@ export const itemTags = sqliteTable("item_tags", {
   primaryKey({ columns: [table.itemId, table.tag] }),
   index("idx_tags_tag").on(table.tag),
 ]);
+
+// One row per capability that has been toggled on this deployment. A missing
+// row means the capability's class default applies; the vocabulary, the
+// requirements and the degradation path live in code, only state lives here.
+// Connections and probe results are the plugin's, never the toggle's.
+export const capabilities = sqliteTable("capabilities", {
+  name: text("name").primaryKey(),
+  enabled: integer("enabled").notNull().default(1),
+  configJson: text("config_json").notNull().default("{}"),
+  updatedAt: integer("updated_at").notNull(),
+});
 
 export const workSessions = sqliteTable("work_sessions", {
   id: text("id").primaryKey(),
