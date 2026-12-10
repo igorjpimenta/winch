@@ -130,23 +130,55 @@ flowchart TD
   C --> D["mkdir root/item_id, insert row: active"]
 ```
 
-- Applies to tasks only. Directories are named after the item id, so a
-  closed-and-reopened task gets the same directory back without a tombstone.
-- The root is deployment state and lives on the capability row, not in the
-  process environment:
+### How a task gets its workspace
 
-  ```json
-  { "root": "/srv/winch/workspaces" }
-  ```
+`workspace` applies to tasks only; a story or an epic is never offered it.
 
-  The server that owns the database sets it through the registry:
-  `store.capability.set("workspace", { config: { root: "/srv/winch/workspaces" } })`.
+- **With the task, while the capability is on.** The row and the directory are
+  created inside the task's insert transaction, so a create that rolls back
+  leaves neither behind.
+- **Lazily otherwise.** A task created while the capability was off gets its
+  layer on the first claim or the first wake: `backlog_claim` ensures it before
+  taking the task, and delivery ensures it before a wake leaves, so no receiver
+  is told `workspace` and then finds no directory behind it.
+- **Only while the capability is on.** `ensure` is idempotent, recreates a
+  directory that vanished from the row it already has, and never changes
+  `state`, so a wake cannot resurrect a draining layer.
+- **Named after the item id.** A closed-and-reopened task gets the same path
+  back without a tombstone.
+- **Removed on close.** The next dispatch sweep drops the row and the directory
+  together; the `workspace.removed` event keeps the path for audit.
+
+### The root
+
+Deployment state, stored on the capability row rather than in the process
+environment:
+
+```json
+{ "root": "/srv/winch/workspaces" }
+```
+
+The server that owns the database sets it through the registry:
+`store.capability.set("workspace", { config: { root: "/srv/winch/workspaces" } })`.
 
 - Missing or empty `root` means `<db dir>/workspaces`, beside the database, so a
-  temp DB kept by a test keeps its workspaces with it. It is read when a layer
-  is created, so the next layer picks a new root up without a restart; a written
-  `path` is never relocated. `store.workspaceRoot` reports the root in effect.
-- Closing a task drops the row and the directory together; the
-  `workspace.removed` event keeps the path for audit. There is no tombstone.
-- Consumers call `ensureWorkspace` before a wake names the capability and
-  `cleanupClosedWorkspaces` from the dispatch tick.
+  temp DB kept by a test keeps its workspaces with it.
+- It is read when a layer is created, so the next layer picks a new root up
+  without a restart; a written `path` is never relocated.
+- `store.workspaceRoot` reports the root in effect.
+
+### Don'ts
+
+- **Don't build the path from the root and the id.** The row is the contract:
+  read it with `backlog_capability_read` or `GET /capabilities/:name?item=`.
+- **Don't expect the wake to carry data.** It names capabilities only; a
+  receiver that guesses instead of reading can end up outside the layer.
+- **Don't create the directory.** `ensure` is the only writer; a directory a
+  receiver makes is not the one the row points at once the root moves.
+- **Don't delete, move or rename it.** Winch owns it: close removes the tree
+  recursively, so anything kept only there is lost.
+- **Don't work in a draining layer as if it were active.** Drain means the
+  capability is off: a session that already has the layer keeps its cwd until
+  close, and no new layer is created while it stays off.
+- **Don't infer from a missing directory.** A crash can leave a row without its
+  directory; `ensure` rebuilds it on the next claim or wake, never a reader.
