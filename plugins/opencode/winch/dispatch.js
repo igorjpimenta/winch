@@ -50,6 +50,22 @@ function dispatchAuthHeaders() {
   return headers;
 }
 
+// Best-effort by design: any failure returns null and the session starts
+// without a workspace, because a missed read must not lose the wake.
+export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = console, timeoutMs = 3000 }) {
+  if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("workspace")) return null;
+  try {
+    const url = `${String(baseUrl).replace(/\/+$/, "")}/capabilities/workspace?item=${encodeURIComponent(itemId)}`;
+    const res = await fetch(url, { headers: dispatchAuthHeaders(), signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const data = (await res.json())?.data;
+    return typeof data?.path === "string" && data.path !== "" ? data.path : null;
+  } catch (err) {
+    logger?.warn?.(`winch: workspace for ${itemId} unavailable: ${err?.message ?? err}`);
+    return null;
+  }
+}
+
 function wakeMessage({ itemId, kind, admissionId, attemptNo, leaseEpoch }) {
   if (kind === "story" || kind === "append" || kind === "review") {
     return `Call backlog_accept_wake with admissionId "${admissionId}", attemptNo ${attemptNo}, and leaseEpoch ${leaseEpoch ?? 0} before working on ${itemId}.`;
@@ -85,17 +101,23 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
     const key = `resume:${row.task.id}:${row.attemptId ?? "none"}`;
     if (started.has(key)) continue;
     started.set(key, now);
-    Promise.resolve(wake({
-      agent: row.task.assignee_agent,
-      message: resumePrompt(row),
-      sessionKey: row.task.id,
-      kind: "resume",
-      itemId: row.task.id,
-      attemptId: row.attemptId,
-    })).catch((err) => {
-      started.delete(key);
-      logger?.warn?.(`winch: resume ${row.task.id} failed: ${err?.message ?? err}`);
-    });
+    Promise.resolve()
+      .then(async () => {
+        const cwd = await workspaceCwd({ baseUrl, itemId: row.task.id, capabilities: row.capabilities, logger });
+        return wake({
+          agent: row.task.assignee_agent,
+          message: resumePrompt(row),
+          sessionKey: row.task.id,
+          kind: "resume",
+          itemId: row.task.id,
+          attemptId: row.attemptId,
+          cwd,
+        });
+      })
+      .catch((err) => {
+        started.delete(key);
+        logger?.warn?.(`winch: resume ${row.task.id} failed: ${err?.message ?? err}`);
+      });
   }
 
   for (const row of body?.start ?? []) {
@@ -103,17 +125,24 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
     const key = `start:${row.admissionId}:${row.attemptNo ?? "none"}`;
     if (started.has(key)) continue;
     started.set(key, now);
-    Promise.resolve(wake({
-      agent: row.agent,
-      message: wakeMessage(row),
-      kind: row.kind,
-      admissionId: row.admissionId,
-      attemptNo: row.attemptNo,
-      leaseEpoch: row.leaseEpoch ?? 0,
-    })).catch((err) => {
-      started.delete(key);
-      logger?.warn?.(`winch: wake ${row.itemId} failed: ${err?.message ?? err}`);
-    });
+    Promise.resolve()
+      .then(async () => {
+        const cwd = await workspaceCwd({ baseUrl, itemId: row.itemId, capabilities: row.capabilities, logger });
+        return wake({
+          agent: row.agent,
+          message: wakeMessage(row),
+          kind: row.kind,
+          admissionId: row.admissionId,
+          attemptNo: row.attemptNo,
+          leaseEpoch: row.leaseEpoch ?? 0,
+          itemId: row.itemId,
+          cwd,
+        });
+      })
+      .catch((err) => {
+        started.delete(key);
+        logger?.warn?.(`winch: wake ${row.itemId} failed: ${err?.message ?? err}`);
+      });
   }
   return body;
 }
@@ -166,17 +195,24 @@ export function startDispatch({ baseUrl = DEFAULT_DISPATCH_URL, harness, consume
       return;
     }
     started.set(key, Date.now());
-    Promise.resolve(wake({
-      agent: body.agent,
-      message: wakeMessage(body),
-      kind: body.kind,
-      admissionId: body.admissionId,
-      attemptNo: body.attemptNo,
-      leaseEpoch: body.leaseEpoch ?? 0,
-    })).catch((err) => {
-      started.delete(key);
-      logger?.warn?.(`winch: wake ${body.itemId} failed: ${err?.message ?? err}`);
-    });
+    Promise.resolve()
+      .then(async () => {
+        const cwd = await workspaceCwd({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
+        return wake({
+          agent: body.agent,
+          message: wakeMessage(body),
+          kind: body.kind,
+          admissionId: body.admissionId,
+          attemptNo: body.attemptNo,
+          leaseEpoch: body.leaseEpoch ?? 0,
+          itemId: body.itemId,
+          cwd,
+        });
+      })
+      .catch((err) => {
+        started.delete(key);
+        logger?.warn?.(`winch: wake ${body.itemId} failed: ${err?.message ?? err}`);
+      });
     json(res, 202, { ok: true, admissionId: body.admissionId });
   });
 

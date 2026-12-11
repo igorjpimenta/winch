@@ -26,7 +26,7 @@ function buildWake({ cfg, logger }) {
     "/opt/homebrew/bin/openclaw",
   ].filter(Boolean);
   const entry = candidates.find((c) => { try { return existsSync(c); } catch { return false; } }) ?? candidates[0];
-  return ({ agent, message, sessionKey }) => {
+  return ({ agent, message, sessionKey, cwd = null }) => {
     const tryOnce = () =>
       new Promise((resolve, reject) => {
         const args = [
@@ -51,6 +51,7 @@ function buildWake({ cfg, logger }) {
         const child = spawn(process.execPath, args, {
           detached: true,
           stdio: ["ignore", "ignore", "pipe"],
+          ...(cwd ? { cwd } : {}),
           env,
         });
         let stderr = "";
@@ -175,7 +176,7 @@ export default definePluginEntry({
         gatedWake = createWakeGuard(wake, {
           settle: (frame) => void postSettle({ baseUrl, ...frame, consumerId, bearer, logger: api.logger }),
         });
-        registerReceiver({ api, bearer, wake: gatedWake, started, logger: api.logger });
+        registerReceiver({ api, bearer, wake: gatedWake, started, baseUrl, logger: api.logger });
       } else {
         api.logger.warn("winch: dispatch needs WINCH_WEBHOOK_BEARER; receiver not registered");
       }
