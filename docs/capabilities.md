@@ -154,18 +154,21 @@ flowchart TD
 
 The parent of the per-task directories is deployment state: it lives on the
 capability row as `{ "root": "/var/lib/winch/workspaces" }`, not in the process
-environment, and the server that owns the database sets it through the registry
-with an absolute path:
+environment. The host that owns the database writes it, always with an absolute
+path:
 
-```js
-store.capability.set("workspace", { config: { root: "/var/lib/winch/workspaces" } });
+```sh
+winch capability set workspace --config '{"root": "/var/lib/winch/workspaces"}'
+winch capability set workspace --disabled        # drain live layers
+winch capability list
 ```
 
 - Unset or empty means `<db dir>/workspaces` — with the default store,
   `~/.winch/workspaces`. A temp DB kept by a test keeps its workspaces with it.
 - Read when a layer is created, so the next layer picks a new root up without a
   restart; a written `path` is never relocated.
-- `store.workspaceRoot` reports the root in effect.
+- `winch capability set` is the only writer; the tool and HTTP surfaces read.
+  Code holds the same call: `store.capability.set(name, { enabled, config })`.
 
 ### Don'ts
 

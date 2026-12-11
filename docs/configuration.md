@@ -28,5 +28,5 @@ overrides starts with dispatch enabled.
 | Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
 
 Capability settings are not tuning knobs and have no env form: they live in
-`config_json` on the capability row, set through the registry. See
+`config_json` on the capability row, written with `winch capability set`. See
 [capabilities.md](capabilities.md).

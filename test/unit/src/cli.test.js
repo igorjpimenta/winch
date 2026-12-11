@@ -263,3 +263,43 @@ test("webhook register uses WINCH_WEBHOOK_BEARER when --bearer is absent", async
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("capability set writes the toggle and config; list reads them back", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
+  const db = path.join(dir, "store.sqlite");
+  try {
+    let r = runDb(db, "capability", "set", "workspace", "--disabled", "--config", JSON.stringify({ root: "/tmp/winch-ws" }));
+    assert.equal(r.status, 0);
+    const row = JSON.parse(r.stdout);
+    assert.equal(row.name, "workspace");
+    assert.equal(row.enabled, false);
+    assert.deepEqual(row.config, { root: "/tmp/winch-ws" });
+
+    r = runDb(db, "capability", "list");
+    assert.equal(r.status, 0);
+    assert.deepEqual(JSON.parse(r.stdout).map((x) => [x.name, x.enabled, x.config]), [["workspace", false, { root: "/tmp/winch-ws" }]]);
+
+    r = runDb(db, "capability", "set", "workspace", "--enabled");
+    assert.equal(r.status, 0);
+    assert.equal(JSON.parse(r.stdout).enabled, true);
+    assert.deepEqual(JSON.parse(r.stdout).config, { root: "/tmp/winch-ws" }, "the toggle keeps the settings");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("capability set validates the name, the config shape and the change", () => {
+  let r = run("capability", "set", "nope", "--enabled");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /unknown capability: nope \(known: workspace\)/);
+
+  r = run("capability", "set", "workspace", "--config", "[1,2]");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--config must be a JSON object/);
+
+  r = run("capability", "set", "workspace");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /needs --enabled, --disabled or --config/);
+});

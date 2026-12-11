@@ -364,6 +364,8 @@ directory. [Capabilities](docs/capabilities.md).
 | `webhook revoke [--topic T] --id I` | remove a webhook subscription |
 | `webhook test [--topic T] [--harness H] [--id I]` | POST a ping to webhook subscriptions |
 | `webhook serve [--port N] [--host H] [--config JSON\|PATH]` | serve dispatch registration, recovery and the wake pump |
+| `capability list` | list capability toggles and settings |
+| `capability set <name> [--enabled\|--disabled] [--config JSON\|PATH]` | toggle a capability or replace its settings (the write side of the registry) |
 
 ## Deploy (any server)
 
