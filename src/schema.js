@@ -64,6 +64,18 @@ export const items = sqliteTable("items", {
   index("idx_items_kind_created").on(table.kind, table.createdAt),
 ]);
 
+export const workspaces = sqliteTable("workspaces", {
+  itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
+  path: text("path").notNull(),
+  state: text("state").notNull().default("active"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("uq_workspaces_path").on(table.path),
+  check("workspaces_state", sql`${table.state} IN ('active', 'draining')`),
+  index("idx_workspaces_state").on(table.state),
+]);
+
 export const itemState = sqliteTable("item_state", {
   itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
   revision: integer("revision").notNull().default(0),
@@ -95,6 +107,13 @@ export const itemTags = sqliteTable("item_tags", {
   primaryKey({ columns: [table.itemId, table.tag] }),
   index("idx_tags_tag").on(table.tag),
 ]);
+
+export const capabilities = sqliteTable("capabilities", {
+  name: text("name").primaryKey(),
+  enabled: integer("enabled").notNull().default(1),
+  configJson: text("config_json").notNull().default("{}"),
+  updatedAt: integer("updated_at").notNull(),
+});
 
 export const workSessions = sqliteTable("work_sessions", {
   id: text("id").primaryKey(),

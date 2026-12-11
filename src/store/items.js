@@ -5,7 +5,7 @@ import { newItemId } from "../ids.js";
 import { resolveAssignmentPair } from "../reserved.js";
 import { EXECUTION_KINDS, ITEM_KINDS } from "../schema.js";
 
-export function createItemApi({ core }) {
+export function createItemApi({ core, apis }) {
   const {
     db, now, jsonIn, ITEM_SELECT, decorate, getRow, listRows, appendEvent,
     kindForTransition, STATUSES_BY_KIND, DEFAULT_STATUS, ITEM_TERMINAL,
@@ -43,6 +43,9 @@ export function createItemApi({ core }) {
         if (kind === "task" && parent.kind !== "story" && parent.kind !== "task") throw new Error(`task parent must be a story or task: ${parentId}`);
       }
       const t = input.createdAt ?? now();
+      const wantWorkspace = kind === "task" && apis.capability.enabled("workspace");
+      const hadWorkspace = wantWorkspace ? Boolean(apis.workspace.get(id)) : false;
+      let workspaceDir = null;
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare(`
@@ -63,7 +66,8 @@ export function createItemApi({ core }) {
           assigneeHarness, assigneeAgent,
           t, ITEM_TERMINAL.has(status) ? t : null, null,
         );
-        for (const tag of input.capabilities ?? []) {
+        if (wantWorkspace) workspaceDir = apis.workspace.create({ itemId: id, at: t }).path;
+        for (const tag of input.tags ?? []) {
           db.prepare("INSERT OR IGNORE INTO item_tags(item_id, tag, source, created_at) VALUES (?, ?, ?, ?)")
             .run(id, String(tag), input.tagSource ?? "assign", t);
         }
@@ -97,6 +101,7 @@ export function createItemApi({ core }) {
         db.exec("COMMIT");
       } catch (err) {
         db.exec("ROLLBACK");
+        if (workspaceDir && !hadWorkspace) apis.workspace.removeDir(workspaceDir);
         throw err;
       }
       return itemApi.get(id, { includeDeleted: true });
@@ -195,9 +200,9 @@ export function createItemApi({ core }) {
            WHERE item_id=?
         `).run(status, JSON.stringify(next.state_json ?? {}), next.assignee_harness, next.assignee_agent,
           t, next.closed_at, next.deleted_at, id);
-        if (patch.capabilities !== undefined) {
+        if (patch.tags !== undefined) {
           db.prepare("DELETE FROM item_tags WHERE item_id=?").run(id);
-          for (const tag of patch.capabilities ?? []) {
+          for (const tag of patch.tags ?? []) {
             db.prepare("INSERT OR IGNORE INTO item_tags(item_id, tag, source, created_at) VALUES (?, ?, ?, ?)")
               .run(id, String(tag), patch.tagSource ?? "assign", t);
           }

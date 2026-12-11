@@ -38,8 +38,8 @@ test("plan → claim → done makes the dependent task claimable by its own work
       title: "S",
       acceptance: "AC",
       tasks: [
-        { title: "build", description: "build it", capabilities: ["build"] },
-        { title: "verify", description: "check it", capabilities: ["verify"], dependsOn: ["s0t0"] },
+        { title: "build", description: "build it", tags: ["build"] },
+        { title: "verify", description: "check it", tags: ["verify"], dependsOn: ["s0t0"] },
       ],
     }],
   });

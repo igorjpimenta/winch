@@ -16,6 +16,7 @@ import { startDispatchServer } from "./webhook/server.js";
 import { declaredFromEnv } from "./identity.js";
 import { HUMAN_AGENT } from "./reserved.js";
 import { resolveDbPath } from "./paths.js";
+import { CAPABILITIES } from "./capabilities/index.js";
 
 export { resolveDbPath };
 
@@ -62,7 +63,11 @@ const USAGE = `usage: winch <command>
                                            list per-consumer delivery ledger rows
   webhook revoke [--topic T] --id I       remove a webhook subscription
   webhook test [--topic T] [--harness H] [--id I]
-                                           POST a ping to webhook subscriptions`;
+                                           POST a ping to webhook subscriptions
+  capability list                          list capability toggles and settings
+  capability set <name> [--enabled|--disabled] [--config JSON|PATH]
+                                           toggle a capability or replace its settings
+  capability provision <name> --item ID    create a layer the item is missing`;
 
 function fail(msg, code = 2) {
   console.error(msg);
@@ -501,6 +506,66 @@ export async function runCli(argv) {
       } finally {
         store.close();
       }
+      return;
+    }
+
+    case "capability": {
+      const [sub, name, ...subRest] = rest;
+      const view = (r) => ({ name: r.name, enabled: r.enabled, known: r.known, config: r.config, updated_at: r.updated_at });
+      if (sub === "list") {
+        const store = openStore();
+        try {
+          console.log(JSON.stringify(store.capability.list().map(view), null, 2));
+        } finally {
+          store.close();
+        }
+        return;
+      }
+      if (!["set", "provision"].includes(sub)) fail("usage: winch capability (list|set|provision) …");
+      if (!name) fail(`usage: winch capability ${sub} <name> …`);
+      if (!CAPABILITIES[name]) fail(`unknown capability: ${name} (known: ${Object.keys(CAPABILITIES).join(", ")})`);
+      const { values } = parseArgs({
+        args: subRest,
+        options: {
+          enabled: { type: "boolean" },
+          disabled: { type: "boolean" },
+          config: { type: "string" },
+          item: { type: "string" },
+        },
+      });
+      if (sub === "provision") {
+        if (!values.item) fail("usage: winch capability provision <name> --item ID");
+        const store = openStore();
+        let layer;
+        try {
+          layer = store.capability.provision(name, values.item);
+        } catch (e) {
+          store.close();
+          fail(`winch: ${e.message}`);
+        }
+        store.close();
+        console.log(JSON.stringify(layer, null, 2));
+        return;
+      }
+      if (values.enabled && values.disabled) fail("winch: choose one of --enabled or --disabled");
+      const config = values.config === undefined ? undefined : loadConfig(values);
+      if (config !== undefined && (config === null || typeof config !== "object" || Array.isArray(config))) {
+        fail("winch: --config must be a JSON object");
+      }
+      const enabled = values.enabled ? true : values.disabled ? false : undefined;
+      if (enabled === undefined && config === undefined) {
+        fail("winch: capability set needs --enabled, --disabled or --config");
+      }
+      const store = openStore();
+      let row;
+      try {
+        row = store.capability.set(name, { enabled, config });
+      } catch (e) {
+        store.close();
+        fail(`winch: ${e.message}`);
+      }
+      store.close();
+      console.log(JSON.stringify(view(row), null, 2));
       return;
     }
 

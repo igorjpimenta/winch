@@ -50,7 +50,7 @@ test("refuses unknown, non-ready and not-claimable ids distinctly", async () => 
 });
 
 test("a caps requirement refuses a claim that offers none", async () => {
-  const { task } = h.seedReadyTask({ capabilities: ["gpu"] });
+  const { task } = h.seedReadyTask({ tags: ["gpu"] });
   assert.equal((await h.call("backlog_claim", { taskId: task.id })).details.reason, "not_ready");
   const withCaps = await h.call("backlog_claim", { taskId: task.id, capabilities: ["gpu"] });
   assert.equal(withCaps.details.status, "ok");

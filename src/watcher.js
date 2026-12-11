@@ -36,7 +36,7 @@ export function tick(store, { config: override = null } = {}) {
     executionArgs: r.task.execution_args,
     assigned: r.task.assignee_agent,
     assignedHarness: r.task.assignee_harness,
-    capabilities: r.task.capabilities,
+    tags: r.task.tags,
     storyId: r.story.id,
     epicId: r.epic.id,
   }));

@@ -10,7 +10,7 @@ export function createReadTools({ store, logger }) {
     description: t.description ?? null,
     status: t.status,
     assigned: t.assignee_agent ?? null,
-    capabilities: t.capabilities?.length ? t.capabilities : null,
+    tags: t.tags?.length ? t.tags : null,
     result_summary: t.result_summary ?? null,
     artifacts: store.artifact.listFor(t.id).map((a) => a.uri),
   });
@@ -62,9 +62,9 @@ export function createReadTools({ store, logger }) {
         const story = task.story_id ? store.story.get(task.story_id) : null;
         const epic = task.epic_id ? store.epic.get(task.epic_id) : null;
         const artifacts = story ? collectStoryArtifacts(store, story.id) : [];
-        const requiredCaps = Array.isArray(task.capabilities) && task.capabilities.length > 0
-          ? task.capabilities
-          : Array.isArray(story?.capabilities) && story.capabilities.length > 0 ? story.capabilities : [];
+        const requiredTags = Array.isArray(task.tags) && task.tags.length > 0
+          ? task.tags
+          : Array.isArray(story?.tags) && story.tags.length > 0 ? story.tags : [];
         const offered = Array.isArray(args?.capabilities) ? args.capabilities : [];
         const deps = store.dep.listOutgoing(task.id).map((e) => {
           const item = store.item.get(e.to_id);
@@ -77,8 +77,8 @@ export function createReadTools({ store, logger }) {
         if (!epic) blockers.push("epic missing");
         if (!depsResolved(store, task.id)) blockers.push("task dependencies unresolved");
         if (task.assignee_agent !== identity.agent) blockers.push(`assigned to ${task.assignee_agent ?? "nobody"}`);
-        if (offered.length > 0 && requiredCaps.length > 0 && !offered.some((c) => requiredCaps.includes(c))) {
-          blockers.push(`requires [${requiredCaps.join(", ")}]`);
+        if (offered.length > 0 && requiredTags.length > 0 && !offered.some((c) => requiredTags.includes(c))) {
+          blockers.push(`requires [${requiredTags.join(", ")}]`);
         }
         return ok(
           JSON.stringify({
@@ -88,7 +88,7 @@ export function createReadTools({ store, logger }) {
             epic: epic ? { id: epic.id, title: epic.title, description: epic.description, acceptance: epic.acceptance, status: epic.status, priority: epic.priority } : null,
             artifacts,
             dependencies: deps,
-            readiness: { ready: blockers.length === 0, blockers, requiresCapabilities: requiredCaps, assignedTo: task.assignee_agent ?? null },
+            readiness: { ready: blockers.length === 0, blockers, requiresTags: requiredTags, assignedTo: task.assignee_agent ?? null },
             recentEvents: store.event.listFor(task.id).slice(-10).map((e) => ({ id: e.id, kind: e.kind, actor: e.actor, note: e.note, at: e.created_at })).reverse(),
             brief: story ? renderReceiverPrompt({ task, story, epic, artifacts }) : null,
           }),

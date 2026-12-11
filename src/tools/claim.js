@@ -1,6 +1,7 @@
 // claim.js — claim one task by id, or the next ready task for this agent.
 import { readyTasks } from "../ready-queue.js";
 import { identitySessionKey } from "../identity.js";
+import { ensureWorkspace } from "../capabilities/workspace/index.js";
 import { ok, err, collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
 
 export function createClaimTools({ store, logger }) {
@@ -21,7 +22,15 @@ export function createClaimTools({ store, logger }) {
             const c = candidates[0];
             return ok(JSON.stringify({ dryRun: true, task: c.task, story: { id: c.story.id, title: c.story.title, acceptance: c.story.acceptance }, epic: { id: c.epic.id, title: c.epic.title } }), { status: "ok", dryRun: true, agentId, taskId: c.task.id });
           }
+          const workspaceErrors = [];
           for (const c of candidates) {
+            try {
+              ensureWorkspace(store, c.task.id);
+            } catch (e) {
+              workspaceErrors.push(`${c.task.id}: ${e?.message ?? e}`);
+              logger?.warn?.(`backlog_claim: workspace for ${c.task.id} unavailable: ${e?.message ?? e}`);
+              continue;
+            }
             const claimed = store.task.claim({ id: c.task.id, agentId, harness: identity.harness, session: identity.session, sessionKey, watchdogMs: cfg.leaseSeconds * 1000, consumerId: identity.consumer, ownerInstance: identity.instance });
             if (!claimed) continue;
             logger?.info?.(`backlog: ${agentId} claimed ${claimed.id} from the ready queue`);
@@ -43,6 +52,9 @@ export function createClaimTools({ store, logger }) {
               { status: "ok", agentId, taskId: claimed.id }
             );
           }
+          if (workspaceErrors.length === candidates.length) {
+            return err(`backlog_claim: no candidate workspace could be provisioned — ${workspaceErrors[0]}`, "workspace_failed", { agentId });
+          }
           return ok(JSON.stringify({ empty: true, raced: true }), { status: "empty", reason: "all_candidates_raced", agentId });
         } catch (e) {
           logger?.warn?.(`backlog_claim (ready queue) failed: ${e?.message}`);
@@ -59,6 +71,11 @@ export function createClaimTools({ store, logger }) {
         if (!c) return err(`${task.id} is ready but not currently claimable (deps unmet or caps mismatch) — nothing claimed.`, "not_ready", { taskId: task.id });
         if (args?.dryRun) {
           return ok(JSON.stringify({ dryRun: true, task: c.task, story: { id: c.story.id, title: c.story.title, acceptance: c.story.acceptance }, epic: { id: c.epic.id, title: c.epic.title } }), { status: "ok", dryRun: true, agentId, taskId: task.id });
+        }
+        try {
+          ensureWorkspace(store, c.task.id);
+        } catch (e) {
+          return err(`backlog_claim: workspace for ${c.task.id} unavailable: ${e?.message ?? e}`, "workspace_failed", { taskId: c.task.id });
         }
         const claimed = store.task.claim({ id: c.task.id, agentId, harness: identity.harness, session: identity.session, sessionKey, watchdogMs: cfg.leaseSeconds * 1000, consumerId: identity.consumer, ownerInstance: identity.instance });
         if (!claimed) return ok(JSON.stringify({ empty: true, raced: true }), { status: "empty", reason: "claim_raced", agentId, taskId: task.id });

@@ -53,7 +53,7 @@ export function createPlanTools({ store, logger }) {
             acceptance: s.acceptance,
             status: "backlog",
             priority: s.priority ?? epic.priority,
-            capabilities: s.capabilities,
+            tags: s.tags,
           });
           createdIds.push(story.id);
           const tasks = (s.tasks ?? []).map((t, ti) => {
@@ -65,7 +65,7 @@ export function createPlanTools({ store, logger }) {
               status: "backlog",
               executionKind: t.executionKind ?? "manual",
               executionArgs: t.executionArgs,
-              capabilities: t.capabilities ?? s.capabilities,
+              tags: t.tags ?? s.tags,
             });
             createdIds.push(task.id);
             idByKey.set(key, task.id);
@@ -134,7 +134,7 @@ export function createPlanTools({ store, logger }) {
             acceptance: st.acceptance,
             status: "backlog",
             priority: st.priority ?? epic.priority,
-            capabilities: st.capabilities,
+            tags: st.tags,
           });
           created.stories.push({ id: row.id, title: row.title });
           (st.tasks ?? []).forEach((t, ti) => {
@@ -162,7 +162,7 @@ export function createPlanTools({ store, logger }) {
             status: "backlog",
             executionKind: t.executionKind ?? "manual",
             executionArgs: t.executionArgs,
-            capabilities: t.capabilities ?? parent?.capabilities,
+            tags: t.tags ?? parent?.tags,
             assigned: t.assigned ?? null,
             assigneeHarness: t.assigned ? identity.harness : null,
           });

@@ -9,6 +9,7 @@ import { assertCleanTriple } from "../identity.js";
 import { resolveRequestConfig } from "../config.js";
 import { TOOL_DEFS } from "./definitions.js";
 import { err } from "./shared.js";
+import { createCapabilityTools } from "./capability.js";
 import { createClaimTools } from "./claim.js";
 import { createAcceptWakeTools } from "./accept-wake.js";
 import { createAssignTools } from "./assign.js";
@@ -23,6 +24,7 @@ export { collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
 export function createToolHandlers(store, logger) {
   const baseConfig = store.config;
   const handlers = {
+    ...createCapabilityTools({ store, logger }),
     ...createClaimTools({ store, logger }),
     ...createAcceptWakeTools({ store, logger }),
     ...createAssignTools({ store, logger }),

@@ -27,7 +27,7 @@ export function createAssignTools({ store, logger }) {
           const updated = store.story.update(story.id, {
             assigned,
             assigneeHarness: assigned ? identity.harness : null,
-            capabilities: args?.capabilities !== undefined ? args.capabilities : story.capabilities ?? undefined,
+            tags: args?.tags !== undefined ? args.tags : story.tags ?? undefined,
           });
           store.event.append({
             itemId: story.id,
@@ -43,7 +43,7 @@ export function createAssignTools({ store, logger }) {
           const warning = updated.status === "ready" ? noRouteWarning(store, updated.assignee_harness) : null;
           if (warning) logger?.warn?.(`backlog: ${warning.message}`);
           return ok(
-            JSON.stringify({ ok: true, story: { id: updated.id, status: updated.status, assigned: updated.assignee_agent, capabilities: updated.capabilities }, ...(warning ? { warning } : {}) }),
+            JSON.stringify({ ok: true, story: { id: updated.id, status: updated.status, assigned: updated.assignee_agent, tags: updated.tags }, ...(warning ? { warning } : {}) }),
             { status: "ok", level: "story", id: updated.id, assigned: updated.assignee_agent, agent: identity.agent, ...(warning ? { warning } : {}) }
           );
         } catch (e) {
@@ -64,7 +64,7 @@ export function createAssignTools({ store, logger }) {
           agentId: args?.agent ?? null,
           harness: identity.harness,
           actor: qualified,
-          capabilities: args?.capabilities,
+          tags: args?.tags,
         });
         logger?.info?.(`backlog: ${qualified} assigned ${task.id} -> ${updated.assignee_agent ?? "nobody"}`);
         // Wake signal only when the write actually enqueued: routesForEvent
@@ -72,7 +72,7 @@ export function createAssignTools({ store, logger }) {
         const warning = updated.status === "ready" ? noRouteWarning(store, updated.assignee_harness) : null;
         if (warning) logger?.warn?.(`backlog: ${warning.message}`);
         return ok(
-          JSON.stringify({ ok: true, task: { id: updated.id, status: updated.status, assigned: updated.assignee_agent, capabilities: updated.capabilities }, ...(warning ? { warning } : {}) }),
+          JSON.stringify({ ok: true, task: { id: updated.id, status: updated.status, assigned: updated.assignee_agent, tags: updated.tags }, ...(warning ? { warning } : {}) }),
           { status: "ok", taskId: updated.id, assigned: updated.assignee_agent, agent: identity.agent, ...(warning ? { warning } : {}) }
         );
       } catch (e) {

@@ -2,7 +2,7 @@
 // assigned work after a harness restart.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
@@ -176,6 +176,9 @@ test("webhook delivery sends the admission id and bearer", async () => {
   assert.equal(receiver.rows[0].body.admissionId, offer.id);
   assert.equal(receiver.rows[0].body.itemId, row.item_id);
   assert.equal(receiver.rows[0].body.attemptNo, offer.attempt_no);
+  assert.deepEqual(receiver.rows[0].body.capabilities, ["workspace"]);
+  assert.equal(receiver.rows[0].body.workspace, undefined, "the payload names the capability, not its path");
+  assert.ok(existsSync(store.capability.read("workspace", row.item_id).data.path), "the layer exists before the wake leaves");
   assert.equal(store.admission.get(offer.id).status, "offered");
 });
 
@@ -337,6 +340,39 @@ test("register and recover endpoints are available on the server", async () => {
   assert.equal(rec.status, 200);
   const body = await rec.json();
   assert.ok(Array.isArray(body.start));
+});
+
+test("the capability route reads the layer without provisioning it", async () => {
+  srv = await startDispatchServer({ store, port: 0, intervalMs: 60000 });
+  const base = `http://127.0.0.1:${srv.port}`;
+  const { story } = hierarchy();
+
+  store.capability.set("workspace", { enabled: false });
+  const task = store.task.create({ storyId: story.id, title: "T" });
+  store.capability.set("workspace", { enabled: true });
+
+  const res = await fetch(`${base}/capabilities/workspace?item=${task.id}`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    name: "workspace",
+    itemId: task.id,
+    enabled: true,
+    data: { state: null, path: null, since: null, exists: false },
+  });
+  assert.equal(store.workspace.get(task.id), null, "the route creates no row");
+
+  const missing = await fetch(`${base}/capabilities/workspace`);
+  assert.equal(missing.status, 400);
+
+  const unknown = await fetch(`${base}/capabilities/workspace?item=TASK-nope`);
+  assert.equal(unknown.status, 404);
+
+  const noName = await fetch(`${base}/capabilities/workpsace?item=${task.id}`);
+  assert.equal(noName.status, 404, "an unimplemented name is not a layerless capability");
+
+  const list = await fetch(`${base}/capabilities`);
+  assert.equal(list.status, 200);
+  assert.deepEqual(await list.json(), [{ name: "workspace", enabled: true }], "names and toggles only");
 });
 
 test("recover endpoint offers queued work", async () => {
@@ -634,13 +670,14 @@ test("recover re-admits a ready task whose admission expired", async (t) => {
   assert.equal(store.delivery.allForAttempt(first.start[0].admissionId, first.start[0].attemptNo).length, 1);
 });
 
-test("recover re-admits ready work for its own harness, capability tags included", () => {
+test("recover re-admits ready work for its own harness only", () => {
   store.webhook.upsert({ topic: "dispatch", id: "a", harness: "test", instanceId: "a", url: "http://127.0.0.1:1/wake", bearer: "tok" });
   const mine = seedAssigned();
   const theirs = seedAssigned({ harness: "other" });
   store.task.update(mine.task.id, { status: "ready", actor: "test" });
   store.task.update(theirs.task.id, { status: "ready", actor: "test" });
-  store.task.update(mine.task.id, { capabilities: ["rust"] });
+  store.task.update(mine.task.id, { tags: ["rust"] });
+  assert.deepEqual(store.task.get(mine.task.id).tags, ["rust"]);
 
   const result = recover(store, { harness: "test", consumerId: "a", at: Date.now(), mutate: true });
   assert.deepEqual(result.start.map((s) => s.itemId), [mine.task.id],

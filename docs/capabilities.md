@@ -1,0 +1,142 @@
+# Capabilities
+
+A capability is something a deployment has turned on that gives items
+something extra: a directory, an endpoint, a runner. Winch keeps two things
+apart:
+
+- the **registry** (`capabilities`) — one toggle and its settings per
+  capability this deployment has touched;
+- the **layer** — the per-item data the capability owns, in its own table.
+
+## Available capabilities
+
+| capability | applies to | adds | layer table | config | mechanics |
+|---|---|---|---|---|---|
+| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](../src/capabilities/workspace/README.md) |
+
+Each capability's mechanics live beside its module, in
+`src/capabilities/<name>/README.md`. This page covers only what is common to
+all of them: the registry, the layer lifecycle, the item contract and the read
+surfaces.
+
+## The registry
+
+Capabilities are toggles, not code paths. The vocabulary, the prerequisites
+and what happens when one is absent live in code; the table stores only state.
+A missing row means "not toggled": `enabled()` reports it as on — for a name
+this build implements. A row naming no module is off everywhere: it is left
+out of `names()` and of the item's `capabilities`, and `set()` refuses it.
+
+| column | meaning |
+|---|---|
+| `name` | capability name (`workspace`, …); the identity and lookup key |
+| `enabled` | `1` / `0` toggle |
+| `config_json` | capability-specific settings, `{}` when it has none |
+| `updated_at` | when the row last changed |
+
+## Capabilities are code
+
+Each capability is a folder under `src/capabilities/` — `index.js` for the
+code, `README.md` for its mechanics — and declares:
+
+- `meta` — its name, the item kinds it applies to, and the layer table if it
+  has one;
+- `validate(config)` — refuses settings the capability cannot honor, called
+  before the row is written;
+- its layer API when it has one (`create`, `ensure`, `provision`, `read`,
+  `drop`, …);
+- the helpers its consumers call.
+
+`src/capabilities/index.js` maps the modules, builds the registry instance and
+derives an item's capability list. `src/store/capabilities.js` stores the
+toggles and is the single choke point: `get`, `enabled`, `names`, `set`,
+`list`, `read`, `provision`.
+
+Adding a capability is a folder with its `index.js` and `README.md`, a
+`CAPABILITIES` entry, a layer table and its migration if it owns per-item data,
+and a seed row when it ships on. It also
+needs its hooks where the layer must exist before it is announced — for
+`workspace`, task creation, claim and wake delivery. The registry needs no
+change: `set()` drains or promotes whatever layer the module exposes.
+
+## Layers
+
+A layer is one row per item, keyed by `item_id` and cascading from `items`. The
+mechanic is the same for every capability:
+
+```mermaid
+flowchart LR
+  N[no layer] -->|item created while on| A[active]
+  N -->|first ensure while on| A
+  A -->|capability off: drain| D[draining]
+  D -->|capability on: promote| A
+  A -->|item closed| X[row and resource removed]
+  D -->|item closed| X
+```
+
+- The row is created with the item while the capability is on, or lazily the
+  first time something needs it. `ensure` is idempotent and never changes
+  `state`, so a wake cannot resurrect a capability that is off.
+- Switching the capability off moves every `active` row to `draining` in the
+  same transaction as the toggle: a running receiver keeps what it already has
+  until the item closes, no new row is created, and nothing is deleted.
+- Switching it on promotes `draining` back to `active` in place. Enabling never
+  invents a row for an item that had none.
+- Closing an item drops its row together with whatever the capability owns.
+  Cleanup is a sweep off the dispatch tick, never part of the status write.
+- Nothing about a layer is stored on `items`; it reaches the item read already
+  derived.
+
+## Item contract
+
+Every item read carries both:
+
+- `tags` — the requirements recorded in `item_tags`; independent of any
+  capability.
+- `capabilities` — the enabled registry names that apply to the item's kind,
+  plus any live layer. A draining layer stays listed so a resumed session keeps
+  what it already has; a name no module implements is never listed. Neither is
+  a column on `items`.
+
+## Reading a capability
+
+The wake payload names capabilities, never their data: a task with a layer gets
+`"capabilities": ["workspace"]` and no path. A receiver reads one capability
+with either surface and lists the registry with either of the other two:
+
+- `backlog_capability_read({ name: "workspace", itemId })`
+- `GET /capabilities/workspace?item=TASK-…`
+- `backlog_capability_list()`
+- `GET /capabilities`
+
+The read returns the item's half in `data`, shaped by the capability itself:
+
+```json
+{ "name": "<capability>", "itemId": "TASK-…", "enabled": true, "data": { "…": "…" } }
+```
+
+`workspace` reports `state`, `path`, `since` and `exists`; its
+[README](../src/capabilities/workspace/README.md) has the concrete example.
+
+```mermaid
+flowchart LR
+  W["wake names the capability"] --> R["read(name, item)"]
+  R --> K{"name is a module?"}
+  K -->|no| X["not_found: a typo is not a state"]
+  K -->|yes| G{"applies to this kind?"}
+  G -->|no| F["enabled: false, data: {}"]
+  G -->|yes| L{layer row?}
+  L -->|yes| P["data: the capability's fields"]
+  L -->|no| Z["data: the fields, unset"]
+```
+
+`data` is `{}` for an item the capability does not apply to, and its fields are
+`null` (or `false`, for `exists`) when the item has no layer. A capability
+without a layer reports `{}` and its data lives in its own read. Unknown
+capability names answer `not_found`, the same way an unknown item does. All
+reads are side-effect free: a read never creates a directory or a row, so
+polling one can never provision.
+
+The list surfaces return names and toggles only — `[{ "name": "workspace",
+"enabled": true }]`. Settings are operator state and are not exposed over MCP
+or HTTP.

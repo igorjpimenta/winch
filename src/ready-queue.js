@@ -16,9 +16,10 @@
 import { depsResolved } from "./deps.js";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "./reserved.js";
 
-function effectiveCaps(task, story) {
-  if (Array.isArray(task.capabilities) && task.capabilities.length > 0) return task.capabilities;
-  if (Array.isArray(story?.capabilities) && story.capabilities.length > 0) return story.capabilities;
+// Items carry `tags`; `capabilities` is what the agent offers.
+function effectiveTags(task, story) {
+  if (Array.isArray(task.tags) && task.tags.length > 0) return task.tags;
+  if (Array.isArray(story?.tags) && story.tags.length > 0) return story.tags;
   return [];
 }
 
@@ -50,7 +51,7 @@ export function readyTasks(store, opts = {}) {
     // A named harness binds even without an agent: the caller asked for work
     // this harness can run, and another harness's rows would eat its limit.
     if (harness && task.assignee_harness !== harness) continue;
-    const required = effectiveCaps(task, story);
+    const required = effectiveTags(task, story);
     if (!ignoreCapabilities && !capMatch(required, capabilities)) continue;
     if (!depsResolved(store, task.id)) continue;
     if (!depsResolved(store, story.id)) continue;

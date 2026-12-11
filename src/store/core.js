@@ -10,6 +10,7 @@ import {
   EXECUTION_KINDS,
   ITEM_KINDS,
 } from "../schema.js";
+import { capabilityNamesFor } from "../capabilities/index.js";
 
 export const MAX_ATTEMPTS = 3;
 
@@ -74,7 +75,8 @@ export function createCore({ db, cfg }) {
       ...r,
       state_json: jsonIn(r.state_json) ?? {},
       execution_args: jsonIn(r.execution_args) ?? {},
-      capabilities: tags,
+      tags,
+      capabilities: capabilityNamesFor(db, r),
       assigned: r.assignee_agent ?? null,
       attempt_count: count,
       claimed_at: live?.claimed_at ?? null,
