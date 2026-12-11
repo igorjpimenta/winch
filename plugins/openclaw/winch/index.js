@@ -2,10 +2,8 @@ import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { buildWinchMeta } from "./meta.js";
 import { createWakeGuard, postSettle, registerReceiver, startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
 import { accumulateUsage, carriesItemId, llmOutputUsage, remember, reportReplyUsage } from "./usage.js";
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { buildWake } from "./wake.js";
 import { hostname } from "node:os";
-import path from "node:path";
 
 // One process, several plugin instances: they reconcile the same core, so the
 // dedupe table is shared or every instance spawns its own child per attempt.
@@ -15,68 +13,6 @@ const inFlight = new Map();
 // a full replacement of event.params with _meta.winch set unconditionally on
 // every winch tool call. A call without a resolvable session/agent returns
 // undefined and is refused by the server; the model cannot supply identity.
-// scheduleSessionTurn only commits for bundled plugins; an npm adapter wakes
-// by starting a one-shot agent session through the CLI. The gateway's own
-// argv[1] is the internal dist entry, which has no `agent` subcommand, so
-// resolve the package's CLI shim beside it.
-function buildWake({ cfg, logger }) {
-  const candidates = [
-    cfg.dispatchOpenclawBin,
-    path.resolve(path.dirname(process.argv[1] ?? ""), "..", "openclaw.mjs"),
-    "/opt/homebrew/bin/openclaw",
-  ].filter(Boolean);
-  const entry = candidates.find((c) => { try { return existsSync(c); } catch { return false; } }) ?? candidates[0];
-  return ({ agent, message, sessionKey, cwd = null }) => {
-    const tryOnce = () =>
-      new Promise((resolve, reject) => {
-        const args = [
-          entry,
-          "agent",
-          "--agent", agent,
-          "--session-key", `agent:${agent}:winch:${sessionKey ?? message}`,
-          "--message", message,
-        ];
-        // The gateway marks its own env; a child that inherits the
-        // service markers exits before doing any work.
-        const env = { ...process.env };
-        for (const key of [
-          "OPENCLAW_LAUNCHD_LABEL",
-          "OPENCLAW_SERVICE_KIND",
-          "OPENCLAW_SERVICE_MARKER",
-          "OPENCLAW_SERVICE_MANAGED_ENV_KEYS",
-          "OPENCLAW_SYSTEMD_UNIT",
-          "OPENCLAW_WINDOWS_TASK_HIDDEN_LAUNCHER",
-          "OPENCLAW_WINDOWS_TASK_NAME",
-        ]) delete env[key];
-        const child = spawn(process.execPath, args, {
-          detached: true,
-          stdio: ["ignore", "ignore", "pipe"],
-          ...(cwd ? { cwd } : {}),
-          env,
-        });
-        let stderr = "";
-        child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
-        child.on("error", reject);
-        child.on("exit", (code) =>
-          code === 0 ? resolve() : reject(new Error(`exit ${code}${stderr ? `: ${stderr.trim().split("\n").slice(-2).join(" | ")}` : ""}`))
-        );
-        child.unref();
-      });
-    return (async () => {
-      let last;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          return await tryOnce();
-        } catch (e) {
-          last = e;
-          await new Promise((r) => setTimeout(r, 5000));
-        }
-      }
-      throw last;
-    })();
-  };
-}
-
 export default definePluginEntry({
   id: "winch",
   name: "Winch",
