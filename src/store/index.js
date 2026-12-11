@@ -51,16 +51,14 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   const finalPath = dbPath || resolveDbPath();
   const { sqlite: db, orm } = openDatabase({ dbPath: finalPath, logger });
   const cfg = resolveConfig({ explicit: explicitConfig ?? {} });
-  // Fallback only: the workspace root itself is `config_json` on the capability
-  // row. Beside the database (not in the OS temp dir) means directories survive
-  // a reboot only as long as the DB does, and a temp DB kept by a test keeps
-  // its workspaces with it.
+  // Fallback for `config_json.root`. Beside the database, so a temp DB kept by
+  // a test keeps its workspaces with it.
   const defaultWorkspaceRoot = path.join(path.dirname(finalPath), "workspaces");
   const core = createCore({ db, cfg });
 
   const apis = {};
   // Every capability is a module under `src/capabilities/`; the registry binds
-  // the toggle to the instances. Off drains a layer, on promotes it.
+  // the toggle to the instances.
   const capabilities = createCapabilityRegistry({ core, defaultWorkspaceRoot });
   apis.workspace = capabilities.workspace;
   apis.capability = createCapabilityApi({ core, capabilities });

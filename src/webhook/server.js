@@ -154,9 +154,9 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
     }
   }
 
-  // Recover hands rows to a receiver, so their directories must exist before
-  // the response leaves. A failure withholds the row and resets its delivery
-  // mark so the pump retries it instead of losing it.
+  // Recover hands rows out, so their directories must exist before the
+  // response leaves. A failure withholds the row and resets its delivery mark
+  // so the pump retries it.
   function prepareRecoverRows(result, { consumerId, at }) {
     const prepared = new Map();
     const prepare = (itemId) => {
@@ -322,8 +322,7 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
       }
       return;
     }
-    // The capability read: the only place a receiver learns a layer's data.
-    // Side-effect free, so a poll cannot create a directory or a row.
+    // The capability read: side-effect free, so a poll cannot provision.
     if (req.method === "GET" && url.pathname.startsWith("/capabilities/")) {
       if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
       const name = decodeURIComponent(url.pathname.slice("/capabilities/".length));

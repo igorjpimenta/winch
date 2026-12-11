@@ -1,26 +1,14 @@
 // The workspace capability: one directory per task, one row per directory.
 //
-// The row is the authority on where a task's session belongs — the wake
-// payload names the capability and the receiver reads the path from here. The
-// row is created with the task while the capability is on, or lazily on the
-// first claim or wake after it is switched on, and dropped with the directory
-// once the task closes. `draining` marks a layer whose capability was switched
-// off while the task still runs; the session keeps its cwd until close and no
-// new row is created meanwhile.
-//
-// The path is a pure function of the item id and the root, so a
-// closed-and-reopened task gets the same directory back without a tombstone
-// row. The root is deployment state and lives in the capability's `config_json`
-// (`{ "root": "/srv/winch/workspaces" }`) beside the toggle: the server that
-// owns the database decides where layers go, and a receiver is never told.
-// Only a layer that does not exist yet consults it — a row's `path` is fixed
-// once written, so re-pointing the root never relocates a live workspace.
+// The row is the authority on where a task's session belongs; the wake payload
+// names the capability and the receiver reads the path from here. `draining`
+// marks a layer whose capability was switched off while the task still runs:
+// the session keeps its cwd until close and no new row is created meanwhile.
 
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
-// What the registry needs to know without instantiating the layer: the item
-// kinds it applies to and the table that holds it.
+// What the registry needs without instantiating the layer.
 export const meta = { name: "workspace", kinds: ["task"], layer: "workspaces" };
 
 // Item ids are opaque, so the directory name cannot assume a shape. Anything
@@ -38,10 +26,8 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return db.prepare("SELECT * FROM workspaces WHERE item_id=?").get(itemId) ?? null;
   }
 
-  // Config over default, read per call: `set()` writes the row and the next
-  // layer picks the new root up without a restart. An empty or missing value
-  // leaves the default in place; a relative one resolves against the process
-  // cwd so the directory does not depend on where the path was written.
+  // Read per call, so a new root takes effect without a restart. `resolve`
+  // makes a relative value absolute here, not at `mkdir` time.
   function root() {
     const row = db.prepare("SELECT config_json FROM capabilities WHERE name='workspace'").get();
     const configured = (jsonIn(row?.config_json) ?? {}).root;
@@ -61,8 +47,8 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  // Idempotent: the item create path calls this inside its transaction, and
-  // the wake path calls `ensure` again before every payload.
+  // Idempotent: item creation calls this inside its transaction, and every
+  // wake calls it again before the payload leaves.
   function create({ itemId, at = now(), root: base = root() } = {}) {
     const existing = get(itemId);
     if (existing) {
@@ -87,17 +73,16 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return row;
   }
 
-  function markDraining({ at = now() } = {}) {
+  function drain({ at = now() } = {}) {
     return db.prepare("UPDATE workspaces SET state='draining', updated_at=? WHERE state='active'").run(at).changes;
   }
 
-  function promoteDraining({ at = now() } = {}) {
+  function promote({ at = now() } = {}) {
     return db.prepare("UPDATE workspaces SET state='active', updated_at=? WHERE state='draining'").run(at).changes;
   }
 
-  // Directory and row go together. A crash between them leaves a row whose
-  // directory is missing, which `ensure` recreates on the next wake; the
-  // reverse (directory gone, row gone) is the finished state.
+  // A crash between these two leaves a row without its directory, which
+  // `ensure` rebuilds; directory gone and row gone is the finished state.
   function drop(itemId, { at = now(), actor = "system" } = {}) {
     const row = get(itemId);
     if (!row) return null;
@@ -130,8 +115,6 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     `).all(limit);
   }
 
-  // The capability-level contract the registry calls: drain/promote for the
-  // toggle, read for the item contract.
   function read(itemId) {
     const row = get(itemId);
     return { state: row?.state ?? null, path: row?.path ?? null };
@@ -143,21 +126,18 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     pathFor,
     create,
     ensure,
-    markDraining,
-    promoteDraining,
+    drain,
+    promote,
     drop,
     removeDir,
     closedActive,
     read,
-    drain: markDraining,
-    promote: promoteDraining,
   };
 }
 
 // A wake for a task gets its directory when the capability is on; a task whose
-// layer predates the toggle switch keeps the one it has. When the capability is
-// off and no layer exists, there is nothing to create and the wake carries no
-// workspace capability.
+// layer predates the switch keeps the one it has. Off with no layer means
+// nothing to create, and the wake names no workspace.
 export function ensureWorkspace(store, itemId) {
   const item = store.item.get(itemId, { includeDeleted: true });
   if (!item || item.kind !== "task") return null;
@@ -165,8 +145,7 @@ export function ensureWorkspace(store, itemId) {
   return store.workspace.ensure(itemId);
 }
 
-// Called from the dispatch pump: a closed task's layer is removed on the next
-// tick rather than in the status write, so cleanup never blocks a transition.
+// Off the dispatch tick, so cleanup never blocks a status transition.
 export function cleanupClosedWorkspaces(store, { limit = 50 } = {}) {
   const removed = [];
   for (const row of store.workspace.closedActive(limit)) {

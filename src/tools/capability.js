@@ -1,8 +1,5 @@
 // capability.js — the read a receiver makes after a wake names a capability.
-//
-// The wake carries names, never data: a path is read here, for one item.
-// Read-only by construction, so a receiver may poll it without provisioning
-// anything.
+// The wake carries names, never data; nothing here provisions a layer.
 
 import { ok, err } from "./shared.js";
 

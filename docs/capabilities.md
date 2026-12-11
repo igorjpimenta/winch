@@ -152,20 +152,19 @@ flowchart TD
 
 ### The root
 
-Deployment state, stored on the capability row rather than in the process
-environment:
+The parent of the per-task directories is deployment state: it lives on the
+capability row as `{ "root": "/var/lib/winch/workspaces" }`, not in the process
+environment, and the server that owns the database sets it through the registry
+with an absolute path:
 
-```json
-{ "root": "/srv/winch/workspaces" }
+```js
+store.capability.set("workspace", { config: { root: "/var/lib/winch/workspaces" } });
 ```
 
-The server that owns the database sets it through the registry:
-`store.capability.set("workspace", { config: { root: "/srv/winch/workspaces" } })`.
-
-- Missing or empty `root` means `<db dir>/workspaces`, beside the database, so a
-  temp DB kept by a test keeps its workspaces with it.
-- It is read when a layer is created, so the next layer picks a new root up
-  without a restart; a written `path` is never relocated.
+- Unset or empty means `<db dir>/workspaces` — with the default store,
+  `~/.winch/workspaces`. A temp DB kept by a test keeps its workspaces with it.
+- Read when a layer is created, so the next layer picks a new root up without a
+  restart; a written `path` is never relocated.
 - `store.workspaceRoot` reports the root in effect.
 
 ### Don'ts

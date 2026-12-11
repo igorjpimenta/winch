@@ -6,16 +6,13 @@ import * as workspace from "./workspace.js";
 
 export const CAPABILITIES = { workspace };
 
-// One instance per process; each module builds its own layer from the same
-// core.
 export function createCapabilityRegistry({ core, defaultWorkspaceRoot }) {
   return { workspace: workspace.createWorkspaceLayer({ core, defaultRoot: defaultWorkspaceRoot }) };
 }
 
-// The item's capability list: enabled registry names that apply to its kind,
-// plus the name of any layer that is live for it. A draining layer stays
-// listed so a resumed session keeps the directory it already has. Derived on
-// read — no capability column ever lands on `items`.
+// Enabled names for the item's kind plus any live layer. A draining layer
+// stays listed so a resumed session keeps what it already has. Derived on
+// read; no capability column lands on `items`.
 export function capabilityNamesFor(db, item) {
   const names = db.prepare("SELECT name FROM capabilities WHERE enabled=1 ORDER BY name ASC").all()
     .map((row) => row.name)

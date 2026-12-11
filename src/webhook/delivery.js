@@ -33,9 +33,8 @@ function hasSuccessor(store, row) {
   return consumersFor(store, row.harness).some((consumer) => consumer.id !== row.active_consumer_id);
 }
 
-// The payload names capabilities, never their data: a receiver that wants the
-// path calls the capability read. Adding a capability therefore never changes
-// this shape.
+// Names only: a receiver that wants the path calls the capability read, so
+// adding a capability never changes this shape.
 export function wakePayload(row, { at = Date.now(), offerMs = 120000, execution = "active", leaseEpoch = 0, capabilities = [] } = {}) {
   return {
     type: "wake",
@@ -126,10 +125,9 @@ async function deliverOne(store, delivery, row, { config, logger, at }) {
     store.delivery.recordAttempt({ deliveryId: delivery.id, attemptNo: delivery.attempts + 1, status: "cancelled", error: "not the attempt owner", at });
     return { ok: false, consumerId: delivery.consumer_id, status: 0, error: "not the attempt owner" };
   }
-  // A task with a layer gets its directory before any wake leaves: a receiver
-  // must never be told "workspace" and then find no directory behind it. A
-  // failure is tracked on the delivery, not the endpoint: the receiver is
-  // healthy, the directory is not.
+  // The directory exists before the wake leaves: a receiver must never be told
+  // "workspace" and find nothing. A failure is the delivery's, not the
+  // endpoint's — the receiver is healthy, the directory is not.
   try {
     ensureWorkspace(store, row.item_id);
   } catch (err) {
