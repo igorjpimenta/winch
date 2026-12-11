@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createWakeRunner } from "../../../../../plugins/opencode/winch/index.js";
@@ -73,6 +73,28 @@ test("a wake child is denied its own dispatch listener and forgets its record", 
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a wake runs the child in the workspace it was given", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-wake-"));
+  const ws = mkdtempSync(path.join(tmpdir(), "winch-ws-"));
+  const out = path.join(dir, "cwd.txt");
+  const bin = fakeBin(dir, `import { writeFileSync } from "node:fs";\nwriteFileSync(process.env.OUT, process.cwd());\n`);
+  try {
+    await withEnv({ OPENCODE_BIN: bin, OUT: out, WINCH_DISPATCH_ENABLED: "0" }, async () => {
+      const runner = createWakeRunner({ logger: null, stateDir: path.join(dir, "state") });
+      const hold = setInterval(() => {}, 25);
+      try {
+        await runner.wake({ agent: "build", message: "ITM-ws", cwd: ws });
+      } finally {
+        clearInterval(hold);
+      }
+      assert.equal(realpathSync(readFileSync(out, "utf8")), realpathSync(ws));
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
   }
 });
 

@@ -98,6 +98,13 @@ row's `kind` says whether to claim, break down, or review. The session is
 started through the gateway's own CLI entry (`agent --session-key agent:<agent>:winch:<id>`),
 because the host only lets bundled plugins schedule turns in-process.
 
+A wake names the capabilities that apply, never their data. When the list
+includes `workspace`, the adapter reads `GET /capabilities/workspace?item=…`
+with `WINCH_DISPATCH_TOKEN` before starting the turn and runs the session in
+the returned path, so a task's checkout is the directory winch created for it.
+A failed read, or the capability turned off, leaves the session where it would
+have started without it; the wake still runs.
+
 Routing, one row per decision:
 
 - `task.created` / `task.assigned` / `task.released` / `task.restored` / `gate.resolved` → the assignee (never the planner itself)

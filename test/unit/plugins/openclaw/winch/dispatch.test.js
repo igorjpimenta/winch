@@ -11,9 +11,13 @@ test("recoverOnce wakes resume and start rows once", async () => {
   const calls = [];
   const server = http.createServer((req, res) => {
     res.setHeader("content-type", "application/json");
+    if (req.url?.startsWith("/capabilities/workspace")) {
+      res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-2", since: 1, exists: true } }));
+      return;
+    }
     res.end(JSON.stringify({
       resume: [{ task: { id: "TASK-1", assignee_agent: "worker" }, attemptId: "a1" }],
-      start: [{ admissionId: "ADM-1", itemId: "TASK-2", agent: "worker", kind: "task", attemptNo: 1 }],
+      start: [{ admissionId: "ADM-1", itemId: "TASK-2", agent: "worker", kind: "task", attemptNo: 1, capabilities: ["workspace"] }],
     }));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -22,17 +26,26 @@ test("recoverOnce wakes resume and start rows once", async () => {
     const wake = (frame) => { calls.push(frame); };
     await recoverOnce({ baseUrl: `http://127.0.0.1:${server.address().port}`, harness: "openclaw", executorId: "e1", wake, started, logger: null });
     await recoverOnce({ baseUrl: `http://127.0.0.1:${server.address().port}`, harness: "openclaw", executorId: "e1", wake, started, logger: null });
+    for (let i = 0; i < 50 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
     assert.equal(calls.length, 2);
     assert.equal(calls[0].kind, "resume");
     assert.equal(calls[0].attemptId, "a1");
     assert.match(calls[0].message, /Do not call backlog_claim/);
+    assert.equal(calls[0].cwd, null, "a resume without the capability stays where it was");
     assert.equal(calls[1].admissionId, "ADM-1");
+    assert.equal(calls[1].cwd, "/tmp/ws/TASK-2");
   } finally {
     await new Promise((r) => server.close(r));
   }
 });
 
-test("receiver rejects a bad bearer and accepts a wake", async () => {
+test("receiver rejects a bad bearer and accepts a wake", async (t) => {
+  const core = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-1", since: 1, exists: true } }));
+  });
+  await new Promise((r) => core.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise((r) => core.close(r)));
   let handler;
   const api = { registerHttpRoute: (route) => { handler = route.handler; } };
   const calls = [];
@@ -41,6 +54,7 @@ test("receiver rejects a bad bearer and accepts a wake", async () => {
     bearer: "secret",
     wake: (frame) => { calls.push(frame); },
     started: new Map(),
+    baseUrl: `http://127.0.0.1:${core.address().port}`,
     logger: null,
   });
 
@@ -57,15 +71,16 @@ test("receiver rejects a bad bearer and accepts a wake", async () => {
   assert.equal(pingRes.statusCode, 200);
   assert.equal(calls.length, 0);
 
-  const req = Readable.from([JSON.stringify({ type: "wake", admissionId: "ADM-1", itemId: "TASK-1", agent: "worker", kind: "task" })]);
+  const req = Readable.from([JSON.stringify({ type: "wake", admissionId: "ADM-1", itemId: "TASK-1", agent: "worker", kind: "task", capabilities: ["workspace"] })]);
   req.method = "POST";
   req.headers = { authorization: "Bearer secret" };
   const res = { statusCode: 0, body: "", setHeader() {}, end(body) { this.body = body; } };
   await handler(req, res);
   assert.equal(res.statusCode, 202);
-  await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 50 && calls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(calls.length, 1);
   assert.equal(calls[0].admissionId, "ADM-1");
+  assert.equal(calls[0].cwd, "/tmp/ws/TASK-1", "the session starts in the workspace the wake named");
 
   const standbyReq = Readable.from([JSON.stringify({
     type: "wake", admissionId: "ADM-2", itemId: "TASK-2", agent: "worker", kind: "task", execution: "standby",

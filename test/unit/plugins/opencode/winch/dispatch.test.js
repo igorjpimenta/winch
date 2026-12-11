@@ -57,6 +57,11 @@ test("listener registers with core and accepts a wake", async () => {
     req.on("end", () => {
       if (req.url === "/dispatch/register") registrations.push(JSON.parse(raw));
       res.setHeader("content-type", "application/json");
+      if (req.url?.startsWith("/capabilities/workspace")) {
+        if (req.url.includes("item=TASK-404")) { res.statusCode = 404; res.end(JSON.stringify({ error: "not found" })); return; }
+        res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-1", since: 1, exists: true } }));
+        return;
+      }
       res.end(JSON.stringify({ resume: [], start: [] }));
     });
   });
@@ -96,12 +101,31 @@ test("listener registers with core and accepts a wake", async () => {
     const res = await fetch(registrations[0].url, {
       method: "POST",
       headers: { authorization: "Bearer secret", "content-type": "application/json" },
-      body: JSON.stringify({ type: "wake", admissionId: "ADM-1", itemId: "TASK-1", agent: "worker", kind: "task" }),
+      body: JSON.stringify({ type: "wake", admissionId: "ADM-1", itemId: "TASK-1", agent: "worker", kind: "task", capabilities: ["workspace"] }),
     });
     assert.equal(res.status, 202);
-    await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 50 && calls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
     assert.equal(calls.length, 1);
     assert.equal(calls[0].admissionId, "ADM-1");
+    assert.equal(calls[0].cwd, "/tmp/ws/TASK-1", "the session starts in the workspace the wake named");
+
+    const missing = await fetch(registrations[0].url, {
+      method: "POST",
+      headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      body: JSON.stringify({ type: "wake", admissionId: "ADM-3", itemId: "TASK-404", agent: "worker", kind: "task", capabilities: ["workspace"] }),
+    });
+    assert.equal(missing.status, 202);
+    for (let i = 0; i < 50 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls[1].cwd, null, "an unreadable layer leaves the session where it was");
+
+    const other = await fetch(registrations[0].url, {
+      method: "POST",
+      headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      body: JSON.stringify({ type: "wake", admissionId: "ADM-4", itemId: "TASK-5", agent: "worker", kind: "task", capabilities: ["other"] }),
+    });
+    assert.equal(other.status, 202);
+    for (let i = 0; i < 50 && calls.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls[2].cwd, null, "a wake without the capability is never read");
 
     const standby = await fetch(registrations[0].url, {
       method: "POST",
@@ -110,7 +134,7 @@ test("listener registers with core and accepts a wake", async () => {
     });
     assert.equal(standby.status, 202);
     await new Promise((r) => setImmediate(r));
-    assert.equal(calls.length, 1, "a standby delivery does not start a session");
+    assert.equal(calls.length, 3, "a standby delivery does not start a session");
   } finally {
     await dispatch.close();
     await new Promise((r) => core.close(r));

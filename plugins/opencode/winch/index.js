@@ -39,12 +39,13 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
 
   const recordPath = (ownerPid, childPid) => path.join(stateDir, `wake-${ownerPid}-${childPid}.json`);
 
-  const spawnWake = ({ agent, message }) =>
+  const spawnWake = ({ agent, message, cwd = null }) =>
     new Promise((resolve, reject) => {
       const bin = process.env.OPENCODE_BIN || "opencode";
       const child = spawn(bin, ["run", "--agent", agent, message], {
         detached: true,
         stdio: ["ignore", "ignore", "pipe"],
+        ...(cwd ? { cwd } : {}),
         // A wake child loads the same config and would start its own dispatch
         // listener, registering as another executor; then every wake fans out
         // into more waking agents. Keep dispatch to the root instance only.
@@ -94,10 +95,10 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
     }).catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
   };
 
-  const wake = ({ agent, message, key = null, admissionId = null, itemId = null, attemptId = null }) => {
+  const wake = ({ agent, message, key = null, admissionId = null, itemId = null, attemptId = null, cwd = null }) => {
     if (key && inflight.has(key)) return Promise.resolve({ deduped: true });
     if (key) inflight.add(key);
-    return spawnWake({ agent, message }).finally(() => {
+    return spawnWake({ agent, message, cwd }).finally(() => {
       if (key) inflight.delete(key);
       settle({ admissionId, itemId, attemptId });
     });
