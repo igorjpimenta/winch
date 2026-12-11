@@ -1,19 +1,15 @@
-// The workspace capability: one directory per task, one row per directory.
-//
-// The row is the authority on where a task's session belongs; the wake payload
-// names the capability and the receiver reads the path from here. `draining`
-// marks a layer whose capability was switched off while the task still runs:
-// the session keeps its cwd until close and no new row is created meanwhile.
+// The workspace layer: one directory per task, one row per directory. The row
+// is the authority on where the task's session belongs. `draining` means the
+// capability was switched off while the task still runs: the session keeps its
+// cwd until close.
 
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
-// What the registry needs without instantiating the layer.
 export const meta = { name: "workspace", kinds: ["task"], layer: "workspaces" };
 
-// Item ids are opaque, so the directory name cannot assume a shape. Anything
-// a filesystem could read as a separator or traversal is folded to `_`; ids
-// from `newItemId` are already safe, so the fold only affects caller ids.
+// Ids are opaque, so anything a filesystem could read as a separator or
+// traversal is folded; ids from `newItemId` are already safe.
 export function workspacePathFor(root, itemId) {
   const safe = String(itemId).replace(/[^A-Za-z0-9._-]+/g, "_") || "workspace";
   return path.join(root, safe);
@@ -26,8 +22,8 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return db.prepare("SELECT * FROM workspaces WHERE item_id=?").get(itemId) ?? null;
   }
 
-  // Read per call, so a new root takes effect without a restart. `resolve`
-  // makes a relative value absolute here, not at `mkdir` time.
+  // Read per call, so a new root applies without a restart; `resolve` pins a
+  // relative value here rather than at `mkdir` time.
   function root() {
     const row = db.prepare("SELECT config_json FROM capabilities WHERE name='workspace'").get();
     const configured = (jsonIn(row?.config_json) ?? {}).root;
@@ -35,8 +31,8 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return path.resolve(configured);
   }
 
-  function pathFor(itemId, { root: base = root() } = {}) {
-    return workspacePathFor(base, itemId);
+  function pathFor(itemId) {
+    return workspacePathFor(root(), itemId);
   }
 
   function makeDir(dir) {
@@ -47,15 +43,15 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  // Idempotent: item creation calls this inside its transaction, and every
-  // wake calls it again before the payload leaves.
-  function create({ itemId, at = now(), root: base = root() } = {}) {
+  // Called inside item creation and again before every wake, so it stays
+  // idempotent.
+  function create({ itemId, at = now() } = {}) {
     const existing = get(itemId);
     if (existing) {
       makeDir(existing.path);
       return existing;
     }
-    const dir = pathFor(itemId, { root: base });
+    const dir = pathFor(itemId);
     makeDir(dir);
     db.prepare(`
       INSERT INTO workspaces(item_id, path, state, created_at, updated_at)
@@ -66,9 +62,9 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
 
   // No state change: a draining layer stays draining until the toggle says
   // otherwise, so a wake can never resurrect a capability that is off.
-  function ensure(itemId, { at = now(), root: base = root() } = {}) {
+  function ensure(itemId, { at = now() } = {}) {
     const row = get(itemId);
-    if (!row) return create({ itemId, at, root: base });
+    if (!row) return create({ itemId, at });
     makeDir(row.path);
     return row;
   }
@@ -135,9 +131,8 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
   };
 }
 
-// A wake for a task gets its directory when the capability is on; a task whose
-// layer predates the switch keeps the one it has. Off with no layer means
-// nothing to create, and the wake names no workspace.
+// The first claim or wake after the capability is switched on creates the
+// layer; an existing one is kept, draining or not.
 export function ensureWorkspace(store, itemId) {
   const item = store.item.get(itemId, { includeDeleted: true });
   if (!item || item.kind !== "task") return null;

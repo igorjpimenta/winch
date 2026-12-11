@@ -43,8 +43,8 @@ export function createItemApi({ core, apis }) {
         if (kind === "task" && parent.kind !== "story" && parent.kind !== "task") throw new Error(`task parent must be a story or task: ${parentId}`);
       }
       const t = input.createdAt ?? now();
-      // The layer exists only while its capability is on. Created with the
-      // row so a wake never has to invent one; a rollback removes it again.
+      // Created with the row so a wake never invents one; a rollback removes
+      // the directory again.
       const wantWorkspace = kind === "task" && apis.capability.enabled("workspace");
       const hadWorkspace = wantWorkspace ? Boolean(apis.workspace.get(id)) : false;
       let workspaceDir = null;

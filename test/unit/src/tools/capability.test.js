@@ -1,5 +1,3 @@
-// capability.test.js — the read a receiver makes after a wake names a
-// capability. It reports the layer and never provisions one.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { makeHarness, ATLAS } from "./_harness.js";

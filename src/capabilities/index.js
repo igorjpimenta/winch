@@ -1,6 +1,5 @@
-// Capabilities are code, keyed by name. The registry (`store.capability`)
-// stores their toggles; each module here owns one capability's metadata, its
-// layer and the helpers its consumers call.
+// One module per capability, keyed by name. `store.capability` holds the
+// toggles; a module owns its metadata, its layer and its consumer helpers.
 
 import * as workspace from "./workspace.js";
 
@@ -10,9 +9,8 @@ export function createCapabilityRegistry({ core, defaultWorkspaceRoot }) {
   return { workspace: workspace.createWorkspaceLayer({ core, defaultRoot: defaultWorkspaceRoot }) };
 }
 
-// Enabled names for the item's kind plus any live layer. A draining layer
-// stays listed so a resumed session keeps what it already has. Derived on
-// read; no capability column lands on `items`.
+// Enabled names for the item's kind plus any live layer. Draining stays listed
+// so a resumed session keeps what it already has; nothing lands on `items`.
 export function capabilityNamesFor(db, item) {
   const names = db.prepare("SELECT name FROM capabilities WHERE enabled=1 ORDER BY name ASC").all()
     .map((row) => row.name)

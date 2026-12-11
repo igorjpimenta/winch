@@ -1,6 +1,3 @@
-// workspace.test.js — the workspace capability's layer: one directory per
-// task, created with the task while enabled, drained when switched off,
-// promoted in place when switched on, and dropped with the task's closure.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -12,8 +9,7 @@ import { cleanupClosedWorkspaces, ensureWorkspace } from "../../../src/capabilit
 function makeStore(t, { root } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "winch-ws-"));
   const store = createStore({ dbPath: path.join(dir, "store.sqlite") });
-  // The root is deployment state on the capability row, not a process
-  // variable; a test writes it the same way an operator would.
+  // Written through the registry, as an operator would.
   if (root !== undefined) store.capability.set("workspace", { config: { root } });
   t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
   return store;

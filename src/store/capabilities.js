@@ -1,6 +1,5 @@
-// Capability state: what this deployment has turned on. The table holds a
-// toggle and its settings; the vocabulary and the behaviour are code (see
-// `src/capabilities/`). A missing row is "not toggled" and reads as on.
+// What this deployment has turned on: a toggle and its settings per capability,
+// with a missing row reading as on.
 
 import { jsonIn, jsonOut } from "./core.js";
 
@@ -16,7 +15,6 @@ export function createCapabilityApi({ core, capabilities = {} }) {
     return decorate(db.prepare("SELECT * FROM capabilities WHERE name=?").get(String(name)));
   }
 
-  /** A capability is on unless a row says otherwise. */
   function enabled(name) {
     const row = get(name);
     return row ? row.enabled : true;
@@ -42,8 +40,7 @@ export function createCapabilityApi({ core, capabilities = {} }) {
           enabled=excluded.enabled, config_json=excluded.config_json,
           updated_at=excluded.updated_at
       `).run(name, next.enabled ? 1 : 0, jsonOut(next.config), t);
-      // Same transaction as the toggle. `set` never creates a row: enabling
-      // only revives what was already running.
+      // `set` never creates a row: enabling only revives what was running.
       const capability = capabilities[name];
       if (capability) {
         if (next.enabled) capability.promote({ at: t });
@@ -61,7 +58,6 @@ export function createCapabilityApi({ core, capabilities = {} }) {
     return db.prepare("SELECT * FROM capabilities ORDER BY name ASC").all().map(decorate);
   }
 
-  /** Read-only: no row is created here, so a poll never provisions. */
   function read(name, itemId) {
     const layer = capabilities[name]?.read(itemId) ?? null;
     return {
