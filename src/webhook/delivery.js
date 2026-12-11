@@ -33,9 +33,9 @@ function hasSuccessor(store, row) {
   return consumersFor(store, row.harness).some((consumer) => consumer.id !== row.active_consumer_id);
 }
 
-// The payload names capabilities, never their data: a receiver that wants a
-// path or a repo calls the capability read. Adding a capability therefore
-// never changes this shape.
+// The payload names capabilities, never their data: a receiver that wants the
+// path calls the capability read. Adding a capability therefore never changes
+// this shape.
 export function wakePayload(row, { at = Date.now(), offerMs = 120000, execution = "active", leaseEpoch = 0, capabilities = [] } = {}) {
   return {
     type: "wake",

@@ -332,6 +332,9 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
         json(res, 400, { error: "capability read requires /capabilities/:name?item=ITEM" });
         return;
       }
+      // Same answer as the tool: a read for an id that does not exist is not a
+      // layerless item, it is a client mistake.
+      if (!store.itemKindOf(itemId)) { json(res, 404, { error: `not found: ${itemId}` }); return; }
       json(res, 200, store.capability.read(name, itemId));
       return;
     }

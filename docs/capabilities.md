@@ -12,7 +12,7 @@ apart:
 
 | capability | applies to | adds | layer table | config |
 |---|---|---|---|---|
-| `workspace` | tasks | a directory winch owns per task; the session runs in it | `workspaces` | `root` |
+| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root` |
 
 ## The registry
 
@@ -41,9 +41,10 @@ derives an item's capability list. `src/store/capabilities.js` only stores the
 toggles: `get`, `enabled`, `names`, `set`, `list`, `read`.
 
 Adding a capability is a module, a `CAPABILITIES` entry, a layer table and its
-migration if it owns per-item data, and a seed row when it ships on. The
-registry needs no change: `set()` drains or promotes whatever layer the module
-exposes.
+migration if it owns per-item data, and a seed row when it ships on. It also
+needs its hooks where the layer must exist before it is announced — for
+`workspace`, task creation, claim and wake delivery. The registry needs no
+change: `set()` drains or promotes whatever layer the module exposes.
 
 ## Layers
 
@@ -81,7 +82,7 @@ Every item read carries both:
   capability.
 - `capabilities` — the enabled registry names that apply to the item's kind,
   plus any live layer. A draining layer stays listed so a resumed session keeps
-  what it already has. Neither is a stored column.
+  what it already has. Neither is a column on `items`.
 
 ## Reading a capability
 

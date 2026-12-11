@@ -1,12 +1,12 @@
 // The workspace capability: one directory per task, one row per directory.
 //
-// The row is the authority on where a task runs — the wake payload names the
-// capability and the receiver reads the path from here. The row exists only
-// while the capability is enabled: it is created with the task, or lazily on
-// the first wake after the capability is switched on, and deleted together
-// with the directory when the task closes. `draining` marks a layer whose
-// capability was switched off while the task still runs; the session keeps its
-// cwd until close and no new row is created meanwhile.
+// The row is the authority on where a task's session belongs — the wake
+// payload names the capability and the receiver reads the path from here. The
+// row is created with the task while the capability is on, or lazily on the
+// first claim or wake after it is switched on, and dropped with the directory
+// once the task closes. `draining` marks a layer whose capability was switched
+// off while the task still runs; the session keeps its cwd until close and no
+// new row is created meanwhile.
 //
 // The path is a pure function of the item id and the root, so a
 // closed-and-reopened task gets the same directory back without a tombstone
@@ -16,7 +16,7 @@
 // Only a layer that does not exist yet consults it — a row's `path` is fixed
 // once written, so re-pointing the root never relocates a live workspace.
 
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 // What the registry needs to know without instantiating the layer: the item
@@ -87,13 +87,6 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return row;
   }
 
-  // The state a wake and a capability read care about: `active`, `draining`
-  // or null when the task has no layer at all.
-  function liveFor(itemId) {
-    const row = get(itemId);
-    return row && (row.state === "active" || row.state === "draining") ? row.state : null;
-  }
-
   function markDraining({ at = now() } = {}) {
     return db.prepare("UPDATE workspaces SET state='draining', updated_at=? WHERE state='active'").run(at).changes;
   }
@@ -150,7 +143,6 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     pathFor,
     create,
     ensure,
-    liveFor,
     markDraining,
     promoteDraining,
     drop,
@@ -159,10 +151,6 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     read,
     drain: markDraining,
     promote: promoteDraining,
-    exists: (itemId) => {
-      const row = get(itemId);
-      return Boolean(row && row.state === "active" && existsSync(row.path));
-    },
   };
 }
 

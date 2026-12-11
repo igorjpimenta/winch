@@ -325,12 +325,13 @@ flowchart LR
 
 Claim leases, attempt caps, and gate rules: [lifecycle](docs/lifecycle.md).
 
-A task can carry a `workspace` capability: a directory owned by winch, at a
-path derived from the item id. Rows live in `workspaces` (`active` or
-`draining`), not on `items`; the wake names the capability and the receiver
-reads the path with `backlog_capability_read` or `GET /capabilities/workspace`.
-Switching the capability off drains live layers without deleting them, and
-closing a task drops its row and directory. [Capabilities](docs/capabilities.md).
+While the `workspace` capability is on, a task carries one: a directory owned
+by winch, at a path derived from the item id. Rows live in `workspaces`
+(`active` or `draining`), not on `items`; the wake names the capability and the
+receiver reads the path with `backlog_capability_read` or
+`GET /capabilities/workspace`. Switching the capability off drains live layers
+without deleting them, and the next dispatch sweep drops a closed task's row and
+directory. [Capabilities](docs/capabilities.md).
 
 ## Documentation
 

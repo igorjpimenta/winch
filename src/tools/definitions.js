@@ -372,7 +372,7 @@ export const TOOL_DEFS = [
       name: "backlog_capability_read",
       description:
         "Read one capability for one item: whether it is enabled on this deployment, the layer state (active, draining, or null when the " +
-        "item has no layer) and, for the workspace capability, the directory the session runs in. The wake payload names capabilities only, " +
+        "item has no layer) and, for the workspace capability, the directory a receiver runs the session in. The wake payload names capabilities only, " +
         "so this is how a receiver learns their data. Read-only: it never creates a directory or a row.",
       inputSchema: {
         type: "object",

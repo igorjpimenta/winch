@@ -358,6 +358,9 @@ test("the capability route reads the layer without provisioning it", async () =>
 
   const missing = await fetch(`${base}/capabilities/workspace`);
   assert.equal(missing.status, 400);
+
+  const unknown = await fetch(`${base}/capabilities/workspace?item=TASK-nope`);
+  assert.equal(unknown.status, 404);
 });
 
 test("recover endpoint offers queued work", async () => {
@@ -655,13 +658,14 @@ test("recover re-admits a ready task whose admission expired", async (t) => {
   assert.equal(store.delivery.allForAttempt(first.start[0].admissionId, first.start[0].attemptNo).length, 1);
 });
 
-test("recover re-admits ready work for its own harness, capability tags included", () => {
+test("recover re-admits ready work for its own harness only", () => {
   store.webhook.upsert({ topic: "dispatch", id: "a", harness: "test", instanceId: "a", url: "http://127.0.0.1:1/wake", bearer: "tok" });
   const mine = seedAssigned();
   const theirs = seedAssigned({ harness: "other" });
   store.task.update(mine.task.id, { status: "ready", actor: "test" });
   store.task.update(theirs.task.id, { status: "ready", actor: "test" });
-  store.task.update(mine.task.id, { capabilities: ["rust"] });
+  store.task.update(mine.task.id, { tags: ["rust"] });
+  assert.deepEqual(store.task.get(mine.task.id).tags, ["rust"]);
 
   const result = recover(store, { harness: "test", consumerId: "a", at: Date.now(), mutate: true });
   assert.deepEqual(result.start.map((s) => s.itemId), [mine.task.id],
