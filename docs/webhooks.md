@@ -303,12 +303,10 @@ Winch POSTs this JSON body:
 
 `capabilities` names the capabilities that apply to this item, never their
 data. A task gets `["workspace"]` while the capability is on, and a draining
-task keeps it until close; the delivery provisions the directory before the
-wake leaves. Read the path with
-`backlog_capability_read` or `GET /capabilities/workspace?item=TASK-…` and start
-the agent there. An empty list means nothing applies to this item: a planner
-wake on a kind the capability does not cover, or a task with no layer because
-the capability is off. See [capabilities.md](capabilities.md).
+task keeps it until close; the delivery provisions the layer before the wake
+leaves. An empty list means nothing applies to this item: a planner wake on a
+kind the capability does not cover, or a task with no layer because the
+capability is off. To read one, see [capabilities.md](capabilities.md).
 
 The receiver should verify the bearer, keep the request bounded, and return 2xx
 once the wake is queued locally. The receiver is the attempt's owner and is the
