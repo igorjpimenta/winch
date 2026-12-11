@@ -20,6 +20,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import * as z from "zod/v4-mini";
 import { createToolHandlers } from "./tools/index.js";
 import { resolveIdentity, identitySessionKey, assertDeclaration } from "./identity.js";
+import { VERSION } from "./version.js";
 import { toolErrorResult } from "./mcp.js";
 import { toMcpResult } from "./tools/shared.js";
 
@@ -118,7 +119,7 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
     const sid = req.headers["mcp-session-id"];
     if (typeof sid === "string" && sessions.has(sid)) return sessions.get(sid);
     const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
-    const server = new McpServer({ name: "winch", version: "0.1.0" });
+    const server = new McpServer({ name: "winch", version: VERSION });
     for (const def of TOOL_DEFS) {
       server.registerTool(
         def.name,

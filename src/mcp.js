@@ -13,6 +13,7 @@ import * as z from "zod/v4-mini";
 import { createToolHandlers } from "./tools/index.js";
 import { toMcpResult } from "./tools/shared.js";
 import { resolveIdentity, identitySessionKey, assertDeclaration } from "./identity.js";
+import { VERSION } from "./version.js";
 
 // JSON Schema → zod raw shape for the subset the tool defs use (string,
 // boolean, string arrays, nested objects, string enums). zod is the MCP
@@ -79,7 +80,7 @@ export async function startMcpServer({ store, base, logger }) {
   // happens at the boundary, never as poison downstream.
   const declared = assertDeclaration(base);
   const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
-  const server = new McpServer({ name: "winch", version: "0.1.0" });
+  const server = new McpServer({ name: "winch", version: VERSION });
 
   for (const def of TOOL_DEFS) {
     server.registerTool(
