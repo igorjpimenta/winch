@@ -102,8 +102,10 @@ A wake names the capabilities that apply, never their data. When the list
 includes `workspace`, the adapter reads `GET /capabilities/workspace?item=…`
 with `WINCH_DISPATCH_TOKEN` before starting the turn and runs the session in
 the returned path, so a task's checkout is the directory winch created for it.
-A failed read, or the capability turned off, leaves the session where it would
-have started without it; the wake still runs.
+OpenClaw takes a turn's cwd from the session entry rather than the spawned
+process, so the adapter creates the wake session with that cwd before the turn
+starts on it. A failed read, or the capability turned off, leaves the session
+where it would have started without it; the wake still runs.
 
 Routing, one row per decision:
 
