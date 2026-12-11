@@ -1,5 +1,4 @@
-// What this deployment has turned on: a toggle and its settings per capability,
-// with a missing row reading as on.
+// A missing row reads as on.
 
 import { jsonIn, jsonOut } from "./core.js";
 

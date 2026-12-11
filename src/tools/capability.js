@@ -1,5 +1,3 @@
-// capability.js — the read a receiver makes after a wake names a capability.
-// The wake carries names, never data; nothing here provisions a layer.
 
 import { ok, err } from "./shared.js";
 

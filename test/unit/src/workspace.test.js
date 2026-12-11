@@ -9,7 +9,6 @@ import { cleanupClosedWorkspaces, ensureWorkspace } from "../../../src/capabilit
 function makeStore(t, { root } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "winch-ws-"));
   const store = createStore({ dbPath: path.join(dir, "store.sqlite") });
-  // Written through the registry, as an operator would.
   if (root !== undefined) store.capability.set("workspace", { config: { root } });
   t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
   return store;

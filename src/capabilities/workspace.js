@@ -1,8 +1,3 @@
-// The workspace layer: one directory per task, one row per directory. The row
-// is the authority on where the task's session belongs. `draining` means the
-// capability was switched off while the task still runs: the session keeps its
-// cwd until close.
-
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
@@ -22,8 +17,7 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return db.prepare("SELECT * FROM workspaces WHERE item_id=?").get(itemId) ?? null;
   }
 
-  // Read per call, so a new root applies without a restart; `resolve` pins a
-  // relative value here rather than at `mkdir` time.
+  // Read per call so a new root applies without a restart.
   function root() {
     const row = db.prepare("SELECT config_json FROM capabilities WHERE name='workspace'").get();
     const configured = (jsonIn(row?.config_json) ?? {}).root;
@@ -43,8 +37,7 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  // Called inside item creation and again before every wake, so it stays
-  // idempotent.
+  // Item creation and every wake call this: it must stay idempotent.
   function create({ itemId, at = now() } = {}) {
     const existing = get(itemId);
     if (existing) {
@@ -60,8 +53,7 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return get(itemId);
   }
 
-  // No state change: a draining layer stays draining until the toggle says
-  // otherwise, so a wake can never resurrect a capability that is off.
+  // No state change here, so a wake cannot resurrect a draining layer.
   function ensure(itemId, { at = now() } = {}) {
     const row = get(itemId);
     if (!row) return create({ itemId, at });
@@ -77,8 +69,7 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return db.prepare("UPDATE workspaces SET state='active', updated_at=? WHERE state='draining'").run(at).changes;
   }
 
-  // A crash between these two leaves a row without its directory, which
-  // `ensure` rebuilds; directory gone and row gone is the finished state.
+  // A crash between row and directory leaves a row that `ensure` repairs.
   function drop(itemId, { at = now(), actor = "system" } = {}) {
     const row = get(itemId);
     if (!row) return null;
@@ -131,8 +122,6 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
   };
 }
 
-// The first claim or wake after the capability is switched on creates the
-// layer; an existing one is kept, draining or not.
 export function ensureWorkspace(store, itemId) {
   const item = store.item.get(itemId, { includeDeleted: true });
   if (!item || item.kind !== "task") return null;
@@ -140,7 +129,6 @@ export function ensureWorkspace(store, itemId) {
   return store.workspace.ensure(itemId);
 }
 
-// Off the dispatch tick, so cleanup never blocks a status transition.
 export function cleanupClosedWorkspaces(store, { limit = 50 } = {}) {
   const removed = [];
   for (const row of store.workspace.closedActive(limit)) {

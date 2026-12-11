@@ -1,6 +1,3 @@
-// One module per capability, keyed by name. `store.capability` holds the
-// toggles; a module owns its metadata, its layer and its consumer helpers.
-
 import * as workspace from "./workspace.js";
 
 export const CAPABILITIES = { workspace };
@@ -9,8 +6,7 @@ export function createCapabilityRegistry({ core, defaultWorkspaceRoot }) {
   return { workspace: workspace.createWorkspaceLayer({ core, defaultRoot: defaultWorkspaceRoot }) };
 }
 
-// Enabled names for the item's kind plus any live layer. Draining stays listed
-// so a resumed session keeps what it already has; nothing lands on `items`.
+// Draining stays listed so a resumed session keeps what it already has.
 export function capabilityNamesFor(db, item) {
   const names = db.prepare("SELECT name FROM capabilities WHERE enabled=1 ORDER BY name ASC").all()
     .map((row) => row.name)

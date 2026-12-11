@@ -16,8 +16,7 @@
 import { depsResolved } from "./deps.js";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "./reserved.js";
 
-// An item's requirement is its own tags, or its story's when it has none.
-// `capabilities` here is what the agent offers; items carry `tags`.
+// Items carry `tags`; `capabilities` is what the agent offers.
 function effectiveTags(task, story) {
   if (Array.isArray(task.tags) && task.tags.length > 0) return task.tags;
   if (Array.isArray(story?.tags) && story.tags.length > 0) return story.tags;

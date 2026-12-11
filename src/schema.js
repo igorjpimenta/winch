@@ -64,9 +64,6 @@ export const items = sqliteTable("items", {
   index("idx_items_kind_created").on(table.kind, table.createdAt),
 ]);
 
-// The workspace layer: one row and one directory per task. `draining` is a
-// layer whose capability was switched off while the task still runs; it is
-// dropped with its directory once the task closes.
 export const workspaces = sqliteTable("workspaces", {
   itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
   path: text("path").notNull(),
@@ -111,8 +108,6 @@ export const itemTags = sqliteTable("item_tags", {
   index("idx_tags_tag").on(table.tag),
 ]);
 
-// One row per toggled capability; a missing row reads as on. Behaviour lives in
-// `src/capabilities/`; this table holds state only.
 export const capabilities = sqliteTable("capabilities", {
   name: text("name").primaryKey(),
   enabled: integer("enabled").notNull().default(1),

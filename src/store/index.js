@@ -51,7 +51,6 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   const finalPath = dbPath || resolveDbPath();
   const { sqlite: db, orm } = openDatabase({ dbPath: finalPath, logger });
   const cfg = resolveConfig({ explicit: explicitConfig ?? {} });
-  // Beside the database, so a temp DB keeps its workspaces with it.
   const defaultWorkspaceRoot = path.join(path.dirname(finalPath), "workspaces");
   const core = createCore({ db, cfg });
 
