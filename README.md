@@ -366,6 +366,7 @@ directory. [Capabilities](docs/capabilities.md).
 | `webhook serve [--port N] [--host H] [--config JSON\|PATH]` | serve dispatch registration, recovery and the wake pump |
 | `capability list` | list capability toggles and settings |
 | `capability set <name> [--enabled\|--disabled] [--config JSON\|PATH]` | toggle a capability or replace its settings (the write side of the registry) |
+| `capability provision <name> --item ID` | create the layer an item is missing, without waiting for a claim |
 
 ## Deploy (any server)
 

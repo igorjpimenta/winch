@@ -12,13 +12,15 @@ apart:
 
 | capability | applies to | adds | layer table | config |
 |---|---|---|---|---|
-| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root` |
+| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` |
 
 ## The registry
 
 Capabilities are toggles, not code paths. The vocabulary, the prerequisites
 and what happens when one is absent live in code; the table stores only state.
-A missing row means "not toggled": `enabled()` reports it as on.
+A missing row means "not toggled": `enabled()` reports it as on — for a name
+this build implements. A row naming no module is off everywhere: it is left
+out of `names()` and of the item's `capabilities`, and `set()` refuses it.
 
 | column | meaning |
 |---|---|
@@ -33,12 +35,16 @@ Each capability is a module under `src/capabilities/` and declares:
 
 - `meta` — its name, the item kinds it applies to, and the layer table if it
   has one;
-- its layer API when it has one (`create`, `ensure`, `read`, `drop`, …);
+- `validate(config)` — refuses settings the capability cannot honor, called
+  before the row is written;
+- its layer API when it has one (`create`, `ensure`, `provision`, `read`,
+  `drop`, …);
 - the helpers its consumers call.
 
 `src/capabilities/index.js` maps the modules, builds the registry instance and
-derives an item's capability list. `src/store/capabilities.js` only stores the
-toggles: `get`, `enabled`, `names`, `set`, `list`, `read`.
+derives an item's capability list. `src/store/capabilities.js` stores the
+toggles and is the single choke point: `get`, `enabled`, `names`, `set`,
+`list`, `read`, `provision`.
 
 Adding a capability is a module, a `CAPABILITIES` entry, a layer table and its
 migration if it owns per-item data, and a seed row when it ships on. It also
@@ -82,35 +88,49 @@ Every item read carries both:
   capability.
 - `capabilities` — the enabled registry names that apply to the item's kind,
   plus any live layer. A draining layer stays listed so a resumed session keeps
-  what it already has. Neither is a column on `items`.
+  what it already has; a name no module implements is never listed. Neither is
+  a column on `items`.
 
 ## Reading a capability
 
 The wake payload names capabilities, never their data: a task with a layer gets
-`"capabilities": ["workspace"]` and no path. A receiver reads the layer with
-either surface:
+`"capabilities": ["workspace"]` and no path. A receiver reads one capability
+with either surface and lists the registry with either of the other two:
 
 - `backlog_capability_read({ name: "workspace", itemId })`
 - `GET /capabilities/workspace?item=TASK-…`
+- `backlog_capability_list()`
+- `GET /capabilities`
 
-Both return:
+The read returns the item's half in `data`, shaped by the capability itself:
 
 ```json
-{ "name": "workspace", "itemId": "TASK-…", "enabled": true, "state": "active", "path": "/…/TASK-…" }
+{ "name": "workspace", "itemId": "TASK-…", "enabled": true,
+  "data": { "state": "active", "path": "/…/TASK-…", "since": 1796961805987, "exists": true } }
 ```
 
 ```mermaid
 flowchart LR
   W["wake names the capability"] --> R["read(name, item)"]
-  R --> L{layer row?}
-  L -->|yes| P["state: active or draining, path: row.path"]
-  L -->|no| Z["state: null, path: null"]
+  R --> K{"name is a module?"}
+  K -->|no| X["not_found: a typo is not a state"]
+  K -->|yes| G{"applies to this kind?"}
+  G -->|no| F["enabled: false, data: {}"]
+  G -->|yes| L{layer row?}
+  L -->|yes| P["data: state, path, since, exists"]
+  L -->|no| Z["data: state null, path null, since null, exists false"]
 ```
 
-`state` and `path` are `null` when the item has no layer — a capability without
-a layer reports `null` for both, and its data lives in its own read. All reads
-are side-effect free: a read never creates a directory or a row, so polling one
-can never provision.
+`data` is `{}` for an item the capability does not apply to, and its fields are
+`null` (or `false`, for `exists`) when the item has no layer. A capability
+without a layer reports `{}` and its data lives in its own read. Unknown
+capability names answer `not_found`, the same way an unknown item does. All
+reads are side-effect free: a read never creates a directory or a row, so
+polling one can never provision.
+
+The list surfaces return names and toggles only — `[{ "name": "workspace",
+"enabled": true }]`. Settings are operator state and are not exposed over MCP
+or HTTP.
 
 ## `workspace`
 
@@ -147,8 +167,16 @@ flowchart TD
   `state`, so a wake cannot resurrect a draining layer.
 - **Named after the item id.** A closed-and-reopened task gets the same path
   back without a tombstone.
-- **Removed on close.** The next dispatch sweep drops the row and the directory
-  together; the `workspace.removed` event keeps the path for audit.
+- **Provisioned on demand.** A task that predates the toggle can be given its
+  layer without waiting for a claim: `winch capability provision workspace
+  --item TASK-…`. It refuses while the capability is off, and does nothing when
+  the row already exists.
+- **Removed after close.** The next dispatch sweep drops the row and the
+  directory together; the `workspace.removed` event keeps the path for audit.
+  `retentionMs` delays the sweep by that long after the item's `closed_at`, so a
+  finished task's files survive a review window. Unset or `0` means the next
+  sweep. The sweep deletes; it never archives — point the root at storage with
+  its own retention if the files must outlive the item.
 
 ### The root
 
@@ -165,7 +193,15 @@ winch capability list
 
 - Unset or empty means `<db dir>/workspaces` — with the default store,
   `~/.winch/workspaces`. A temp DB kept by a test keeps its workspaces with it.
+- Validated before it is stored: an unknown key, an empty root or a relative
+  path is refused, so a typo cannot silently fall back to the default. Legacy
+  rows are still read tolerantly; the next `set` rewrites them through the
+  check.
 - Read when a layer is created, so the next layer picks a new root up without a
   restart; a written `path` is never relocated.
 - `winch capability set` is the only writer; the tool and HTTP surfaces read.
   Code holds the same call: `store.capability.set(name, { enabled, config })`.
+- `since` in the read is when the layer last changed state, so a long-draining
+  layer is visible without diffing timestamps by hand. Draining has no deadline
+  on purpose: its directory may be a running session's working tree, and the
+  item closing is what releases it.
