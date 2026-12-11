@@ -169,19 +169,3 @@ winch capability list
   restart; a written `path` is never relocated.
 - `winch capability set` is the only writer; the tool and HTTP surfaces read.
   Code holds the same call: `store.capability.set(name, { enabled, config })`.
-
-### Don'ts
-
-- **Don't build the path from the root and the id.** The row is the contract:
-  read it with `backlog_capability_read` or `GET /capabilities/:name?item=`.
-- **Don't expect the wake to carry data.** It names capabilities only; a
-  receiver that guesses instead of reading can end up outside the layer.
-- **Don't create the directory.** `ensure` is the only writer; a directory a
-  receiver makes is not the one the row points at once the root moves.
-- **Don't delete, move or rename it.** Winch owns it: close removes the tree
-  recursively, so anything kept only there is lost.
-- **Don't work in a draining layer as if it were active.** Drain means the
-  capability is off: a session that already has the layer keeps its cwd until
-  close, and no new layer is created while it stays off.
-- **Don't infer from a missing directory.** A crash can leave a row without its
-  directory; `ensure` rebuilds it on the next claim or wake, never a reader.
