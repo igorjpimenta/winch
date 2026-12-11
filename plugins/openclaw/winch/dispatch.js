@@ -115,9 +115,8 @@ function dispatchAuthHeaders() {
   return headers;
 }
 
-// A wake names the capabilities that apply, never their data. The workspace
-// path is read here, before the session starts; a read that fails leaves the
-// session where it would have started without the capability.
+// Best-effort by design: any failure returns null and the session starts
+// without a workspace, because a missed read must not lose the wake.
 export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = console, timeoutMs = 3000 }) {
   if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("workspace")) return null;
   try {
