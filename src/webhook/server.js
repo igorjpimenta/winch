@@ -7,7 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { observe, recover, tick as dispatchTick } from "./core.js";
 import { deliverDue, deliverWake } from "./delivery.js";
-import { cleanupClosedWorkspaces, ensureWorkspace } from "../capabilities/workspace.js";
+import { cleanupClosedWorkspaces, ensureWorkspace } from "../capabilities/workspace/index.js";
 import { StaleRegistrationError } from "../store/webhook.js";
 import { eventsSince, lastEventId, toEventMessage, HISTORY_LIMIT } from "./envelope.js";
 

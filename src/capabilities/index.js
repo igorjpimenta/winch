@@ -1,4 +1,4 @@
-import * as workspace from "./workspace.js";
+import * as workspace from "./workspace/index.js";
 
 export const CAPABILITIES = { workspace };
 

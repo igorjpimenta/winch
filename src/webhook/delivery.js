@@ -3,7 +3,7 @@
 // the request; the work is only accepted when the receiver wins the execution
 // lease (a task claim, or the dispatcher's active-consumer lease).
 
-import { ensureWorkspace } from "../capabilities/workspace.js";
+import { ensureWorkspace } from "../capabilities/workspace/index.js";
 
 const DEFAULT_TIMEOUT_MS = 3000;
 const MAX_BODY_CHARS = 500;

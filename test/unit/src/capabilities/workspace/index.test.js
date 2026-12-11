@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
-import { cleanupClosedWorkspaces, ensureWorkspace } from "../../../../src/capabilities/workspace.js";
-import { makeStore, seedHierarchy } from "../store/_helpers.js";
+import { cleanupClosedWorkspaces, ensureWorkspace } from "../../../../../src/capabilities/workspace/index.js";
+import { makeStore, seedHierarchy } from "../../store/_helpers.js";
 
 test("a task is born with its directory while the capability is on", (t) => {
   const store = makeStore(t);
