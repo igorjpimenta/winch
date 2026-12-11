@@ -1,7 +1,9 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 export const meta = { name: "workspace", kinds: ["task"], layer: "workspaces" };
+
+const CONFIG_KEYS = ["root", "retentionMs"];
 
 // Ids are opaque, so anything a filesystem could read as a separator or
 // traversal is folded; ids from `newItemId` are already safe.
@@ -17,12 +19,40 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return db.prepare("SELECT * FROM workspaces WHERE item_id=?").get(itemId) ?? null;
   }
 
+  function config() {
+    const row = db.prepare("SELECT config_json FROM capabilities WHERE name='workspace'").get();
+    return jsonIn(row?.config_json) ?? {};
+  }
+
+  // Called before the row is written, so a bad root never reaches a layer.
+  function validate(next) {
+    if (next === null || typeof next !== "object" || Array.isArray(next)) {
+      throw new Error("workspace: config must be an object");
+    }
+    for (const key of Object.keys(next)) {
+      if (!CONFIG_KEYS.includes(key)) throw new Error(`workspace: unknown config key: ${key}`);
+    }
+    if (next.root !== undefined) {
+      if (typeof next.root !== "string" || next.root.trim() === "") {
+        throw new Error("workspace: config.root must be a non-empty string");
+      }
+      if (!path.isAbsolute(next.root)) throw new Error(`workspace: config.root must be absolute: ${next.root}`);
+    }
+    if (next.retentionMs !== undefined && (!Number.isInteger(next.retentionMs) || next.retentionMs < 0)) {
+      throw new Error("workspace: config.retentionMs must be a non-negative integer");
+    }
+  }
+
   // Read per call so a new root applies without a restart.
   function root() {
-    const row = db.prepare("SELECT config_json FROM capabilities WHERE name='workspace'").get();
-    const configured = (jsonIn(row?.config_json) ?? {}).root;
+    const configured = config().root;
     if (typeof configured !== "string" || configured.trim() === "") return defaultRoot;
     return path.resolve(configured);
+  }
+
+  function retentionMs() {
+    const value = config().retentionMs;
+    return Number.isInteger(value) && value > 0 ? value : 0;
   }
 
   function pathFor(itemId) {
@@ -90,6 +120,8 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     return row;
   }
 
+  // `closed_at` is the clock: a retention window leaves the directory alone
+  // until the item has been closed at least that long.
   function closedActive(limit = 50) {
     return db.prepare(`
       SELECT w.item_id AS id, w.path
@@ -97,14 +129,16 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
         JOIN item_state s ON s.item_id = w.item_id
        WHERE s.status IN ('done','cancelled')
          AND w.state IN ('active','draining')
+         AND s.closed_at <= ?
        ORDER BY s.closed_at ASC
        LIMIT ?
-    `).all(limit);
+    `).all(now() - retentionMs(), limit);
   }
 
   function read(itemId) {
     const row = get(itemId);
-    return { state: row?.state ?? null, path: row?.path ?? null };
+    if (!row) return { state: null, path: null, since: null, exists: false };
+    return { state: row.state, path: row.path, since: row.updated_at, exists: existsSync(row.path) };
   }
 
   return {
@@ -113,12 +147,14 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     pathFor,
     create,
     ensure,
+    provision: (itemId) => ensure(itemId),
     drain,
     promote,
     drop,
     removeDir,
     closedActive,
     read,
+    validate,
   };
 }
 

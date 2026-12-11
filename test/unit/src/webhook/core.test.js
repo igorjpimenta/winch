@@ -178,7 +178,7 @@ test("webhook delivery sends the admission id and bearer", async () => {
   assert.equal(receiver.rows[0].body.attemptNo, offer.attempt_no);
   assert.deepEqual(receiver.rows[0].body.capabilities, ["workspace"]);
   assert.equal(receiver.rows[0].body.workspace, undefined, "the payload names the capability, not its path");
-  assert.ok(existsSync(store.capability.read("workspace", row.item_id).path), "the layer exists before the wake leaves");
+  assert.ok(existsSync(store.capability.read("workspace", row.item_id).data.path), "the layer exists before the wake leaves");
   assert.equal(store.admission.get(offer.id).status, "offered");
 });
 
@@ -353,7 +353,12 @@ test("the capability route reads the layer without provisioning it", async () =>
 
   const res = await fetch(`${base}/capabilities/workspace?item=${task.id}`);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { name: "workspace", itemId: task.id, enabled: true, state: null, path: null });
+  assert.deepEqual(await res.json(), {
+    name: "workspace",
+    itemId: task.id,
+    enabled: true,
+    data: { state: null, path: null, since: null, exists: false },
+  });
   assert.equal(store.workspace.get(task.id), null, "the route creates no row");
 
   const missing = await fetch(`${base}/capabilities/workspace`);
@@ -361,6 +366,13 @@ test("the capability route reads the layer without provisioning it", async () =>
 
   const unknown = await fetch(`${base}/capabilities/workspace?item=TASK-nope`);
   assert.equal(unknown.status, 404);
+
+  const noName = await fetch(`${base}/capabilities/workpsace?item=${task.id}`);
+  assert.equal(noName.status, 404, "an unimplemented name is not a layerless capability");
+
+  const list = await fetch(`${base}/capabilities`);
+  assert.equal(list.status, 200);
+  assert.deepEqual(await list.json(), [{ name: "workspace", enabled: true }], "names and toggles only");
 });
 
 test("recover endpoint offers queued work", async () => {

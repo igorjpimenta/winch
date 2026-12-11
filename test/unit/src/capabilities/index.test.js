@@ -32,6 +32,14 @@ test("a task with no layer and the capability off lists nothing", (t) => {
   assert.deepEqual(store.item.get(task.id).capabilities, []);
 });
 
+test("an enabled row for a name no module implements is not announced", (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  store.db.prepare("INSERT INTO capabilities(name, enabled, config_json, updated_at) VALUES ('ghost', 1, '{}', 1)").run();
+
+  assert.deepEqual(store.item.get(task.id).capabilities, ["workspace"]);
+});
+
 test("tags are requirements; capabilities are what the item can use", (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);

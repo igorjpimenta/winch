@@ -66,7 +66,8 @@ const USAGE = `usage: winch <command>
                                            POST a ping to webhook subscriptions
   capability list                          list capability toggles and settings
   capability set <name> [--enabled|--disabled] [--config JSON|PATH]
-                                           toggle a capability or replace its settings`;
+                                           toggle a capability or replace its settings
+  capability provision <name> --item ID    create a layer the item is missing`;
 
 function fail(msg, code = 2) {
   console.error(msg);
@@ -510,7 +511,7 @@ export async function runCli(argv) {
 
     case "capability": {
       const [sub, name, ...subRest] = rest;
-      const view = (r) => ({ name: r.name, enabled: r.enabled, config: r.config, updated_at: r.updated_at });
+      const view = (r) => ({ name: r.name, enabled: r.enabled, known: r.known, config: r.config, updated_at: r.updated_at });
       if (sub === "list") {
         const store = openStore();
         try {
@@ -520,8 +521,8 @@ export async function runCli(argv) {
         }
         return;
       }
-      if (sub !== "set") fail("usage: winch capability (list|set) …");
-      if (!name) fail("usage: winch capability set <name> [--enabled|--disabled] [--config JSON|PATH]");
+      if (!["set", "provision"].includes(sub)) fail("usage: winch capability (list|set|provision) …");
+      if (!name) fail(`usage: winch capability ${sub} <name> …`);
       if (!CAPABILITIES[name]) fail(`unknown capability: ${name} (known: ${Object.keys(CAPABILITIES).join(", ")})`);
       const { values } = parseArgs({
         args: subRest,
@@ -529,8 +530,23 @@ export async function runCli(argv) {
           enabled: { type: "boolean" },
           disabled: { type: "boolean" },
           config: { type: "string" },
+          item: { type: "string" },
         },
       });
+      if (sub === "provision") {
+        if (!values.item) fail("usage: winch capability provision <name> --item ID");
+        const store = openStore();
+        let layer;
+        try {
+          layer = store.capability.provision(name, values.item);
+        } catch (e) {
+          store.close();
+          fail(`winch: ${e.message}`);
+        }
+        store.close();
+        console.log(JSON.stringify(layer, null, 2));
+        return;
+      }
       if (values.enabled && values.disabled) fail("winch: choose one of --enabled or --disabled");
       const config = values.config === undefined ? undefined : loadConfig(values);
       if (config !== undefined && (config === null || typeof config !== "object" || Array.isArray(config))) {
@@ -541,11 +557,15 @@ export async function runCli(argv) {
         fail("winch: capability set needs --enabled, --disabled or --config");
       }
       const store = openStore();
+      let row;
       try {
-        console.log(JSON.stringify(view(store.capability.set(name, { enabled, config })), null, 2));
-      } finally {
+        row = store.capability.set(name, { enabled, config });
+      } catch (e) {
         store.close();
+        fail(`winch: ${e.message}`);
       }
+      store.close();
+      console.log(JSON.stringify(view(row), null, 2));
       return;
     }
 

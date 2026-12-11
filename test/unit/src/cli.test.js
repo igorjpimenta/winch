@@ -303,3 +303,60 @@ test("capability set validates the name, the config shape and the change", () =>
   assert.equal(r.status, 2);
   assert.match(r.stderr, /needs --enabled, --disabled or --config/);
 });
+
+test("capability set surfaces the capability's own config refusal", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
+  try {
+    const db = path.join(dir, "store.sqlite");
+    let r = runDb(db, "capability", "set", "workspace", "--config", JSON.stringify({ root: "relative-dir" }));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /config\.root must be absolute/);
+
+    r = runDb(db, "capability", "set", "workspace", "--config", JSON.stringify({ rooot: "/tmp/x" }));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /unknown config key: rooot/);
+
+    r = runDb(db, "capability", "set", "workspace", "--config", JSON.stringify({ retentionMs: -1 }));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /retentionMs must be a non-negative integer/);
+
+    r = runDb(db, "capability", "list");
+    assert.deepEqual(JSON.parse(r.stdout)[0].config, {}, "nothing was written");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("capability provision gives a pre-toggle task its layer", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { createStore } = await import("../../../src/store/index.js");
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
+  try {
+    const db = path.join(dir, "store.sqlite");
+    let r = runDb(db, "capability", "set", "workspace", "--disabled");
+    assert.equal(r.status, 0);
+
+    const store = createStore({ dbPath: db });
+    const epic = store.epic.create({ title: "E" });
+    const story = store.story.create({ epicId: epic.id, title: "S" });
+    const task = store.task.create({ storyId: story.id, title: "born off" });
+    store.close();
+
+    r = runDb(db, "capability", "provision", "workspace", "--item", task.id);
+    assert.equal(r.status, 2, "provisioning while off would contradict the toggle");
+    assert.match(r.stderr, /workspace is off/);
+
+    r = runDb(db, "capability", "set", "workspace", "--enabled");
+    assert.equal(r.status, 0);
+    r = runDb(db, "capability", "provision", "workspace", "--item", task.id);
+    assert.equal(r.status, 0);
+    const row = JSON.parse(r.stdout);
+    assert.equal(row.item_id, task.id);
+    assert.equal(row.state, "active");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -321,6 +321,14 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
       }
       return;
     }
+    if (req.method === "GET" && url.pathname === "/capabilities") {
+      if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
+      const rows = store.capability.list()
+        .filter((row) => row.known)
+        .map(({ name, enabled }) => ({ name, enabled }));
+      json(res, 200, rows);
+      return;
+    }
     if (req.method === "GET" && url.pathname.startsWith("/capabilities/")) {
       if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
       const name = decodeURIComponent(url.pathname.slice("/capabilities/".length));
@@ -330,7 +338,9 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
         return;
       }
       if (!store.itemKindOf(itemId)) { json(res, 404, { error: `not found: ${itemId}` }); return; }
-      json(res, 200, store.capability.read(name, itemId));
+      const read = store.capability.read(name, itemId);
+      if (!read) { json(res, 404, { error: `unknown capability: ${name}` }); return; }
+      json(res, 200, read);
       return;
     }
     json(res, 404, { error: "not found" });

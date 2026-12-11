@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { cleanupClosedWorkspaces, ensureWorkspace } from "../../../../src/capabilities/workspace.js";
 import { makeStore, seedHierarchy } from "../store/_helpers.js";
@@ -34,6 +34,21 @@ test("switching off drains the layer and keeps the directory", (t) => {
   assert.equal(ensureWorkspace(store, fresh.id).state, "active");
 });
 
+test("the read carries the state, the path, when it changed and whether the directory is there", (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const row = store.workspace.get(task.id);
+
+  const read = store.workspace.read(task.id);
+  assert.equal(read.state, "active");
+  assert.equal(read.path, row.path);
+  assert.equal(read.since, row.updated_at);
+  assert.equal(read.exists, true);
+
+  rmSync(row.path, { recursive: true, force: true });
+  assert.equal(store.workspace.read(task.id).exists, false, "a vanished directory is reported, not repaired");
+});
+
 test("cleanup drops the row and directory of a closed task", (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
@@ -47,6 +62,31 @@ test("cleanup drops the row and directory of a closed task", (t) => {
   const removed = store.event.listFor(task.id).filter((e) => e.kind === "workspace.removed");
   assert.equal(removed.length, 1);
   assert.equal(removed[0].note, dir, "the event keeps the path after the row is gone");
+});
+
+test("a retention window keeps a closed task's directory until it expires", (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const dir = store.workspace.get(task.id).path;
+
+  store.capability.set("workspace", { config: { retentionMs: 60000 } });
+  store.task.update(task.id, { status: "done", actor: "test" });
+
+  assert.deepEqual(cleanupClosedWorkspaces(store), [], "still inside the window");
+  assert.ok(existsSync(dir));
+
+  store.db.prepare("UPDATE item_state SET closed_at=? WHERE item_id=?").run(Date.now() - 61000, task.id);
+  assert.deepEqual(cleanupClosedWorkspaces(store), [task.id]);
+  assert.equal(existsSync(dir), false);
+});
+
+test("the config is validated before it can become a root", (t) => {
+  const store = makeStore(t);
+
+  assert.throws(() => store.capability.set("workspace", { config: { root: "relative-dir" } }), /must be absolute/);
+  assert.throws(() => store.capability.set("workspace", { config: { rooot: "/tmp/x" } }), /unknown config key/);
+  assert.throws(() => store.capability.set("workspace", { config: { retentionMs: -1 } }), /non-negative integer/);
+  assert.throws(() => store.capability.set("workspace", { config: { retentionMs: "1d" } }), /non-negative integer/);
 });
 
 test("the layer root comes from the capability config", (t) => {

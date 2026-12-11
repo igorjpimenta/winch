@@ -369,11 +369,24 @@ export const TOOL_DEFS = [
       },
     },
     {
+      name: "backlog_capability_list",
+      description:
+        "List the capabilities this deployment implements and whether each is on. Names and toggles only: capability settings are " +
+        "operator state and are not exposed here. A capability that is off is still listed, so a caller can tell 'turned off' " +
+        "from 'does not exist'.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {},
+      },
+    },
+    {
       name: "backlog_capability_read",
       description:
-        "Read one capability for one item: whether it is enabled on this deployment, the layer state (active, draining, or null when the " +
-        "item has no layer) and, for the workspace capability, the directory a receiver runs the session in. The wake payload names capabilities only, " +
-        "so this is how a receiver learns their data. Read-only: it never creates a directory or a row.",
+        "Read one capability for one item: whether the capability applies to the item and is enabled on this deployment, plus " +
+        "the capability's own data block (for workspace: state, path, since and whether the directory currently exists). " +
+        "Unknown capability name or item id answers not_found. The wake payload names capabilities only, so this is how a " +
+        "receiver learns their data. Read-only: it never creates a directory or a row.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
