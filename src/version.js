@@ -1,6 +1,5 @@
-// version.js — what this build reports over MCP. Read from package.json so
-// the handshake names the artifact that is actually installed; a literal here
-// drifts on every release.
+// version.js — one source for the reported version, so the handshake cannot
+// drift from the installed package.
 
 import { readFileSync } from "node:fs";
 
