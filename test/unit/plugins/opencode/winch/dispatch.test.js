@@ -4,7 +4,7 @@ import http from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { startDispatch } from "../../../../../plugins/opencode/winch/dispatch.js";
+import { startDispatch, workspaceCwd } from "../../../../../plugins/opencode/winch/dispatch.js";
 import { createWakeRunner } from "../../../../../plugins/opencode/winch/index.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -206,4 +206,26 @@ test("a delivered wake starts the child in the workspace the layer names", { tim
 
   for (let i = 0; i < 100 && !existsSync(out); i++) await sleep(20);
   assert.equal(realpathSync(readFileSync(out, "utf8")), realpathSync(ws));
+});
+
+test("a workspace the layer reports missing is not used as the session cwd", async () => {
+  const server = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    const missing = req.url.includes("item=TASK-missing");
+    res.end(JSON.stringify({
+      name: "workspace",
+      enabled: true,
+      data: missing
+        ? { state: "active", path: "/tmp/ws/TASK-missing", since: 1, exists: false }
+        : { state: "active", path: "/tmp/ws/TASK-live", since: 1, exists: true },
+    }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    assert.equal(await workspaceCwd({ baseUrl, itemId: "TASK-missing", capabilities: ["workspace"], logger: null }), null);
+    assert.equal(await workspaceCwd({ baseUrl, itemId: "TASK-live", capabilities: ["workspace"], logger: null }), "/tmp/ws/TASK-live");
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
 });
