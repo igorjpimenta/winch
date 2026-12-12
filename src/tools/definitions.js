@@ -384,15 +384,16 @@ export const TOOL_DEFS = [
       name: "backlog_capability_read",
       description:
         "Read one capability for one item: whether the capability applies to the item and is enabled on this deployment, plus " +
-        "the capability's own data block (for workspace: state, path, since and whether the directory currently exists). " +
-        "Unknown capability name or item id answers not_found. The wake payload names capabilities only, so this is how a " +
-        "receiver learns their data. Read-only: it never creates a directory or a row.",
+        "the capability's own data block (workspace: state, path, since and whether the directory currently exists; repo: " +
+        "remote, branch, path, state and whether the worktree currently exists). Unknown capability name or item id answers " +
+        "not_found. The wake payload names capabilities only, so this is how a receiver learns their data. Read-only: it " +
+        "never creates a directory, a row, or a worktree.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
         required: ["name", "itemId"],
         properties: {
-          name: { type: "string", description: "Capability name, e.g. workspace." },
+          name: { type: "string", description: "Capability name, e.g. workspace or repo." },
           itemId: { type: "string", description: "Item id (opaque)." },
         },
       },
