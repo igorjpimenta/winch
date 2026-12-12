@@ -74,6 +74,22 @@ export function createRepoLayer({ core, workspace }) {
     if (keys.length) throw new Error(`repo: unknown config key: ${keys[0]}`);
   }
 
+  // Binding is the one write an operator makes; without an event the ledger
+  // cannot answer "when did this task start pointing at that remote".
+  function record(itemId, note, at) {
+    const item = db.prepare("SELECT status FROM item_state WHERE item_id=?").get(itemId);
+    if (!item) return;
+    appendEvent({
+      itemId,
+      fromStatus: item.status,
+      toStatus: item.status,
+      kind: "repo.bound",
+      actor: "operator",
+      note,
+      at,
+    });
+  }
+
   function bind({ itemId, remote, base, at = now() } = {}) {
     if (!enabled("repo")) throw new Error("repo: capability is off");
     const item = db.prepare("SELECT kind FROM items WHERE id=?").get(itemId);
@@ -90,12 +106,14 @@ export function createRepoLayer({ core, workspace }) {
         UPDATE repos SET remote=?, base=?, state='bound', error=NULL, updated_at=?
          WHERE item_id=?
       `).run(normalizedRemote, normalizedBase, at, itemId);
+      record(itemId, `${existing.path} <- ${normalizedRemote} @ ${normalizedBase}`, at);
       return get(itemId);
     }
     db.prepare(`
       INSERT INTO repos(item_id, remote, base, path, state, error, created_at, updated_at)
       VALUES (?, ?, ?, ?, 'bound', NULL, ?, ?)
     `).run(itemId, normalizedRemote, normalizedBase, target, at, at);
+    record(itemId, `${target} <- ${normalizedRemote} @ ${normalizedBase}`, at);
     return get(itemId);
   }
 
@@ -135,7 +153,19 @@ export function createRepoLayer({ core, workspace }) {
     const target = row.path;
     const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
     try {
+      // A rebind changes the row, not the tree: fetching a checkout whose
+      // `origin` is the previous remote would report `ready` for the wrong
+      // repository.
+      let reuse = false;
       if (existsSync(path.join(target, ".git"))) {
+        try {
+          const { stdout } = await exec("git", ["-C", target, "remote", "get-url", "origin"], { timeout: timeoutMs, env });
+          reuse = stdout.trim() === row.remote;
+        } catch {
+          reuse = false;
+        }
+      }
+      if (reuse) {
         await exec("git", ["-C", target, "fetch", "--prune", "origin"], { timeout: timeoutMs, env });
       } else {
         if (existsSync(target)) rmSync(target, { recursive: true, force: true });

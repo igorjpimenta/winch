@@ -69,6 +69,26 @@ test("a failed checkout is a state with a sentence, not a throw", async (t) => {
   assert.equal(store.repo.read(task.id).exists, false);
 });
 
+test("rebinding to another remote re-clones instead of fetching the old one", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const first = makeOrigin(t);
+  const second = makeOrigin(t, "main");
+
+  store.repo.bind({ itemId: task.id, remote: first });
+  const row = await store.repo.checkout({ itemId: task.id });
+  writeFileSync(path.join(row.path, "README.md"), "from the second remote\n");
+  const { execFileSync: run } = await import("node:child_process");
+  run("git", ["-C", row.path, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qam", "second"], { stdio: "ignore" });
+
+  store.repo.bind({ itemId: task.id, remote: second });
+  const again = await store.repo.checkout({ itemId: task.id });
+  const origin = run("git", ["-C", again.path, "remote", "get-url", "origin"], { encoding: "utf8" }).trim();
+
+  assert.equal(again.state, "ready");
+  assert.equal(origin, second, "the tree follows the row, not the previous remote");
+});
+
 test("rebinding clears a failure and keeps the path", async (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
@@ -150,6 +170,18 @@ test("the sweep drops the row and the tree of a closed task", async (t) => {
   assert.equal(store.repo.get(task.id), null);
   assert.equal(existsSync(row.path), false);
   assert.equal(existsSync(ws), false);
+});
+
+test("bind writes an item event, so the ledger answers when the binding changed", (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+
+  store.repo.bind({ itemId: task.id, remote: "/tmp/x" });
+  store.repo.bind({ itemId: task.id, remote: "/tmp/y", base: "trunk" });
+  const events = store.db.prepare("SELECT kind, note FROM item_events WHERE item_id=? AND kind='repo.bound' ORDER BY id").all(task.id);
+
+  assert.equal(events.length, 2);
+  assert.match(events[1].note, /\/tmp\/y @ trunk/);
 });
 
 test("provision verifies a row and refuses to invent one", (t) => {
