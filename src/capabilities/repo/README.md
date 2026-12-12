@@ -54,8 +54,9 @@ the worktree starts from `origin/<base>`: with a heads-to-heads refspec and
 `--prune`, a fetch would delete the branch of every other task on the same
 remote. Local heads belong to tasks; only tracking refs belong to the network.
 
-The clone outlives its tasks by design. `winch repo prune` deletes the clones
-no task points at — nothing else does.
+The clone outlives its tasks by design. `winch repo prune [--older-than-ms N]`
+deletes the clones no task points at, and with the flag only those idle that
+long — nothing else deletes a clone.
 
 ## Bind, checkout, read
 
@@ -64,8 +65,8 @@ no task points at — nothing else does.
   network or a credential prompt.
 - **`winch repo checkout --item ID`** is the only thing that runs git. It runs
   with `GIT_TERMINAL_PROMPT=0`, so a missing credential is a failure, not a
-  hang, and retries once on the `.git/worktrees` lock two concurrent tasks can
-  contend for.
+  hang, and retries twice, 250 ms apart, on the `.git/worktrees` lock two
+  concurrent tasks can contend for.
 - **`winch repo show --item ID`** is the same read the wake uses: `remote`,
   `key`, `base`, `branch`, `path`, `state`, `since`, `exists`, `error`.
 

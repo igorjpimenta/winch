@@ -345,6 +345,9 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
 
   // A row's state is the checkout, not the toggle. Off means no new bind; it
   // never rewrites a row and never deletes a tree a session is using.
+  // Nothing to move: `state` describes the last checkout winch ran, not the
+  // toggle, so a disabled capability keeps announcing the rows it has and only
+  // stops accepting new binds.
   function drain() { return 0; }
   function promote() { return 0; }
 
