@@ -42,6 +42,25 @@ flowchart TD
   W --> S["state: ready"]
 ```
 
+## The jobs
+
+The verbs answer these, in this order: the slice first, then the task, then
+the retry, then the cleanup.
+
+| job (outcome, not mechanism) | actor | served by |
+|---|---|---|
+| a woken agent spends its first token working, not orienting | agent | `sessionContext` puts the worktree, branch and base in the wake |
+| one task's work cannot corrupt or block another's | operator | one clone, one worktree and one branch per task |
+| one source of truth for where the code is | operator | `bind` records it; `remote add` records it before any task exists |
+| a missing tree costs a warning, never a wake | deployment | the adapter falls back to the workspace and says why |
+| disk does not grow with every task ever run | deployment | the sweep, and `prune` |
+| the switch is safe mid-flight | deployment | `drain`/`promote` are no-ops; off stops new binds only |
+| the finished work is still somewhere | operator, reviewer | `prune` refuses a clone whose branches no remote has |
+| every task in a slice is bound in one action | operator | `bind --story`, `bind --epic` |
+| a repeated command destroys nothing | operator | see "What a repeat does" |
+| know the remote resolves before an agent does | operator | `check` (network, explicitly) |
+| where is everyone | operator | `list` |
+
 ## One clone, many worktrees
 
 `repo checkout` ensures the shared clone exists (`git clone --bare`), fetches
@@ -54,21 +73,46 @@ the worktree starts from `origin/<base>`: with a heads-to-heads refspec and
 `--prune`, a fetch would delete the branch of every other task on the same
 remote. Local heads belong to tasks; only tracking refs belong to the network.
 
-The clone outlives its tasks by design. `winch repo prune [--older-than-ms N]`
-deletes the clones no task points at, and with the flag only those idle that
-long — nothing else deletes a clone.
+## What a repeat does
+
+Every verb is safe to run twice, which is what makes a retry a retry and not a
+gamble:
+
+| command | on a repeat |
+|---|---|
+| `bind` with the same remote, base and branch | writes nothing and leaves `state` alone |
+| `bind` that moves a tree with uncommitted changes | refuses; `--force` discards |
+| `checkout` on a clean worktree | fetches the clone, leaves the tree and its commits alone |
+| `checkout` on a worktree with uncommitted or untracked files | refuses; `--force` discards |
+| `checkout --force` | removes and recreates from `origin/<base>` |
+| `prune` on a clone holding unpushed `winch/*` branches | keeps it and says which branches |
+| `prune --dry-run` | reports the same decision, deletes nothing |
+
+A dirty tree is refused rather than reset: the agent's uncommitted work is the
+one thing this capability cannot reconstruct.
 
 ## Bind, checkout, read
 
-- **`winch repo bind --item ID --remote URL [--base B] [--branch N]`** writes
-  both rows. It never clones: bind is a local write, so it cannot fail on the
-  network or a credential prompt.
-- **`winch repo checkout --item ID`** is the only thing that runs git. It runs
-  with `GIT_TERMINAL_PROMPT=0`, so a missing credential is a failure, not a
-  hang, and retries twice, 250 ms apart, on the `.git/worktrees` lock two
-  concurrent tasks can contend for.
+- **`winch repo remote add --remote URL`** records a remote before any task
+  exists; `repo remote list` shows the clones, their checkouts and any branch
+  the network has not seen.
+- **`winch repo bind --item ID --remote URL|KEY [--base B] [--branch N]`**
+  writes both rows and never clones, so it cannot fail on the network or a
+  credential prompt. `--remote` takes a URL or a key `remote add` recorded, and
+  `--story`/`--epic` bind a whole slice in one action.
+- **`winch repo check --item|--story|--epic ID`** resolves the remote and the
+  base with `git ls-remote`, without cloning. It is the only verb that spends
+  network on a question.
+- **`winch repo checkout --item|--story|--epic ID [--force]`** is the only
+  thing that clones. It runs with `GIT_TERMINAL_PROMPT=0`, so a missing
+  credential is a failure, not a hang, retries twice on the `.git/worktrees`
+  lock two concurrent tasks can contend for, and exits non-zero if any item in
+  scope failed.
 - **`winch repo show --item ID`** is the same read the wake uses: `remote`,
   `key`, `base`, `branch`, `path`, `state`, `since`, `exists`, `error`.
+- **`winch repo list [--item|--story|--epic ID] [--remote KEY]`** is the plural
+  read: per item, the disk truth (`exists`, `dirty`) and the remote's unpushed
+  branches.
 
 `exists` is a stat of `<path>/.git`, which makes it the only live truth: an
 agent that creates the worktree itself needs no write, and the next read sees
@@ -82,14 +126,21 @@ A remote is `host/path`, lowercased host, trailing `/` and `.git` stripped, so
 is part of the key. A local repository keeps its exact absolute path — `x` and
 `x.git` can be different repositories.
 
+Whatever was pasted before the host is a credential, not an identity: it is
+used for `git clone` and stripped everywhere the URL is shown — the read, the
+ledger note, `remote list`. A token never reaches `repo show` or `item_events`.
+
 ## Draining, close, and what it does not do
 
 Switching the capability off stops new binds; existing rows keep being
 announced, and no tree is deleted. Closing a task removes its worktree
 (`git worktree remove --force`, then `prune`) before the workspace directory
-goes, and leaves the shared clone in place.
+goes, and leaves the shared clone in place — including the task's branch,
+which is now the only copy of that work until it is pushed.
 
 - No push, no branch creation on the remote, no PR: that is the `github`
   capability's phase. The task's branch is `winch/<item-id>`.
 - No clone on claim, on task create, or inside a read.
 - No second repo per task; the worktree path is derived from the remote key.
+- `prune` never decides that unpushed work is expendable; `--force` does, and
+  it says so.

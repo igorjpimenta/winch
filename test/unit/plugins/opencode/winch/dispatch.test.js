@@ -4,7 +4,7 @@ import http from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { startDispatch, sessionCwd, workspaceCwd } from "../../../../../plugins/opencode/winch/dispatch.js";
+import { startDispatch, sessionCwd, sessionContext, workspaceCwd } from "../../../../../plugins/opencode/winch/dispatch.js";
 import { createWakeRunner } from "../../../../../plugins/opencode/winch/index.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -239,8 +239,8 @@ test("the session starts in the checkout and falls back to the workspace", async
         name: "repo",
         enabled: true,
         data: uncloned
-          ? { state: "bound", path: "/tmp/repo/TASK-uncloned", exists: false }
-          : { state: "ready", path: "/tmp/repo/TASK-live", exists: true },
+          ? { state: "bound", path: "/tmp/repo/TASK-uncloned", exists: false, key: "github.com/acme/site", branch: "winch/TASK-uncloned", base: "main" }
+          : { state: "ready", path: "/tmp/repo/TASK-live", exists: true, key: "github.com/acme/site", branch: "winch/TASK-live", base: "main" },
       }));
     }
     res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-live", exists: true } }));
@@ -252,6 +252,15 @@ test("the session starts in the checkout and falls back to the workspace", async
     assert.equal(await sessionCwd({ baseUrl, itemId: "TASK-live", capabilities, logger: null }), "/tmp/repo/TASK-live");
     assert.equal(await sessionCwd({ baseUrl, itemId: "TASK-uncloned", capabilities, logger: null }), "/tmp/ws/TASK-live", "a bound but uncloned task keeps the workspace cwd");
     assert.equal(await sessionCwd({ baseUrl, itemId: "TASK-live", capabilities: ["workspace"], logger: null }), "/tmp/ws/TASK-live", "a wake that does not name repo never reads it");
+
+    const live = await sessionContext({ baseUrl, itemId: "TASK-live", capabilities, logger: null });
+    assert.match(live.note, /github\.com\/acme\/site on winch\/TASK-live \(base main\)/, "the wake names the tree, the branch and the base");
+
+    const warns = [];
+    const missing = await sessionContext({ baseUrl, itemId: "TASK-uncloned", capabilities, logger: { warn: (m) => warns.push(m) } });
+    assert.equal(missing.cwd, "/tmp/ws/TASK-live", "a bound but uncloned task still wakes");
+    assert.match(missing.note, /no worktree \(state bound\)/, "and the prompt says so");
+    assert.equal(warns.length, 1, "and the log says so");
   } finally {
     await new Promise((r) => server.close(r));
   }

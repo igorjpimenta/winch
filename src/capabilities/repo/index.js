@@ -86,6 +86,13 @@ export function canonicalRemote(remote) {
   return `${host.toLowerCase()}${port ? `:${port}` : ""}/${clean}`;
 }
 
+// Whatever an operator pasted may authenticate. The identity is already
+// clean (userinfo is dropped by `canonicalRemote`), so anything that shows a
+// remote to a human or writes it to the ledger goes through here.
+export function redactRemote(remote) {
+  return String(remote ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]+@/i, "$1");
+}
+
 export function repoSlug(key) {
   const slug = String(key).replace(/[^A-Za-z0-9._-]+/g, "__").replace(/^_+|_+$/g, "");
   return slug || "repo";
@@ -165,14 +172,92 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     });
   }
 
-  function bind({ itemId, remote, base, branch, at = now() } = {}) {
+  // A worktree that a session is using must never be recreated by a repeated
+  // command: `absent` is the fresh case, `valid` is a tree worth leaving alone,
+  // and `broken` is the half-created state a killed checkout leaves behind.
+  function treeState(dir) {
+    if (!existsSync(dir)) return "absent";
+    try {
+      execFileSync("git", ["-C", dir, "rev-parse", "--verify", "--quiet", "HEAD"], { stdio: "ignore" });
+      return "valid";
+    } catch {
+      return "broken";
+    }
+  }
+
+  function treeDirty(dir) {
+    try {
+      return execFileSync("git", ["-C", dir, "status", "--porcelain", "--untracked-files=normal"], {
+        stdio: ["ignore", "pipe", "ignore"],
+      }).toString().trim() !== "";
+    } catch {
+      return false;
+    }
+  }
+
+  // Branches nobody else has: commits reachable from a `winch/*` head but from
+  // no remote ref. A clone in this state is the only copy of that work.
+  function unpushedBranches(gitDir) {
+    let heads;
+    try {
+      heads = execFileSync("git", ["--git-dir", gitDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/winch/*"], {
+        stdio: ["ignore", "pipe", "ignore"],
+      }).toString().split("\n").map((line) => line.trim()).filter(Boolean);
+    } catch {
+      return [];
+    }
+    return heads.filter((branch) => {
+      try {
+        const count = execFileSync("git", ["--git-dir", gitDir, "rev-list", "--count", `refs/heads/${branch}`, "--not", "--remotes"], {
+          stdio: ["ignore", "pipe", "ignore"],
+        }).toString().trim();
+        return Number(count) > 0;
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  // A story binds its tasks, an epic the tasks under its stories. `--item` is
+  // the same function with one element, so the bulk path cannot diverge.
+  function taskIds({ itemId, storyId, epicId } = {}) {
+    if (itemId) return [itemId];
+    if (storyId) {
+      const story = db.prepare("SELECT kind FROM items WHERE id=?").get(storyId);
+      if (!story) throw new Error(`repo: item not found: ${storyId}`);
+      if (story.kind !== "story") throw new Error(`repo: --story takes a story, not a ${story.kind}`);
+      return db.prepare("SELECT id FROM items WHERE parent_id=? AND kind='task' ORDER BY id").all(storyId).map((r) => r.id);
+    }
+    if (epicId) {
+      const epic = db.prepare("SELECT kind FROM items WHERE id=?").get(epicId);
+      if (!epic) throw new Error(`repo: item not found: ${epicId}`);
+      if (epic.kind !== "epic") throw new Error(`repo: --epic takes an epic, not a ${epic.kind}`);
+      return db.prepare(`
+        SELECT id FROM items
+         WHERE kind='task' AND parent_id IN (SELECT id FROM items WHERE parent_id=? AND kind='story')
+         ORDER BY id
+      `).all(epicId).map((r) => r.id);
+    }
+    throw new Error("repo: one of --item, --story or --epic is required");
+  }
+
+  // `bind --remote` accepts a URL or a key `repo remote add` already recorded,
+  // so a slice can be bound without retyping the transport.
+  function resolveRemote(remote) {
+    const key = String(remote ?? "").trim();
+    const known = key ? getRemote(key) : null;
+    if (known) return { url: normalizeRemote(known.url), key: known.id };
+    const url = normalizeRemote(key);
+    return { url, key: canonicalRemote(url) };
+  }
+
+  function bind({ itemId, remote, base, branch, force = false, at = now() } = {}) {
     if (!enabled("repo")) throw new Error("repo: capability is off");
     const item = db.prepare("SELECT kind FROM items WHERE id=?").get(itemId);
     if (!item) throw new Error(`repo: item not found: ${itemId}`);
     if (item.kind !== "task") throw new Error(`repo: only tasks bind a repo, not a ${item.kind}`);
 
-    const url = normalizeRemote(remote);
-    const key = canonicalRemote(url);
+    const { url, key } = resolveRemote(remote);
     const start = normalizeBase(base);
     const branchName = normalizeBranch(branch ?? `winch/${itemId}`);
     const target = worktreePathFor(owningWorkspace(itemId).path, key);
@@ -193,8 +278,16 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
 
     const existing = get(itemId);
     if (existing) {
-      // The row is the truth, so a rebind that moves the worktree releases the
-      // old one now; otherwise it sits in the workspace unregistered.
+      const unchanged = existing.remote_id === key && existing.path === target
+        && existing.branch === branchName && existing.base === start;
+      // A repeat that changes nothing is a no-op, not a reset: the tree is
+      // still there and `state` must keep saying so.
+      if (unchanged) return existing;
+      // Moving a tree destroys whatever is in it, so it needs the same guard
+      // the checkout has.
+      if (treeState(existing.path) === "valid" && treeDirty(existing.path) && !force) {
+        throw new Error(`repo: ${itemId} has uncommitted changes in ${existing.path} — commit them, or re-run with --force to discard`);
+      }
       if (existing.path !== target || existing.remote_id !== key) {
         try { execFileSync("git", ["--git-dir", gitDirFor(existing.remote_id), "worktree", "remove", "--force", existing.path], { stdio: "ignore" }); } catch {}
         rmSync(existing.path, { recursive: true, force: true });
@@ -203,15 +296,21 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
         UPDATE checkouts SET remote_id=?, path=?, branch=?, base=?, state='bound', error=NULL, updated_at=?
          WHERE item_id=?
       `).run(key, target, branchName, start, at, itemId);
-      record(itemId, `${target} <- ${url} @ ${start} (${branchName})`, at);
+      record(itemId, `${target} <- ${redactRemote(url)} @ ${start} (${branchName})`, at);
       return get(itemId);
     }
     db.prepare(`
       INSERT INTO checkouts(item_id, remote_id, path, branch, base, state, error, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, 'bound', NULL, ?, ?)
     `).run(itemId, key, target, branchName, start, at, at);
-    record(itemId, `${target} <- ${url} @ ${start} (${branchName})`, at);
+    record(itemId, `${target} <- ${redactRemote(url)} @ ${start} (${branchName})`, at);
     return get(itemId);
+  }
+
+  function bindScope({ itemId, storyId, epicId, remote, base, branch, force = false, at = now() } = {}) {
+    const ids = taskIds({ itemId, storyId, epicId });
+    const rows = ids.map((id) => bind({ itemId: id, remote, base, branch, force, at }));
+    return { bound: rows, count: rows.length };
   }
 
   // No state change here, so a wake cannot resurrect a capability that is off
@@ -220,10 +319,11 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     return get(itemId);
   }
 
-  function provision(itemId) {
-    const row = get(itemId);
-    if (!row) throw new Error(`repo: nothing bound for ${itemId} — bind first`);
-    return row;
+  // `capability provision` creates a layer the item is missing; a checkout is
+  // made by `repo checkout` because it needs the network. Saying so beats
+  // returning the row and looking like it did something.
+  function provision() {
+    throw new Error("repo: has no provision step — use `winch repo checkout`");
   }
 
   function read(itemId) {
@@ -236,7 +336,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       return { remote: null, key: null, base: null, branch: null, path: null, state: null, since: null, exists: false, error: null };
     }
     return {
-      remote: row.remote_url,
+      remote: redactRemote(row.remote_url),
       key: row.remote_id,
       base: row.base,
       branch: row.branch,
@@ -310,12 +410,19 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     await retry(() => exec("git", args, { timeout: timeoutMs, env }));
   }
 
-  async function checkout({ itemId, timeoutMs = CHECKOUT_TIMEOUT_MS, at = now() } = {}) {
+  async function checkout({ itemId, force = false, timeoutMs = CHECKOUT_TIMEOUT_MS, at = now() } = {}) {
     const row = get(itemId);
     if (!row) throw new Error(`repo: nothing bound for ${itemId} — bind first`);
     if (!enabled("repo")) throw new Error("repo: capability is off");
 
     const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+    const state = treeState(row.path);
+    // Refusing here is the difference between a retry and a data loss: the
+    // caller asked for a worktree, and one exists with work in it.
+    if (state === "valid" && !force && treeDirty(row.path)) {
+      throw new Error(`repo: ${itemId} has uncommitted changes in ${row.path} — commit them, or re-run with --force to discard`);
+    }
+
     const fail = (err, remoteToo) => {
       const message = String(err?.stderr || err?.message || err).trim().split("\n")[0].slice(0, 300);
       if (remoteToo) db.prepare("UPDATE remotes SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.remote_id);
@@ -325,6 +432,12 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       await syncClone(getRemote(row.remote_id), env, timeoutMs, at);
     } catch (err) {
       fail(err, true);
+      return get(itemId);
+    }
+    if (state === "valid" && !force) {
+      // A clean tree on the task's own branch has nothing to converge: fetch
+      // the clone, leave the working tree exactly as the session left it.
+      db.prepare("UPDATE checkouts SET state='ready', error=NULL, updated_at=? WHERE item_id=?").run(at, itemId);
       return get(itemId);
     }
     try {
@@ -341,6 +454,49 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       fail(err, false);
     }
     return get(itemId);
+  }
+
+  // Bulk checkout keeps going past a failure: the operator asked about a
+  // slice, and one dirty tree is not a reason to hide the others.
+  async function checkoutScope({ itemId, storyId, epicId, force = false, timeoutMs = CHECKOUT_TIMEOUT_MS, at = now() } = {}) {
+    const ids = taskIds({ itemId, storyId, epicId });
+    const results = [];
+    for (const id of ids) {
+      try {
+        const row = await checkout({ itemId: id, force, timeoutMs, at });
+        results.push({ item_id: id, ok: row?.state === "ready", state: row?.state ?? null, path: row?.path ?? null, error: row?.error ?? null });
+      } catch (err) {
+        results.push({ item_id: id, ok: false, state: null, path: get(id)?.path ?? null, error: String(err?.message ?? err) });
+      }
+    }
+    return { results, count: results.length, failed: results.filter((r) => !r.ok).length };
+  }
+
+  // The pre-flight the wake cannot do: resolve the remote and the base without
+  // cloning anything. Network, so it is an operator verb, never a read.
+  function probe({ itemId, timeoutMs = 30_000 } = {}) {
+    const row = get(itemId);
+    if (!row) throw new Error(`repo: nothing bound for ${itemId} — bind first`);
+    const remote = getRemote(row.remote_id);
+    const base = row.base.startsWith("origin/") ? row.base.slice("origin/".length) : row.base;
+    try {
+      const out = execFileSync("git", ["ls-remote", "--heads", remote.url, `refs/heads/${base}`], {
+        timeout: timeoutMs,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        stdio: ["ignore", "pipe", "pipe"],
+      }).toString().trim();
+      if (!out) throw new Error(`base branch not found: ${base}`);
+      return { item_id: itemId, remote: redactRemote(remote.url), base, ok: true, error: null };
+    } catch (err) {
+      const message = String(err?.stderr || err?.message || err).trim().split("\n")[0].slice(0, 300);
+      return { item_id: itemId, remote: redactRemote(remote.url), base, ok: false, error: message };
+    }
+  }
+
+  function checkScope({ itemId, storyId, epicId, timeoutMs = 30_000 } = {}) {
+    const ids = taskIds({ itemId, storyId, epicId });
+    const results = ids.map((id) => probe({ itemId: id, timeoutMs }));
+    return { results, count: results.length, failed: results.filter((r) => !r.ok).length };
   }
 
   // A row's state is the checkout, not the toggle: switching the capability off
@@ -388,22 +544,94 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   }
 
   // The shared clone outlives its tasks by design; only an explicit prune
-  // removes it, and only when no checkout still points at it.
-  function prune({ olderThanMs = 0, at = now() } = {}) {
+  // removes it, and only when no checkout still points at it — and only when
+  // it holds no branch the network has never seen.
+  function prune({ olderThanMs = 0, dryRun = false, force = false, at = now() } = {}) {
     const idle = db.prepare(`
       SELECT r.id, r.git_dir, r.updated_at
         FROM remotes r
        WHERE NOT EXISTS (SELECT 1 FROM checkouts c WHERE c.remote_id = r.id)
        ORDER BY r.updated_at ASC
     `).all().filter((row) => olderThanMs <= 0 || row.updated_at <= at - olderThanMs);
-    const removed = [];
+    const pruned = [];
+    const kept = [];
     for (const row of idle) {
-      rmSync(row.git_dir, { recursive: true, force: true });
-      db.prepare("DELETE FROM remotes WHERE id=?").run(row.id);
-      removed.push(row.id);
+      const branches = unpushedBranches(row.git_dir);
+      if (branches.length > 0 && !force) {
+        kept.push({ id: row.id, reason: "unpushed", branches });
+        continue;
+      }
+      if (!dryRun) {
+        rmSync(row.git_dir, { recursive: true, force: true });
+        db.prepare("DELETE FROM remotes WHERE id=?").run(row.id);
+      }
+      pruned.push({ id: row.id, branches, git_dir: row.git_dir });
     }
-    return removed;
+    return { pruned, kept, dryRun };
   }
 
-  return { get, getRemote, bind, ensure, provision, read, checkout, drain, promote, drop, closedActive, prune, validate, repoRoot };
+  function remoteAdd({ remote, at = now() } = {}) {
+    const { url, key } = resolveRemote(remote);
+    const existing = getRemote(key);
+    if (existing) {
+      if (existing.url !== url) db.prepare("UPDATE remotes SET url=?, updated_at=? WHERE id=?").run(url, at, key);
+      return getRemote(key);
+    }
+    db.prepare(`
+      INSERT INTO remotes(id, url, git_dir, state, error, last_fetch_at, created_at, updated_at)
+      VALUES (?, ?, ?, 'bound', NULL, NULL, ?, ?)
+    `).run(key, url, gitDirFor(key), at, at);
+    return getRemote(key);
+  }
+
+  function remoteList() {
+    return db.prepare(`
+      SELECT r.*, (SELECT COUNT(*) FROM checkouts c WHERE c.remote_id = r.id) AS checkouts
+        FROM remotes r ORDER BY r.id
+    `).all().map((row) => ({
+      id: row.id,
+      url: redactRemote(row.url),
+      git_dir: row.git_dir,
+      state: row.state,
+      since: row.updated_at,
+      last_fetch_at: row.last_fetch_at ?? null,
+      checkouts: row.checkouts,
+      unpushed: unpushedBranches(row.git_dir),
+    }));
+  }
+
+  // The plural read: the operator's "where is everyone", with the disk truth
+  // per item. Git runs per row, so this is a command, never a wake.
+  function list({ itemId, storyId, epicId, remote } = {}) {
+    const scoped = (itemId || storyId || epicId) ? new Set(taskIds({ itemId, storyId, epicId })) : null;
+    const rows = db.prepare(`
+      SELECT c.*, r.url AS remote_url
+        FROM checkouts c JOIN remotes r ON r.id = c.remote_id
+       ORDER BY c.item_id
+    `).all().filter((row) => (!scoped || scoped.has(row.item_id)) && (!remote || row.remote_id === remote));
+    const unpushed = new Map();
+    return rows.map((row) => {
+      if (!unpushed.has(row.remote_id)) unpushed.set(row.remote_id, unpushedBranches(gitDirFor(row.remote_id)));
+      const state = treeState(row.path);
+      return {
+        item_id: row.item_id,
+        remote: redactRemote(row.remote_url),
+        key: row.remote_id,
+        branch: row.branch,
+        base: row.base,
+        path: row.path,
+        state: row.state,
+        since: row.updated_at,
+        exists: state === "valid",
+        dirty: state === "valid" ? treeDirty(row.path) : false,
+        remote_unpushed: unpushed.get(row.remote_id),
+      };
+    });
+  }
+
+  return {
+    get, getRemote, bind, bindScope, ensure, provision, read, list,
+    checkout, checkoutScope, checkScope, remoteAdd, remoteList,
+    drain, promote, drop, closedActive, prune, validate, repoRoot,
+  };
 }

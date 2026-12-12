@@ -214,7 +214,9 @@ test("prune deletes only clones no task points at", async (t) => {
   await store.repo.checkout({ itemId: other.id });
 
   store.repo.drop(task.id, { actor: "test" });
-  assert.deepEqual(store.repo.prune(), [first.remote_id]);
+  const pruned = store.repo.prune();
+  assert.deepEqual(pruned.pruned.map((row) => row.id), [first.remote_id]);
+  assert.deepEqual(pruned.kept, []);
   assert.equal(store.repo.getRemote(first.remote_id), null);
   assert.equal(existsSync(store.repo.getRemote(second.remote_id).git_dir), true, "a bound remote is never pruned");
 });
@@ -246,4 +248,156 @@ test("the read carries the binding, the branch and the live existence", async (t
   const after = store.capability.read("repo", task.id);
   assert.equal(after.data.exists, true);
   assert.equal(after.data.state, "ready");
+});
+
+test("checking out twice leaves a clean worktree alone", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  store.repo.bind({ itemId: task.id, remote: makeOrigin(t) });
+  const first = await store.repo.checkout({ itemId: task.id });
+  writeFileSync(path.join(first.path, "kept.txt"), "committed work\n");
+  git(["-C", first.path, "add", "."]);
+  git(["-C", first.path, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "kept"]);
+
+  const second = await store.repo.checkout({ itemId: task.id });
+  assert.equal(second.state, "ready");
+  assert.equal(existsSync(path.join(second.path, "kept.txt")), true, "a repeat does not delete the tree");
+  assert.equal(git(["-C", second.path, "rev-list", "--count", "HEAD"]).trim(), "2", "the branch is untouched");
+});
+
+test("checking out a dirty worktree refuses, and --force is the only way through", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  store.repo.bind({ itemId: task.id, remote: makeOrigin(t) });
+  const first = await store.repo.checkout({ itemId: task.id });
+  writeFileSync(path.join(first.path, "dirty.txt"), "uncommitted\n");
+
+  await assert.rejects(() => store.repo.checkout({ itemId: task.id }), /uncommitted changes/);
+  assert.equal(existsSync(path.join(first.path, "dirty.txt")), true, "the refusal leaves the tree intact");
+
+  const forced = await store.repo.checkout({ itemId: task.id, force: true });
+  assert.equal(forced.state, "ready");
+  assert.equal(existsSync(path.join(forced.path, "dirty.txt")), false, "force discards, as it says");
+});
+
+test("a repeat bind changes nothing, and a move off a dirty tree refuses", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const origin = makeOrigin(t);
+  const first = store.repo.bind({ itemId: task.id, remote: origin });
+  await store.repo.checkout({ itemId: task.id });
+
+  const before = store.repo.get(task.id).updated_at;
+  const again = store.repo.bind({ itemId: task.id, remote: origin });
+  assert.equal(again.state, "ready", "a no-op bind is not a reset");
+  assert.equal(again.updated_at, before, "and it writes nothing");
+
+  writeFileSync(path.join(again.path, "dirty.txt"), "uncommitted\n");
+  assert.throws(() => store.repo.bind({ itemId: task.id, remote: makeOrigin(t) }), /uncommitted changes/);
+});
+
+test("a story binds and checks out as one action", async (t) => {
+  const store = makeStore(t);
+  const { story, task } = seedHierarchy(store);
+  const second = store.task.create({ storyId: story.id, title: "second", assigned: "agent-b", assigneeHarness: "system" });
+  const origin = makeOrigin(t);
+
+  const bound = store.repo.bindScope({ storyId: story.id, remote: origin });
+  assert.equal(bound.count, 2);
+  assert.deepEqual(bound.bound.map((row) => row.item_id).sort(), [task.id, second.id].sort());
+
+  const checked = await store.repo.checkoutScope({ storyId: story.id });
+  assert.equal(checked.count, 2);
+  assert.equal(checked.failed, 0);
+  assert.equal(new Set(checked.results.map((row) => row.path)).size, 2, "one worktree each");
+});
+
+test("a bound remote can be recorded before any task and reused by key", async (t) => {
+  const store = makeStore(t);
+  const { story, task } = seedHierarchy(store);
+  const origin = makeOrigin(t);
+
+  const remote = store.repo.remoteAdd({ remote: origin });
+  assert.equal(remote.state, "bound");
+  assert.equal(store.repo.get(task.id), null, "recording a remote binds nothing");
+
+  const bound = store.repo.bind({ itemId: task.id, remote: remote.id });
+  assert.equal(bound.remote_id, remote.id);
+  assert.equal(store.repo.bindScope({ storyId: story.id, remote: remote.id }).count, 1, "the URL is not retyped");
+
+  const listed = store.repo.remoteList();
+  assert.deepEqual(listed.map((row) => row.id), [remote.id]);
+  assert.equal(listed[0].checkouts, 1);
+});
+
+test("the check resolves the remote and the base without cloning", async (t) => {
+  const store = makeStore(t);
+  const { story, task } = seedHierarchy(store);
+  const origin = makeOrigin(t);
+  store.repo.bind({ itemId: task.id, remote: origin });
+
+  const ok = store.repo.checkScope({ storyId: story.id });
+  assert.equal(ok.failed, 0);
+  assert.equal(ok.results[0].base, "main");
+  assert.equal(existsSync(store.repo.getRemote(store.repo.get(task.id).remote_id).git_dir), false, "checking clones nothing");
+
+  store.repo.bind({ itemId: task.id, remote: origin, base: "trunk" });
+  const bad = store.repo.checkScope({ itemId: task.id });
+  assert.equal(bad.failed, 1);
+  assert.match(bad.results[0].error, /trunk/);
+});
+
+test("the record never carries a credential from the URL", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  store.repo.bind({ itemId: task.id, remote: "https://git:ghp_secret@github.com/acme/site.git" });
+
+  const read = store.capability.read("repo", task.id);
+  assert.equal(read.data.remote, "https://github.com/acme/site.git");
+  assert.equal(read.data.key, "github.com/acme/site");
+
+  const notes = store.db.prepare("SELECT note FROM item_events WHERE item_id=? AND kind='repo.bound'").all(task.id).map((r) => r.note);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].includes("ghp_secret"), false, "the ledger keeps no secret");
+  assert.match(notes[0], /https:\/\/github\.com\/acme\/site/);
+});
+
+test("the list reports the disk truth per task", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  store.repo.bind({ itemId: task.id, remote: makeOrigin(t) });
+  const row = await store.repo.checkout({ itemId: task.id });
+  writeFileSync(path.join(row.path, "dirty.txt"), "uncommitted\n");
+
+  const [listed] = store.repo.list({ itemId: task.id });
+  assert.equal(listed.item_id, task.id);
+  assert.equal(listed.exists, true);
+  assert.equal(listed.dirty, true);
+  assert.equal(listed.state, "ready");
+  assert.deepEqual(store.repo.list({ remote: "nope" }), []);
+});
+
+test("prune keeps a clone whose branches the network has never seen", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  store.repo.bind({ itemId: task.id, remote: makeOrigin(t) });
+  const row = await store.repo.checkout({ itemId: task.id });
+  writeFileSync(path.join(row.path, "work.txt"), "done but unpushed\n");
+  git(["-C", row.path, "add", "."]);
+  git(["-C", row.path, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "work"]);
+  const key = row.remote_id;
+
+  store.repo.drop(task.id, { actor: "test" });
+  const kept = store.repo.prune();
+  assert.deepEqual(kept.pruned, []);
+  assert.deepEqual(kept.kept, [{ id: key, reason: "unpushed", branches: [row.branch] }]);
+  assert.equal(store.repo.getRemote(key) !== null, true, "the only copy of the work survives");
+
+  const dry = store.repo.prune({ dryRun: true, force: true });
+  assert.deepEqual(dry.pruned.map((r) => r.id), [key]);
+  assert.equal(store.repo.getRemote(key) !== null, true, "a dry run deletes nothing");
+
+  const forced = store.repo.prune({ force: true });
+  assert.deepEqual(forced.pruned.map((r) => r.id), [key]);
+  assert.equal(store.repo.getRemote(key), null);
 });

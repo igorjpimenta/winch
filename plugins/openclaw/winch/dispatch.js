@@ -86,10 +86,11 @@ export function registerReceiver({ api, bearer, wake, started, baseUrl = process
       started?.set(key, now);
       Promise.resolve()
         .then(async () => {
-          const cwd = await sessionCwd({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
+          const { cwd, note } = await sessionContext({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
+          const prompt = wakeMessage(body);
           return wake({
             agent: body.agent,
-            message: wakeMessage(body),
+            message: note ? `${prompt}\n\n${note}` : prompt,
             sessionKey: body.itemId,
             kind: body.kind,
             admissionId: body.admissionId,
@@ -137,23 +138,54 @@ export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = con
 // Same contract as workspaceCwd: a missed read must not lose the wake. The
 // repo is preferred only when a checkout exists; a bound but uncloned task
 // still starts in its workspace.
-export async function repoCwd({ baseUrl, itemId, capabilities, logger = console, timeoutMs = 3000 }) {
+export async function repoContext({ baseUrl, itemId, capabilities, logger = console, timeoutMs = 3000 }) {
   if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("repo")) return null;
   try {
     const url = `${String(baseUrl).replace(/\/+$/, "")}/capabilities/repo?item=${encodeURIComponent(itemId)}`;
     const res = await fetch(url, { headers: dispatchAuthHeaders(), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return null;
     const data = (await res.json())?.data;
-    if (typeof data?.path !== "string" || data.path === "" || data.exists === false) return null;
-    return data.path;
+    if (typeof data?.path !== "string" || data.path === "") return null;
+    return {
+      path: data.path,
+      key: data.key ?? null,
+      branch: data.branch ?? null,
+      base: data.base ?? null,
+      state: data.state ?? null,
+      exists: data.exists === true,
+      error: data.error ?? null,
+    };
   } catch (err) {
     logger?.warn?.(`winch: repo for ${itemId} unavailable: ${err?.message ?? err}`);
     return null;
   }
 }
 
+export async function repoCwd(opts) {
+  const repo = await repoContext(opts);
+  return repo?.exists ? repo.path : null;
+}
+
+// The wake is the only moment the agent can be told, for free, where it is.
+// A bound task without a tree says so in the prompt instead of quietly
+// starting in the workspace.
+export async function sessionContext(opts) {
+  const repo = await repoContext(opts);
+  const logger = opts.logger ?? console;
+  if (!repo) return { cwd: await workspaceCwd(opts), note: null };
+  if (repo.exists) {
+    return { cwd: repo.path, note: `Worktree: ${repo.key} on ${repo.branch} (base ${repo.base}) at ${repo.path}.` };
+  }
+  const why = repo.error ? `: ${repo.error}` : "";
+  logger?.warn?.(`winch: ${opts.itemId} is bound to ${repo.key} but has no worktree (state ${repo.state}${why})`);
+  return {
+    cwd: await workspaceCwd(opts),
+    note: `Note: this task is bound to ${repo.key} but has no worktree (state ${repo.state}${why}). You are in the workspace, not the checkout.`,
+  };
+}
+
 export async function sessionCwd(opts) {
-  return (await repoCwd(opts)) ?? (await workspaceCwd(opts));
+  return (await sessionContext(opts)).cwd;
 }
 
 function wakeMessage({ itemId, kind, admissionId, attemptNo, leaseEpoch }) {
@@ -195,10 +227,11 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
     started.set(key, now);
     Promise.resolve()
       .then(async () => {
-        const cwd = await sessionCwd({ baseUrl, itemId: row.task.id, capabilities: row.capabilities, logger });
+        const { cwd, note } = await sessionContext({ baseUrl, itemId: row.task.id, capabilities: row.capabilities, logger });
+        const prompt = resumePrompt(row);
         return wake({
           agent: row.task.assignee_agent,
-          message: resumePrompt(row),
+          message: note ? `${prompt}\n\n${note}` : prompt,
           sessionKey: row.task.id,
           kind: "resume",
           itemId: row.task.id,
@@ -219,10 +252,11 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
     started.set(key, now);
     Promise.resolve()
       .then(async () => {
-        const cwd = await sessionCwd({ baseUrl, itemId: row.itemId, capabilities: row.capabilities, logger });
+        const { cwd, note } = await sessionContext({ baseUrl, itemId: row.itemId, capabilities: row.capabilities, logger });
+        const prompt = wakeMessage(row);
         return wake({
           agent: row.agent,
-          message: wakeMessage(row),
+          message: note ? `${prompt}\n\n${note}` : prompt,
           sessionKey: row.itemId,
           kind: row.kind,
           admissionId: row.admissionId,

@@ -68,11 +68,18 @@ const USAGE = `usage: winch <command>
   capability set <name> [--enabled|--disabled] [--config JSON|PATH]
                                            toggle a capability or replace its settings
   capability provision <name> --item ID    create a layer the item is missing
-  repo bind --item ID --remote URL [--base B] [--branch N]
-                                           bind a task to a remote; no clone happens here
-  repo show --item ID                      what the task is bound to, and whether a worktree exists
-  repo checkout --item ID                  clone or fetch the shared clone, add the worktree
-  repo prune [--older-than-ms N]           delete clones no task is bound to`;
+  repo bind (--item|--story|--epic) ID --remote URL|KEY [--base B] [--branch N] [--force]
+                                           bind tasks to a remote; no clone happens here
+  repo show --item ID                      what one task is bound to, and whether a worktree exists
+  repo list [--item|--story|--epic ID] [--remote KEY]
+                                           every binding, with the live tree and dirty state
+  repo check (--item|--story|--epic) ID    resolve the remote and base without cloning
+  repo checkout (--item|--story|--epic) ID [--force]
+                                           clone or fetch the shared clone, add the worktree
+  repo prune [--older-than-ms N] [--dry-run] [--force]
+                                           delete clones no task is bound to; keeps unpushed work
+  repo remote add --remote URL             record a remote before any task exists
+  repo remote list                         remotes, their clones and unpushed branches`;
 
 function fail(msg, code = 2) {
   console.error(msg);
@@ -576,49 +583,93 @@ export async function runCli(argv) {
 
     case "repo": {
       const [sub, ...subRest] = rest;
-      if (!["bind", "show", "checkout", "prune"].includes(sub)) fail("usage: winch repo (bind|show|checkout|prune) --item ID");
+      const REPO_VERBS = ["bind", "show", "list", "check", "checkout", "prune", "remote"];
+      if (!REPO_VERBS.includes(sub)) fail(`usage: winch repo (${REPO_VERBS.join("|")}) …`);
+
+      if (sub === "remote") {
+        const [action, ...restRemote] = subRest;
+        if (!["add", "list"].includes(action)) fail("usage: winch repo remote (add --remote URL|list)");
+        const { values } = parseArgs({ args: restRemote, options: { remote: { type: "string" } } });
+        if (action === "add" && !values.remote) fail("usage: winch repo remote add --remote URL");
+        const store = openStore();
+        try {
+          const out = action === "add" ? store.repo.remoteAdd({ remote: values.remote }) : store.repo.remoteList();
+          console.log(JSON.stringify(out, null, 2));
+        } catch (e) {
+          store.close();
+          fail(`winch: ${e.message}`, 1);
+        }
+        store.close();
+        return;
+      }
+
       const { values } = parseArgs({
         args: subRest,
         options: {
           item: { type: "string" },
+          story: { type: "string" },
+          epic: { type: "string" },
           remote: { type: "string" },
           base: { type: "string" },
           branch: { type: "string" },
+          force: { type: "boolean" },
+          "dry-run": { type: "boolean" },
           "older-than-ms": { type: "string" },
+          "timeout-ms": { type: "string" },
         },
       });
+      const scope = { itemId: values.item, storyId: values.story, epicId: values.epic };
+      const hasScope = Boolean(values.item || values.story || values.epic);
+      const timeoutMs = values["timeout-ms"] === undefined ? 30_000 : Number(values["timeout-ms"]);
+      if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) fail("winch: --timeout-ms must be a positive integer");
+
       if (sub === "prune") {
         const olderThanMs = values["older-than-ms"] === undefined ? 0 : Number(values["older-than-ms"]);
         if (!Number.isInteger(olderThanMs) || olderThanMs < 0) fail("winch: --older-than-ms must be a non-negative integer");
         const store = openStore();
         try {
-          console.log(JSON.stringify({ pruned: store.repo.prune({ olderThanMs }) }, null, 2));
+          const out = store.repo.prune({ olderThanMs, dryRun: Boolean(values["dry-run"]), force: Boolean(values.force) });
+          console.log(JSON.stringify(out, null, 2));
         } catch (e) {
           store.close();
-          fail(`winch: ${e.message}`);
+          fail(`winch: ${e.message}`, 1);
         }
         store.close();
         return;
       }
-      if (!values.item) fail(`usage: winch repo ${sub} --item ID`);
-      if (sub === "bind" && !values.remote) fail("usage: winch repo bind --item ID --remote URL [--base B]");
+
+      if (sub === "show" && !values.item) fail("winch repo show requires --item ID");
+      if (sub !== "list" && !hasScope) fail(`winch repo ${sub} requires --item, --story or --epic`);
+      if (sub === "bind" && !values.remote) fail("winch repo bind requires --remote URL|KEY");
+      if (sub === "bind" && values.branch) {
+        // The convention is what phase 3 will discover by name; a custom branch
+        // is allowed and takes that guarantee with it.
+        console.error("winch: --branch overrides winch/<item-id>; the phase-3 PR loop will not find this branch by convention");
+      }
+
       const store = openStore();
       try {
         if (sub === "bind") {
-          console.log(JSON.stringify(store.repo.bind({
-            itemId: values.item,
-            remote: values.remote,
-            base: values.base,
-            branch: values.branch,
-          }), null, 2));
+          const out = values.item
+            ? store.repo.bind({ itemId: values.item, remote: values.remote, base: values.base, branch: values.branch, force: Boolean(values.force) })
+            : store.repo.bindScope({ ...scope, remote: values.remote, base: values.base, branch: values.branch, force: Boolean(values.force) });
+          console.log(JSON.stringify(out, null, 2));
         } else if (sub === "show") {
           console.log(JSON.stringify(store.capability.read("repo", values.item), null, 2));
+        } else if (sub === "list") {
+          console.log(JSON.stringify(store.repo.list({ ...scope, remote: values.remote }), null, 2));
+        } else if (sub === "check") {
+          const out = store.repo.checkScope({ ...scope, timeoutMs });
+          console.log(JSON.stringify(out, null, 2));
+          if (out.failed > 0) process.exitCode = 1;
         } else {
-          console.log(JSON.stringify(await store.repo.checkout({ itemId: values.item }), null, 2));
+          const out = await store.repo.checkoutScope({ ...scope, force: Boolean(values.force), timeoutMs });
+          console.log(JSON.stringify(out, null, 2));
+          if (out.failed > 0) process.exitCode = 1;
         }
       } catch (e) {
         store.close();
-        fail(`winch: ${e.message}`);
+        fail(`winch: ${e.message}`, 1);
       }
       store.close();
       return;
