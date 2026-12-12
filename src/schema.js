@@ -76,22 +76,39 @@ export const workspaces = sqliteTable("workspaces", {
   index("idx_workspaces_state").on(table.state),
 ]);
 
-// The checkout of a bound remote. `state` describes the last checkout winch
-// ran, not the tree: `exists` in the read is the only live truth, so an agent
-// that clones by itself needs no write here.
-export const repos = sqliteTable("repos", {
-  itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
-  remote: text("remote").notNull(),
-  base: text("base").notNull(),
+// A remote is shared: one bare clone per canonical key, reused by every task
+// bound to it. Its lifetime is the remote's, not the task's.
+export const remotes = sqliteTable("remotes", {
+  id: text("id").primaryKey(),
+  url: text("url").notNull(),
+  gitDir: text("git_dir").notNull(),
+  state: text("state").notNull().default("bound"),
+  error: text("error"),
+  lastFetchAt: integer("last_fetch_at"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("uq_remotes_git_dir").on(table.gitDir),
+  check("remotes_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
+]);
+
+// The per-task half: a worktree of the shared clone. `state` describes the
+// last checkout winch ran; `exists` in the read is the only live truth, so an
+// agent that creates the worktree itself needs no write here.
+export const checkouts = sqliteTable("checkouts", {
+  itemId: text("item_id").primaryKey().references(() => workspaces.itemId, { onDelete: "cascade" }),
+  remoteId: text("remote_id").notNull().references(() => remotes.id, { onDelete: "restrict" }),
   path: text("path").notNull(),
+  branch: text("branch").notNull(),
+  base: text("base").notNull(),
   state: text("state").notNull().default("bound"),
   error: text("error"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
-  uniqueIndex("uq_repos_path").on(table.path),
-  check("repos_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
-  index("idx_repos_state").on(table.state),
+  uniqueIndex("uq_checkouts_path").on(table.path),
+  index("idx_checkouts_remote").on(table.remoteId),
+  check("checkouts_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
 ]);
 
 export const itemState = sqliteTable("item_state", {

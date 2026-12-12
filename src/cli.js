@@ -68,10 +68,11 @@ const USAGE = `usage: winch <command>
   capability set <name> [--enabled|--disabled] [--config JSON|PATH]
                                            toggle a capability or replace its settings
   capability provision <name> --item ID    create a layer the item is missing
-  repo bind --item ID --remote URL [--base B]
+  repo bind --item ID --remote URL [--base B] [--branch N]
                                            bind a task to a remote; no clone happens here
-  repo show --item ID                      what the task is bound to, and whether a checkout exists
-  repo checkout --item ID                  clone or fetch the checkout and record the outcome`;
+  repo show --item ID                      what the task is bound to, and whether a worktree exists
+  repo checkout --item ID                  clone or fetch the shared clone, add the worktree
+  repo prune [--older-than-ms N]           delete clones no task is bound to`;
 
 function fail(msg, code = 2) {
   console.error(msg);
@@ -575,17 +576,41 @@ export async function runCli(argv) {
 
     case "repo": {
       const [sub, ...subRest] = rest;
-      if (!["bind", "show", "checkout"].includes(sub)) fail("usage: winch repo (bind|show|checkout) --item ID");
+      if (!["bind", "show", "checkout", "prune"].includes(sub)) fail("usage: winch repo (bind|show|checkout|prune) --item ID");
       const { values } = parseArgs({
         args: subRest,
-        options: { item: { type: "string" }, remote: { type: "string" }, base: { type: "string" } },
+        options: {
+          item: { type: "string" },
+          remote: { type: "string" },
+          base: { type: "string" },
+          branch: { type: "string" },
+          "older-than-ms": { type: "string" },
+        },
       });
+      if (sub === "prune") {
+        const olderThanMs = values["older-than-ms"] === undefined ? 0 : Number(values["older-than-ms"]);
+        if (!Number.isInteger(olderThanMs) || olderThanMs < 0) fail("winch: --older-than-ms must be a non-negative integer");
+        const store = openStore();
+        try {
+          console.log(JSON.stringify({ pruned: store.repo.prune({ olderThanMs }) }, null, 2));
+        } catch (e) {
+          store.close();
+          fail(`winch: ${e.message}`);
+        }
+        store.close();
+        return;
+      }
       if (!values.item) fail(`usage: winch repo ${sub} --item ID`);
       if (sub === "bind" && !values.remote) fail("usage: winch repo bind --item ID --remote URL [--base B]");
       const store = openStore();
       try {
         if (sub === "bind") {
-          console.log(JSON.stringify(store.repo.bind({ itemId: values.item, remote: values.remote, base: values.base }), null, 2));
+          console.log(JSON.stringify(store.repo.bind({
+            itemId: values.item,
+            remote: values.remote,
+            base: values.base,
+            branch: values.branch,
+          }), null, 2));
         } else if (sub === "show") {
           console.log(JSON.stringify(store.capability.read("repo", values.item), null, 2));
         } else {

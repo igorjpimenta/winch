@@ -13,7 +13,7 @@ apart:
 | capability | applies to | adds | layer table | config | mechanics |
 |---|---|---|---|---|---|
 | `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](../src/capabilities/workspace/README.md) |
-| `repo` | tasks | a checkout of a bound remote, inside that directory | `repos` | — | [repo](../src/capabilities/repo/README.md) |
+| `repo` | tasks | a worktree of a bound remote, inside that directory; one shared clone per repository | `checkouts` (+ `remotes`) | `repoRoot` | [repo](../src/capabilities/repo/README.md) |
 
 Each capability's mechanics live beside its module, in
 `src/capabilities/<name>/README.md`. This page covers only what is common to
@@ -94,7 +94,12 @@ flowchart LR
 - Switching it on promotes `draining` back to `active` in place. Enabling never
   invents a row for an item that had none.
 - Closing an item drops its row together with whatever the capability owns.
-  Cleanup is a sweep off the dispatch tick, never part of the status write.
+  Cleanup is a sweep off the dispatch tick, never part of the status write, and
+  it runs dependents first: a worktree must be released from its shared clone
+  before the directory holding it disappears.
+- A capability may keep a table that is not a layer — `repo` owns `remotes`,
+  shared by many items and outliving them. A layer is still one row per item;
+  shared state lives beside it and is pruned by the capability's own verb.
 - Nothing about a layer is stored on `items`; it reaches the item read already
   derived.
 

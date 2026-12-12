@@ -4,15 +4,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { canonicalRemote, repoSlug } from "../../../../../src/capabilities/repo/index.js";
 import { cleanupClosedLayers } from "../../../../../src/capabilities/index.js";
 import { makeStore, seedHierarchy } from "../../store/_helpers.js";
 
-function git(args) {
-  return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+function git(args, opts = {}) {
+  return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
 }
 
-// A real remote on disk: the checkout path is exercised by actual git, not a
-// mock, so a broken flag or a missing parent directory shows up as a failure.
+// A real remote on disk: worktrees, refs and lock contention are exercised by
+// actual git, not a mock.
 function makeOrigin(t, branch = "main") {
   const dir = mkdtempSync(path.join(tmpdir(), "winch-origin-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -27,7 +28,19 @@ function makeOrigin(t, branch = "main") {
   return bare;
 }
 
-test("bind records the remote and the path without cloning", (t) => {
+test("a remote is identified by host and path, not by transport", () => {
+  assert.equal(canonicalRemote("https://github.com/Acme/Site.git"), "github.com/Acme/Site");
+  assert.equal(canonicalRemote("git@github.com:Acme/Site.git"), "github.com/Acme/Site");
+  assert.equal(canonicalRemote("ssh://git@GitHub.com/Acme/Site"), "github.com/Acme/Site");
+  assert.equal(canonicalRemote("ssh://git@host:2222/x"), "host:2222/x", "an explicit port is part of the identity");
+  assert.equal(canonicalRemote("git@host:2222/x"), "host/2222/x", "scp syntax has no port: that is a path");
+  assert.equal(canonicalRemote("/tmp/winch/x"), "/tmp/winch/x");
+  assert.equal(canonicalRemote("/tmp/winch/x.git"), "/tmp/winch/x.git", "a local .git suffix may be a real name");
+  assert.throws(() => canonicalRemote("acme/site"), /must be a URL/);
+  assert.throws(() => canonicalRemote("--upload-pack=evil"), /invalid remote/);
+});
+
+test("bind records a remote and a worktree path without cloning", (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
 
@@ -35,15 +48,13 @@ test("bind records the remote and the path without cloning", (t) => {
 
   assert.equal(row.state, "bound");
   assert.equal(row.base, "trunk");
-  assert.equal(row.path, path.join(store.workspace.get(task.id).path, "repos", "default"));
+  assert.equal(row.branch, `winch/${task.id}`);
+  assert.equal(row.path, path.join(store.workspace.get(task.id).path, "repos", repoSlug(row.remote_id)));
   assert.equal(existsSync(row.path), false, "bind is a local write, never a clone");
-
-  const read = store.repo.read(task.id);
-  assert.equal(read.exists, false);
-  assert.equal(read.since, row.updated_at);
+  assert.equal(store.repo.getRemote(row.remote_id).state, "bound");
 });
 
-test("checkout clones a real remote and the read sees it", async (t) => {
+test("checkout clones once and adds a worktree on the task's branch", async (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
   const origin = makeOrigin(t);
@@ -54,54 +65,70 @@ test("checkout clones a real remote and the read sees it", async (t) => {
   assert.equal(row.state, "ready");
   assert.equal(store.repo.read(task.id).exists, true);
   assert.equal(readFileSync(path.join(row.path, "README.md"), "utf8"), "hello\n");
+  assert.equal(git(["-C", row.path, "rev-parse", "--abbrev-ref", "HEAD"]).trim(), `winch/${task.id}`);
+
+  const shared = store.repo.getRemote(row.remote_id);
+  assert.equal(shared.state, "ready");
+  assert.ok(existsSync(path.join(shared.git_dir, "HEAD")), "the shared clone is bare and lives outside the workspace");
+  assert.ok(!shared.git_dir.startsWith(store.workspace.get(task.id).path), "the clone outlives the workspace");
 });
 
-test("a failed checkout is a state with a sentence, not a throw", async (t) => {
+test("two tasks on one remote share the clone and get separate worktrees", async (t) => {
+  const store = makeStore(t);
+  const { story, task } = seedHierarchy(store);
+  const other = store.task.create({ storyId: story.id, title: "second", assigned: "agent-b", assigneeHarness: "system" });
+  const origin = makeOrigin(t);
+
+  const first = store.repo.bind({ itemId: task.id, remote: origin });
+  const second = store.repo.bind({ itemId: other.id, remote: origin.replace(/\/?$/, "/") });
+  assert.equal(first.remote_id, second.remote_id, "one remote row for one repository");
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM remotes").get().n, 1);
+
+  const a = await store.repo.checkout({ itemId: task.id });
+  const b = await store.repo.checkout({ itemId: other.id });
+
+  assert.equal(a.state, "ready");
+  assert.equal(b.state, "ready");
+  assert.notEqual(a.path, b.path);
+  assert.equal(git(["-C", a.path, "rev-parse", "--abbrev-ref", "HEAD"]).trim(), `winch/${task.id}`);
+  assert.equal(git(["-C", b.path, "rev-parse", "--abbrev-ref", "HEAD"]).trim(), `winch/${other.id}`);
+  const commonA = git(["-C", a.path, "rev-parse", "--git-common-dir"]).trim();
+  const commonB = git(["-C", b.path, "rev-parse", "--git-common-dir"]).trim();
+  assert.equal(path.resolve(a.path, commonA), path.resolve(b.path, commonB), "one object store");
+});
+
+test("a failed clone is a state with a sentence, and it marks the remote", async (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
   const missing = path.join(tmpdir(), `winch-missing-${Date.now()}.git`);
 
-  store.repo.bind({ itemId: task.id, remote: missing });
+  const bound = store.repo.bind({ itemId: task.id, remote: missing });
   const row = await store.repo.checkout({ itemId: task.id });
 
   assert.equal(row.state, "failed");
   assert.ok(row.error.length > 0, "the operator gets a line, not a stack");
   assert.equal(store.repo.read(task.id).exists, false);
+  assert.equal(store.repo.getRemote(bound.remote_id).state, "failed");
 });
 
-test("rebinding to another remote re-clones instead of fetching the old one", async (t) => {
+test("rebinding to another remote moves the worktree and releases the old one", async (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
   const first = makeOrigin(t);
-  const second = makeOrigin(t, "main");
+  const second = makeOrigin(t);
 
-  store.repo.bind({ itemId: task.id, remote: first });
+  const bound = store.repo.bind({ itemId: task.id, remote: first });
   const row = await store.repo.checkout({ itemId: task.id });
-  writeFileSync(path.join(row.path, "README.md"), "from the second remote\n");
-  const { execFileSync: run } = await import("node:child_process");
-  run("git", ["-C", row.path, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qam", "second"], { stdio: "ignore" });
+  const oldPath = row.path;
 
-  store.repo.bind({ itemId: task.id, remote: second });
+  const rebound = store.repo.bind({ itemId: task.id, remote: second });
+  assert.notEqual(rebound.path, oldPath);
+  assert.equal(existsSync(oldPath), false, "the previous worktree is gone from the workspace");
+
   const again = await store.repo.checkout({ itemId: task.id });
-  const origin = run("git", ["-C", again.path, "remote", "get-url", "origin"], { encoding: "utf8" }).trim();
-
   assert.equal(again.state, "ready");
-  assert.equal(origin, second, "the tree follows the row, not the previous remote");
-});
-
-test("rebinding clears a failure and keeps the path", async (t) => {
-  const store = makeStore(t);
-  const { task } = seedHierarchy(store);
-  const missing = path.join(tmpdir(), `winch-missing-${Date.now()}.git`);
-
-  store.repo.bind({ itemId: task.id, remote: missing });
-  const failed = await store.repo.checkout({ itemId: task.id });
-  const rebound = store.repo.bind({ itemId: task.id, remote: makeOrigin(t), base: "main" });
-
-  assert.equal(failed.state, "failed");
-  assert.equal(rebound.state, "bound");
-  assert.equal(rebound.error, null);
-  assert.equal(rebound.path, failed.path, "the path is the item's, not the remote's");
+  assert.equal(git(["-C", again.path, "remote", "get-url", "origin"]).trim(), second);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM remotes").get().n, 2, "the old clone is kept for reuse");
 });
 
 test("only a task binds, and only while both capabilities are on", (t) => {
@@ -131,7 +158,7 @@ test("a bound checkout blocks disabling the workspace", (t) => {
   const { task } = seedHierarchy(store);
   store.repo.bind({ itemId: task.id, remote: "/tmp/x" });
 
-  assert.throws(() => store.capability.set("workspace", { enabled: false }), /repos still has rows/);
+  assert.throws(() => store.capability.set("workspace", { enabled: false }), /checkouts still has rows/);
   assert.equal(store.workspace.get(task.id).state, "active");
 });
 
@@ -147,29 +174,49 @@ test("the item lists repo only once something is bound", (t) => {
   assert.deepEqual(store.item.get(task.id).capabilities, ["repo", "workspace"], "draining stays listed");
 });
 
-test("a bad remote or branch never reaches git", (t) => {
+test("a bad branch never reaches git", (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
 
-  assert.throws(() => store.repo.bind({ itemId: task.id, remote: "--upload-pack=evil" }), /invalid remote/);
   assert.throws(() => store.repo.bind({ itemId: task.id, remote: "/tmp/x", base: "-f" }), /invalid base/);
+  assert.throws(() => store.repo.bind({ itemId: task.id, remote: "/tmp/x", branch: "a..b" }), /invalid branch/);
   assert.equal(store.repo.get(task.id), null);
 });
 
-test("the sweep drops the row and the tree of a closed task", async (t) => {
+test("the sweep releases the worktree and keeps the shared clone", async (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
   store.repo.bind({ itemId: task.id, remote: makeOrigin(t) });
   const row = await store.repo.checkout({ itemId: task.id });
+  const shared = store.repo.getRemote(row.remote_id);
   const ws = store.workspace.get(task.id).path;
 
   store.task.update(task.id, { status: "done", actor: "test" });
   const removed = cleanupClosedLayers(store);
 
-  assert.deepEqual(removed.map((r) => r.capability).sort(), ["repo", "workspace"]);
+  assert.deepEqual(removed.map((r) => r.capability), ["repo", "workspace"], "dependents first");
   assert.equal(store.repo.get(task.id), null);
   assert.equal(existsSync(row.path), false);
   assert.equal(existsSync(ws), false);
+  assert.ok(existsSync(shared.git_dir), "the clone outlives the task");
+  assert.equal(store.repo.getRemote(row.remote_id).id, row.remote_id, "and so does the remote row");
+});
+
+test("prune deletes only clones no task points at", async (t) => {
+  const store = makeStore(t);
+  const { story, task } = seedHierarchy(store);
+  const other = store.task.create({ storyId: story.id, title: "second", assigned: "agent-b", assigneeHarness: "system" });
+  const a = makeOrigin(t);
+  const b = makeOrigin(t);
+
+  const first = store.repo.bind({ itemId: task.id, remote: a });
+  const second = store.repo.bind({ itemId: other.id, remote: b });
+  await store.repo.checkout({ itemId: other.id });
+
+  store.repo.drop(task.id, { actor: "test" });
+  assert.deepEqual(store.repo.prune(), [first.remote_id]);
+  assert.equal(store.repo.getRemote(first.remote_id), null);
+  assert.equal(existsSync(store.repo.getRemote(second.remote_id).git_dir), true, "a bound remote is never pruned");
 });
 
 test("bind writes an item event, so the ledger answers when the binding changed", (t) => {
@@ -184,23 +231,16 @@ test("bind writes an item event, so the ledger answers when the binding changed"
   assert.match(events[1].note, /\/tmp\/y @ trunk/);
 });
 
-test("provision verifies a row and refuses to invent one", (t) => {
+test("the read carries the binding, the branch and the live existence", async (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
-
-  assert.throws(() => store.repo.provision(task.id), /bind first/);
-  store.repo.bind({ itemId: task.id, remote: "/tmp/x" });
-  assert.equal(store.repo.provision(task.id).state, "bound");
-});
-
-test("the capability read carries the binding and the live existence", async (t) => {
-  const store = makeStore(t);
-  const { task } = seedHierarchy(store);
-  store.repo.bind({ itemId: task.id, remote: makeOrigin(t) });
+  const origin = makeOrigin(t);
+  store.repo.bind({ itemId: task.id, remote: origin });
 
   const before = store.capability.read("repo", task.id);
   assert.equal(before.enabled, true);
   assert.equal(before.data.exists, false);
+  assert.equal(before.data.branch, `winch/${task.id}`);
 
   await store.repo.checkout({ itemId: task.id });
   const after = store.capability.read("repo", task.id);

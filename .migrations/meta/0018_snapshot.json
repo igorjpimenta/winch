@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "00e98a04-7331-4df6-9cde-f13344787a4c",
+  "id": "765c8480-b75b-4d39-af5d-a1e5a48118bc",
   "prevId": "a00e04e0-8373-4376-a751-cfc3faed3404",
   "tables": {
     "admission_attempts": {
@@ -629,6 +629,127 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
+    },
+    "checkouts": {
+      "name": "checkouts",
+      "columns": {
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "remote_id": {
+          "name": "remote_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "path": {
+          "name": "path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "branch": {
+          "name": "branch",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "base": {
+          "name": "base",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'bound'"
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "uq_checkouts_path": {
+          "name": "uq_checkouts_path",
+          "columns": [
+            "path"
+          ],
+          "isUnique": true
+        },
+        "idx_checkouts_remote": {
+          "name": "idx_checkouts_remote",
+          "columns": [
+            "remote_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "checkouts_item_id_workspaces_item_id_fk": {
+          "name": "checkouts_item_id_workspaces_item_id_fk",
+          "tableFrom": "checkouts",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "item_id"
+          ],
+          "columnsTo": [
+            "item_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "checkouts_remote_id_remotes_id_fk": {
+          "name": "checkouts_remote_id_remotes_id_fk",
+          "tableFrom": "checkouts",
+          "tableTo": "remotes",
+          "columnsFrom": [
+            "remote_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "checkouts_state": {
+          "name": "checkouts_state",
+          "value": "\"checkouts\".\"state\" IN ('bound', 'ready', 'failed')"
+        }
+      }
     },
     "dispatch_events": {
       "name": "dispatch_events",
@@ -1369,32 +1490,25 @@
         }
       }
     },
-    "repos": {
-      "name": "repos",
+    "remotes": {
+      "name": "remotes",
       "columns": {
-        "item_id": {
-          "name": "item_id",
+        "id": {
+          "name": "id",
           "type": "text",
           "primaryKey": true,
           "notNull": true,
           "autoincrement": false
         },
-        "remote": {
-          "name": "remote",
+        "url": {
+          "name": "url",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "base": {
-          "name": "base",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "path": {
-          "name": "path",
+        "git_dir": {
+          "name": "git_dir",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -1415,6 +1529,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "last_fetch_at": {
+          "name": "last_fetch_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -1431,42 +1552,21 @@
         }
       },
       "indexes": {
-        "uq_repos_path": {
-          "name": "uq_repos_path",
+        "uq_remotes_git_dir": {
+          "name": "uq_remotes_git_dir",
           "columns": [
-            "path"
+            "git_dir"
           ],
           "isUnique": true
-        },
-        "idx_repos_state": {
-          "name": "idx_repos_state",
-          "columns": [
-            "state"
-          ],
-          "isUnique": false
         }
       },
-      "foreignKeys": {
-        "repos_item_id_items_id_fk": {
-          "name": "repos_item_id_items_id_fk",
-          "tableFrom": "repos",
-          "tableTo": "items",
-          "columnsFrom": [
-            "item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {
-        "repos_state": {
-          "name": "repos_state",
-          "value": "\"repos\".\"state\" IN ('bound', 'ready', 'failed')"
+        "remotes_state": {
+          "name": "remotes_state",
+          "value": "\"remotes\".\"state\" IN ('bound', 'ready', 'failed')"
         }
       }
     },

@@ -7,9 +7,9 @@ export const CAPABILITIES = { workspace, repo };
 // the workspace vocabulary so a module that predates the field keeps working.
 const DEFAULT_LIVE_STATES = ["active", "draining"];
 
-export function createCapabilityRegistry({ core, defaultWorkspaceRoot }) {
+export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot }) {
   const workspaces = workspace.createWorkspaceLayer({ core, defaultRoot: defaultWorkspaceRoot });
-  const repos = repo.createRepoLayer({ core, workspace: workspaces });
+  const repos = repo.createRepoLayer({ core, workspace: workspaces, defaultRepoRoot });
   return {
     workspace: { ...workspaces, meta: workspace.meta },
     repo: { ...repos, meta: repo.meta },
@@ -61,7 +61,12 @@ export function capabilityNamesFor(db, item) {
 // that owns the resource: the sweep knows the interface, not the tables.
 export function cleanupClosedLayers(store, { limit = 50 } = {}) {
   const removed = [];
-  for (const name of Object.keys(CAPABILITIES)) {
+  // Dependents first: a worktree must be unregistered from the shared clone
+  // before the directory that holds it disappears.
+  const ordered = Object.keys(CAPABILITIES).sort(
+    (a, b) => (CAPABILITIES[b].meta?.requires?.length ?? 0) - (CAPABILITIES[a].meta?.requires?.length ?? 0),
+  );
+  for (const name of ordered) {
     const layer = store[name];
     if (!layer?.closedActive || !layer?.drop) continue;
     for (const row of layer.closedActive(limit)) {
