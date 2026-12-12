@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
-export const meta = { name: "workspace", kinds: ["task"], layer: "workspaces" };
+export const meta = { name: "workspace", kinds: ["task"], layer: "workspaces", liveStates: ["active", "draining"] };
 
 const CONFIG_KEYS = ["root", "retentionMs"];
 
@@ -163,12 +163,4 @@ export function ensureWorkspace(store, itemId) {
   if (!item || item.kind !== "task") return null;
   if (!store.capability.enabled("workspace")) return null;
   return store.workspace.ensure(itemId);
-}
-
-export function cleanupClosedWorkspaces(store, { limit = 50 } = {}) {
-  const removed = [];
-  for (const row of store.workspace.closedActive(limit)) {
-    if (store.workspace.drop(row.id)) removed.push(row.id);
-  }
-  return removed;
 }

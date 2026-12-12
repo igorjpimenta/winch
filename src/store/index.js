@@ -57,6 +57,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   const apis = {};
   const capabilities = createCapabilityRegistry({ core, defaultWorkspaceRoot });
   apis.workspace = capabilities.workspace;
+  apis.repo = capabilities.repo;
   apis.capability = createCapabilityApi({ core, capabilities });
   apis.item = createItemApi({ core, apis });
   apis.attempt = createAttemptApi({ core });
@@ -135,6 +136,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     task: apis.task,
     capability: apis.capability,
     workspace: apis.workspace,
+    repo: apis.repo,
     dep: apis.dep,
     webhook: apis.webhook,
     itemKindOf(id) { return apis.item.kindOf(id); },

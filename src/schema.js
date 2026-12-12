@@ -76,6 +76,24 @@ export const workspaces = sqliteTable("workspaces", {
   index("idx_workspaces_state").on(table.state),
 ]);
 
+// The checkout of a bound remote. `state` describes the last checkout winch
+// ran, not the tree: `exists` in the read is the only live truth, so an agent
+// that clones by itself needs no write here.
+export const repos = sqliteTable("repos", {
+  itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
+  remote: text("remote").notNull(),
+  base: text("base").notNull(),
+  path: text("path").notNull(),
+  state: text("state").notNull().default("bound"),
+  error: text("error"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("uq_repos_path").on(table.path),
+  check("repos_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
+  index("idx_repos_state").on(table.state),
+]);
+
 export const itemState = sqliteTable("item_state", {
   itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
   revision: integer("revision").notNull().default(0),

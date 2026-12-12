@@ -86,7 +86,7 @@ export function registerReceiver({ api, bearer, wake, started, baseUrl = process
       started?.set(key, now);
       Promise.resolve()
         .then(async () => {
-          const cwd = await workspaceCwd({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
+          const cwd = await sessionCwd({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
           return wake({
             agent: body.agent,
             message: wakeMessage(body),
@@ -134,6 +134,28 @@ export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = con
   }
 }
 
+// Same contract as workspaceCwd: a missed read must not lose the wake. The
+// repo is preferred only when a checkout exists; a bound but uncloned task
+// still starts in its workspace.
+export async function repoCwd({ baseUrl, itemId, capabilities, logger = console, timeoutMs = 3000 }) {
+  if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("repo")) return null;
+  try {
+    const url = `${String(baseUrl).replace(/\/+$/, "")}/capabilities/repo?item=${encodeURIComponent(itemId)}`;
+    const res = await fetch(url, { headers: dispatchAuthHeaders(), signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const data = (await res.json())?.data;
+    if (typeof data?.path !== "string" || data.path === "" || data.exists === false) return null;
+    return data.path;
+  } catch (err) {
+    logger?.warn?.(`winch: repo for ${itemId} unavailable: ${err?.message ?? err}`);
+    return null;
+  }
+}
+
+export async function sessionCwd(opts) {
+  return (await repoCwd(opts)) ?? (await workspaceCwd(opts));
+}
+
 function wakeMessage({ itemId, kind, admissionId, attemptNo, leaseEpoch }) {
   if (kind === "story" || kind === "append" || kind === "review") {
     return `Call backlog_accept_wake with admissionId "${admissionId}", attemptNo ${attemptNo}, and leaseEpoch ${leaseEpoch ?? 0} before working on ${itemId}.`;
@@ -173,7 +195,7 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
     started.set(key, now);
     Promise.resolve()
       .then(async () => {
-        const cwd = await workspaceCwd({ baseUrl, itemId: row.task.id, capabilities: row.capabilities, logger });
+        const cwd = await sessionCwd({ baseUrl, itemId: row.task.id, capabilities: row.capabilities, logger });
         return wake({
           agent: row.task.assignee_agent,
           message: resumePrompt(row),
@@ -197,7 +219,7 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
     started.set(key, now);
     Promise.resolve()
       .then(async () => {
-        const cwd = await workspaceCwd({ baseUrl, itemId: row.itemId, capabilities: row.capabilities, logger });
+        const cwd = await sessionCwd({ baseUrl, itemId: row.itemId, capabilities: row.capabilities, logger });
         return wake({
           agent: row.agent,
           message: wakeMessage(row),

@@ -13,6 +13,7 @@ apart:
 | capability | applies to | adds | layer table | config | mechanics |
 |---|---|---|---|---|---|
 | `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](../src/capabilities/workspace/README.md) |
+| `repo` | tasks | a checkout of a bound remote, inside that directory | `repos` | — | [repo](../src/capabilities/repo/README.md) |
 
 Each capability's mechanics live beside its module, in
 `src/capabilities/<name>/README.md`. This page covers only what is common to
@@ -34,13 +35,23 @@ out of `names()` and of the item's `capabilities`, and `set()` refuses it.
 | `config_json` | capability-specific settings, `{}` when it has none |
 | `updated_at` | when the row last changed |
 
+## Dependencies
+
+A capability can declare `requires` — the names that must be on for it to mean
+anything. The registry checks it in three places and never cascades: enabling a
+dependent while a dependency is off is refused, disabling a dependency while a
+dependent is on is refused, and `enabled()` reports the dependent as off
+whenever the dependency is. `repo` uses this: its checkout lives inside the
+`workspace` directory, so the two cannot be toggled independently.
+
 ## Capabilities are code
 
 Each capability is a folder under `src/capabilities/` — `index.js` for the
 code, `README.md` for its mechanics — and declares:
 
-- `meta` — its name, the item kinds it applies to, and the layer table if it
-  has one;
+- `meta` — its name, the item kinds it applies to, the layer table if it has
+  one, its `liveStates` (the layer rows still worth announcing) and its
+  `requires`;
 - `validate(config)` — refuses settings the capability cannot honor, called
   before the row is written;
 - its layer API when it has one (`create`, `ensure`, `provision`, `read`,

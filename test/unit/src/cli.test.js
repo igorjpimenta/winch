@@ -279,7 +279,7 @@ test("capability set writes the toggle and config; list reads them back", async 
 
     r = runDb(db, "capability", "list");
     assert.equal(r.status, 0);
-    assert.deepEqual(JSON.parse(r.stdout).map((x) => [x.name, x.enabled, x.config]), [["workspace", false, { root: "/tmp/winch-ws" }]]);
+    assert.deepEqual(JSON.parse(r.stdout).map((x) => [x.name, x.enabled, x.config]), [["repo", false, {}], ["workspace", false, { root: "/tmp/winch-ws" }]]);
 
     r = runDb(db, "capability", "set", "workspace", "--enabled");
     assert.equal(r.status, 0);
@@ -293,7 +293,7 @@ test("capability set writes the toggle and config; list reads them back", async 
 test("capability set validates the name, the config shape and the change", () => {
   let r = run("capability", "set", "nope", "--enabled");
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /unknown capability: nope \(known: workspace\)/);
+  assert.match(r.stderr, /unknown capability: nope \(known: workspace, repo\)/);
 
   r = run("capability", "set", "workspace", "--config", "[1,2]");
   assert.equal(r.status, 2);

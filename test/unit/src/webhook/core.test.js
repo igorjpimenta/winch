@@ -372,7 +372,7 @@ test("the capability route reads the layer without provisioning it", async () =>
 
   const list = await fetch(`${base}/capabilities`);
   assert.equal(list.status, 200);
-  assert.deepEqual(await list.json(), [{ name: "workspace", enabled: true }], "names and toggles only");
+  assert.deepEqual(await list.json(), [{ name: "repo", enabled: true }, { name: "workspace", enabled: true }], "names and toggles only");
 });
 
 test("recover endpoint offers queued work", async () => {

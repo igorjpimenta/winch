@@ -7,7 +7,8 @@ import http from "node:http";
 import path from "node:path";
 import { observe, recover, tick as dispatchTick } from "./core.js";
 import { deliverDue, deliverWake } from "./delivery.js";
-import { cleanupClosedWorkspaces, ensureWorkspace } from "../capabilities/workspace/index.js";
+import { ensureWorkspace } from "../capabilities/workspace/index.js";
+import { cleanupClosedLayers } from "../capabilities/index.js";
 import { StaleRegistrationError } from "../store/webhook.js";
 import { eventsSince, lastEventId, toEventMessage, HISTORY_LIMIT } from "./envelope.js";
 
@@ -83,7 +84,7 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
   const sweeper = sweepMs > 0
     ? setInterval(() => {
         try { store.task.sweepExpired({}); } catch {}
-        try { cleanupClosedWorkspaces(store); } catch (err) { logger?.warn?.(`winch: workspace cleanup failed: ${err?.message ?? err}`); }
+        try { cleanupClosedLayers(store); } catch (err) { logger?.warn?.(`winch: layer cleanup failed: ${err?.message ?? err}`); }
         pruneConsumers();
       }, sweepMs)
     : null;

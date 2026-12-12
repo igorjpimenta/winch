@@ -67,7 +67,11 @@ const USAGE = `usage: winch <command>
   capability list                          list capability toggles and settings
   capability set <name> [--enabled|--disabled] [--config JSON|PATH]
                                            toggle a capability or replace its settings
-  capability provision <name> --item ID    create a layer the item is missing`;
+  capability provision <name> --item ID    create a layer the item is missing
+  repo bind --item ID --remote URL [--base B]
+                                           bind a task to a remote; no clone happens here
+  repo show --item ID                      what the task is bound to, and whether a checkout exists
+  repo checkout --item ID                  clone or fetch the checkout and record the outcome`;
 
 function fail(msg, code = 2) {
   console.error(msg);
@@ -566,6 +570,32 @@ export async function runCli(argv) {
       }
       store.close();
       console.log(JSON.stringify(view(row), null, 2));
+      return;
+    }
+
+    case "repo": {
+      const [sub, ...subRest] = rest;
+      if (!["bind", "show", "checkout"].includes(sub)) fail("usage: winch repo (bind|show|checkout) --item ID");
+      const { values } = parseArgs({
+        args: subRest,
+        options: { item: { type: "string" }, remote: { type: "string" }, base: { type: "string" } },
+      });
+      if (!values.item) fail(`usage: winch repo ${sub} --item ID`);
+      if (sub === "bind" && !values.remote) fail("usage: winch repo bind --item ID --remote URL [--base B]");
+      const store = openStore();
+      try {
+        if (sub === "bind") {
+          console.log(JSON.stringify(store.repo.bind({ itemId: values.item, remote: values.remote, base: values.base }), null, 2));
+        } else if (sub === "show") {
+          console.log(JSON.stringify(store.capability.read("repo", values.item), null, 2));
+        } else {
+          console.log(JSON.stringify(await store.repo.checkout({ itemId: values.item }), null, 2));
+        }
+      } catch (e) {
+        store.close();
+        fail(`winch: ${e.message}`);
+      }
+      store.close();
       return;
     }
 

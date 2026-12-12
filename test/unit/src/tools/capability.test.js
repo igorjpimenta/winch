@@ -9,17 +9,17 @@ afterEach(() => h.teardown());
 test("backlog_capability_list names what the deployment implements and whether it is on", async () => {
   const res = await h.call("backlog_capability_list", {}, ATLAS);
   assert.equal(res.details.status, "ok");
-  assert.deepEqual(JSON.parse(res.content[0].text), [{ name: "workspace", enabled: true }]);
+  assert.deepEqual(JSON.parse(res.content[0].text), [{ name: "repo", enabled: true }, { name: "workspace", enabled: true }]);
 
   h.store.capability.set("workspace", { enabled: false });
   const off = await h.call("backlog_capability_list", {}, ATLAS);
-  assert.deepEqual(JSON.parse(off.content[0].text), [{ name: "workspace", enabled: false }]);
+  assert.deepEqual(JSON.parse(off.content[0].text), [{ name: "repo", enabled: false }, { name: "workspace", enabled: false }]);
 });
 
 test("backlog_capability_list hides a stale row for an unimplemented name", async () => {
   h.store.db.prepare("INSERT INTO capabilities(name, enabled, config_json, updated_at) VALUES ('ghost', 1, '{}', 1)").run();
   const res = await h.call("backlog_capability_list", {}, ATLAS);
-  assert.deepEqual(JSON.parse(res.content[0].text), [{ name: "workspace", enabled: true }]);
+  assert.deepEqual(JSON.parse(res.content[0].text), [{ name: "repo", enabled: true }, { name: "workspace", enabled: true }]);
 });
 
 test("backlog_capability_read returns the capability's data block", async () => {

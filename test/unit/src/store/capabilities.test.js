@@ -22,8 +22,8 @@ test("the seed row is workspace, enabled, with empty config", (t) => {
   assert.equal(row.enabled, true);
   assert.equal(row.known, true);
   assert.deepEqual(row.config, {});
-  assert.deepEqual(store.capability.names(), ["workspace"]);
-  assert.deepEqual(store.capability.list().map((r) => r.name), ["workspace"]);
+  assert.deepEqual(store.capability.names(), ["repo", "workspace"]);
+  assert.deepEqual(store.capability.list().map((r) => r.name), ["repo", "workspace"]);
 });
 
 test("set persists the toggle and the settings", (t) => {
@@ -54,7 +54,7 @@ test("a stale row for an unimplemented name is hidden instead of honored", (t) =
   const store = makeStore(t);
   store.db.prepare("INSERT INTO capabilities(name, enabled, config_json, updated_at) VALUES ('ghost', 1, '{}', 1)").run();
 
-  assert.deepEqual(store.capability.names(), ["workspace"], "names() only lists what this build implements");
+  assert.deepEqual(store.capability.names(), ["repo", "workspace"], "names() only lists what this build implements");
   assert.equal(store.capability.enabled("ghost"), false);
   assert.equal(store.capability.list().find((r) => r.name === "ghost").known, false, "the operator can still see it");
 });

@@ -2,6 +2,7 @@
 // known capability's missing row reading as on.
 
 import { jsonIn, jsonOut } from "./core.js";
+import { requiresMet } from "../capabilities/index.js";
 
 export function createCapabilityApi({ core, capabilities = {} }) {
   const { db, now } = core;
@@ -23,7 +24,9 @@ export function createCapabilityApi({ core, capabilities = {} }) {
   // A row this build cannot honor is not a toggle: off here means off in item
   // lists and on every read.
   function enabled(name) {
-    if (!capabilities[name]) return false;
+    const capability = capabilities[name];
+    if (!capability) return false;
+    if (!requiresMet(db, capability)) return false;
     const row = get(name);
     return row ? row.enabled : true;
   }
@@ -31,7 +34,7 @@ export function createCapabilityApi({ core, capabilities = {} }) {
   function names() {
     return db.prepare("SELECT name FROM capabilities WHERE enabled=1 ORDER BY name ASC").all()
       .map((r) => r.name)
-      .filter((name) => Boolean(capabilities[name]));
+      .filter((name) => enabled(name));
   }
 
   function set(name, patch = {}) {
@@ -44,6 +47,24 @@ export function createCapabilityApi({ core, capabilities = {} }) {
       enabled: patch.enabled !== undefined ? !!patch.enabled : (existing?.enabled ?? true),
       config: patch.config !== undefined ? patch.config : (existing?.config ?? {}),
     };
+    // Dependencies are checked here, not at the call site: a half-on pair is a
+    // row pointing at a directory nothing owns.
+    if (next.enabled) {
+      for (const dep of capability.meta?.requires ?? []) {
+        if (!enabled(dep)) throw new Error(`${name} requires ${dep}: enable it first`);
+      }
+    } else {
+      for (const [other, module] of Object.entries(capabilities)) {
+        if (other === name) continue;
+        if (!(module.meta?.requires ?? []).includes(name)) continue;
+        if (!enabled(other)) continue;
+        // Refuse only when a layer would actually be orphaned: an enabled
+        // dependent with no rows has nothing to lose.
+        const layer = module.meta?.layer;
+        const bound = layer ? db.prepare(`SELECT 1 FROM ${layer} LIMIT 1`).get() : null;
+        if (bound) throw new Error(`${other} requires ${name}: ${layer} still has rows`);
+      }
+    }
     db.exec("BEGIN IMMEDIATE");
     try {
       db.prepare(`
@@ -64,8 +85,11 @@ export function createCapabilityApi({ core, capabilities = {} }) {
     return get(name);
   }
 
+  // The stored row plus the effective state: a dependent whose dependency is
+  // off shows off, because that is what every read and every wake will see.
   function list() {
-    return db.prepare("SELECT * FROM capabilities ORDER BY name ASC").all().map(decorate);
+    return db.prepare("SELECT * FROM capabilities ORDER BY name ASC").all()
+      .map((row) => ({ ...decorate(row), enabled: enabled(row.name) }));
   }
 
   // Null when the capability or the item is unknown; callers answer not_found.
