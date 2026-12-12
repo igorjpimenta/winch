@@ -124,7 +124,10 @@ export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = con
     const res = await fetch(url, { headers: dispatchAuthHeaders(), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return null;
     const data = (await res.json())?.data;
-    return typeof data?.path === "string" && data.path !== "" ? data.path : null;
+    // A row can outlive its directory (manual delete, unmounted volume); using
+    // that path as the session cwd would fail the spawn and drop the wake.
+    if (typeof data?.path !== "string" || data.path === "" || data.exists === false) return null;
+    return data.path;
   } catch (err) {
     logger?.warn?.(`winch: workspace for ${itemId} unavailable: ${err?.message ?? err}`);
     return null;
