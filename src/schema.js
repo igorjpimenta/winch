@@ -99,7 +99,7 @@ export const repos = sqliteTable("repos", {
 // item: one row per workspace, cascading with it. `state` describes the last
 // checkout winch ran; `exists` in the read is the only live truth, so an agent
 // that creates the worktree itself needs no write here.
-export const checkouts = sqliteTable("checkouts", {
+export const repoCheckouts = sqliteTable("repo_checkouts", {
   id: text("id").primaryKey(),
   workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   repoId: text("repo_id").notNull().references(() => repos.id, { onDelete: "restrict", onUpdate: "cascade" }),
@@ -111,10 +111,10 @@ export const checkouts = sqliteTable("checkouts", {
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
-  uniqueIndex("uq_checkouts_workspace").on(table.workspaceId),
-  uniqueIndex("uq_checkouts_path").on(table.path),
-  index("idx_checkouts_repo").on(table.repoId),
-  check("checkouts_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
+  uniqueIndex("uq_repo_checkouts_workspace").on(table.workspaceId),
+  uniqueIndex("uq_repo_checkouts_path").on(table.path),
+  index("idx_repo_checkouts_repo").on(table.repoId),
+  check("repo_checkouts_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
 ]);
 
 export const itemState = sqliteTable("item_state", {

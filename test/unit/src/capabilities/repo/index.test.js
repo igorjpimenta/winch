@@ -162,7 +162,7 @@ test("a bound checkout blocks disabling the workspace", (t) => {
   const { task } = seedHierarchy(store);
   store.repo.bind({ itemId: task.id, remote: "/tmp/x" });
 
-  assert.throws(() => store.capability.set("workspace", { enabled: false }), /checkouts still has rows/);
+  assert.throws(() => store.capability.set("workspace", { enabled: false }), /repo_checkouts still has rows/);
   assert.equal(store.workspace.get(task.id).state, "active");
 });
 

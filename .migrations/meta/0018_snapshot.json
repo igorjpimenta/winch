@@ -630,8 +630,8 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "checkouts": {
-      "name": "checkouts",
+    "repo_checkouts": {
+      "name": "repo_checkouts",
       "columns": {
         "id": {
           "name": "id",
@@ -706,22 +706,22 @@
         }
       },
       "indexes": {
-        "uq_checkouts_workspace": {
-          "name": "uq_checkouts_workspace",
+        "uq_repo_checkouts_workspace": {
+          "name": "uq_repo_checkouts_workspace",
           "columns": [
             "workspace_id"
           ],
           "isUnique": true
         },
-        "uq_checkouts_path": {
-          "name": "uq_checkouts_path",
+        "uq_repo_checkouts_path": {
+          "name": "uq_repo_checkouts_path",
           "columns": [
             "path"
           ],
           "isUnique": true
         },
-        "idx_checkouts_repo": {
-          "name": "idx_checkouts_repo",
+        "idx_repo_checkouts_repo": {
+          "name": "idx_repo_checkouts_repo",
           "columns": [
             "repo_id"
           ],
@@ -729,9 +729,9 @@
         }
       },
       "foreignKeys": {
-        "checkouts_workspace_id_workspaces_id_fk": {
-          "name": "checkouts_workspace_id_workspaces_id_fk",
-          "tableFrom": "checkouts",
+        "repo_checkouts_workspace_id_workspaces_id_fk": {
+          "name": "repo_checkouts_workspace_id_workspaces_id_fk",
+          "tableFrom": "repo_checkouts",
           "tableTo": "workspaces",
           "columnsFrom": [
             "workspace_id"
@@ -742,9 +742,9 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "checkouts_repo_id_repos_id_fk": {
-          "name": "checkouts_repo_id_repos_id_fk",
-          "tableFrom": "checkouts",
+        "repo_checkouts_repo_id_repos_id_fk": {
+          "name": "repo_checkouts_repo_id_repos_id_fk",
+          "tableFrom": "repo_checkouts",
           "tableTo": "repos",
           "columnsFrom": [
             "repo_id"
@@ -759,9 +759,9 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {
-        "checkouts_state": {
-          "name": "checkouts_state",
-          "value": "\"checkouts\".\"state\" IN ('bound', 'ready', 'failed')"
+        "repo_checkouts_state": {
+          "name": "repo_checkouts_state",
+          "value": "\"repo_checkouts\".\"state\" IN ('bound', 'ready', 'failed')"
         }
       }
     },

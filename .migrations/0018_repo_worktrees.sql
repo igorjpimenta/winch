@@ -1,4 +1,4 @@
-CREATE TABLE `checkouts` (
+CREATE TABLE `repo_checkouts` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
 	`repo_id` text NOT NULL,
@@ -11,12 +11,12 @@ CREATE TABLE `checkouts` (
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`repo_id`) REFERENCES `repos`(`id`) ON UPDATE cascade ON DELETE restrict,
-	CONSTRAINT "checkouts_state" CHECK("checkouts"."state" IN ('bound', 'ready', 'failed'))
+	CONSTRAINT "repo_checkouts_state" CHECK("repo_checkouts"."state" IN ('bound', 'ready', 'failed'))
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `uq_checkouts_workspace` ON `checkouts` (`workspace_id`);--> statement-breakpoint
-CREATE UNIQUE INDEX `uq_checkouts_path` ON `checkouts` (`path`);--> statement-breakpoint
-CREATE INDEX `idx_checkouts_repo` ON `checkouts` (`repo_id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `uq_repo_checkouts_workspace` ON `repo_checkouts` (`workspace_id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `uq_repo_checkouts_path` ON `repo_checkouts` (`path`);--> statement-breakpoint
+CREATE INDEX `idx_repo_checkouts_repo` ON `repo_checkouts` (`repo_id`);--> statement-breakpoint
 CREATE TABLE `item_capabilities` (
 	`item_id` text NOT NULL,
 	`name` text NOT NULL,

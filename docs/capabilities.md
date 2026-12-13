@@ -13,7 +13,7 @@ apart:
 | capability | applies to | adds | layer table | config | mechanics |
 |---|---|---|---|---|---|
 | `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](../src/capabilities/workspace/README.md) |
-| `repo` | tasks | a worktree of a bound remote, inside that directory; one shared clone per repository | `checkouts` (+ `repos`) | `repoRoot` | [repo](../src/capabilities/repo/README.md) |
+| `repo` | tasks | a worktree of a bound remote, inside that directory; one shared clone per repository | `repo_checkouts` (+ `repos`) | `repoRoot` | [repo](../src/capabilities/repo/README.md) |
 
 Each capability's mechanics live beside its module, in
 `src/capabilities/<name>/README.md`. This page covers only what is common to

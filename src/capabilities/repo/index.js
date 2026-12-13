@@ -12,7 +12,7 @@ const exec = promisify(execFile);
 export const meta = {
   name: "repo",
   kinds: ["task"],
-  layer: "checkouts",
+  layer: "repo_checkouts",
   // The worktree hangs off the workspace row, so the item lookup goes through
   // the directory that contains it.
   itemKey: { column: "workspace_id", via: "workspaces" },
@@ -122,7 +122,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   function get(itemId) {
     return db.prepare(`
       SELECT c.*, w.item_id AS item_id, r.git_dir AS git_dir
-        FROM checkouts c
+        FROM repo_checkouts c
         JOIN workspaces w ON w.id = c.workspace_id
         JOIN repos r ON r.id = c.repo_id
        WHERE w.item_id = ?
@@ -199,7 +199,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     }
     db.prepare("UPDATE repos SET id=?, url=?, updated_at=? WHERE id=?").run(found.key, found.url, at, repoId);
     const items = db.prepare(`
-      SELECT w.item_id AS id FROM checkouts c JOIN workspaces w ON w.id = c.workspace_id WHERE c.repo_id = ?
+      SELECT w.item_id AS id FROM repo_checkouts c JOIN workspaces w ON w.id = c.workspace_id WHERE c.repo_id = ?
     `).all(found.key).map((row) => row.id);
     for (const itemId of items) {
       const item = db.prepare("SELECT status FROM item_state WHERE item_id=?").get(itemId);
@@ -403,14 +403,14 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
         rmSync(existing.path, { recursive: true, force: true });
       }
       db.prepare(`
-        UPDATE checkouts SET repo_id=?, path=?, branch=?, base=?, state='bound', error=NULL, updated_at=?
+        UPDATE repo_checkouts SET repo_id=?, path=?, branch=?, base=?, state='bound', error=NULL, updated_at=?
          WHERE id=?
       `).run(key, target, branchName, start, at, existing.id);
       record(itemId, `${target} <- ${redactRemote(url)} @ ${start} (${branchName})`, at);
       return get(itemId);
     }
     db.prepare(`
-      INSERT INTO checkouts(id, workspace_id, repo_id, path, branch, base, state, error, created_at, updated_at)
+      INSERT INTO repo_checkouts(id, workspace_id, repo_id, path, branch, base, state, error, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, 'bound', NULL, ?, ?)
     `).run(newCheckoutId(), ws.id, key, target, branchName, start, at, at);
     record(itemId, `${target} <- ${redactRemote(url)} @ ${start} (${branchName})`, at);
@@ -439,7 +439,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   function read(itemId) {
     const row = db.prepare(`
       SELECT c.*, r.url AS remote_url
-        FROM checkouts c
+        FROM repo_checkouts c
         JOIN workspaces w ON w.id = c.workspace_id
         JOIN repos r ON r.id = c.repo_id
        WHERE w.item_id = ?
@@ -544,7 +544,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     const fail = (err, remoteToo) => {
       const message = String(err?.stderr || err?.message || err).trim().split("\n")[0].slice(0, 300);
       if (remoteToo) db.prepare("UPDATE repos SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.repo_id);
-      db.prepare("UPDATE checkouts SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.id);
+      db.prepare("UPDATE repo_checkouts SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.id);
     };
     try {
       await syncClone(getRepo(row.repo_id), env, timeoutMs, at);
@@ -555,7 +555,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     if (state === "valid" && !force) {
       // A clean tree on the task's own branch has nothing to converge: fetch
       // the clone, leave the working tree exactly as the session left it.
-      db.prepare("UPDATE checkouts SET state='ready', error=NULL, updated_at=? WHERE id=?").run(at, row.id);
+      db.prepare("UPDATE repo_checkouts SET state='ready', error=NULL, updated_at=? WHERE id=?").run(at, row.id);
       return get(itemId);
     }
     try {
@@ -567,7 +567,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
         timeoutMs,
         env,
       });
-      db.prepare("UPDATE checkouts SET state='ready', error=NULL, updated_at=? WHERE id=?").run(at, row.id);
+      db.prepare("UPDATE repo_checkouts SET state='ready', error=NULL, updated_at=? WHERE id=?").run(at, row.id);
     } catch (err) {
       fail(err, false);
     }
@@ -632,7 +632,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     try { execFileSync("git", ["--git-dir", row.git_dir, "worktree", "remove", "--force", row.path], { stdio: "ignore", env }); } catch {}
     rmSync(row.path, { recursive: true, force: true });
     try { execFileSync("git", ["--git-dir", row.git_dir, "worktree", "prune"], { stdio: "ignore", env }); } catch {}
-    db.prepare("DELETE FROM checkouts WHERE id=?").run(row.id);
+    db.prepare("DELETE FROM repo_checkouts WHERE id=?").run(row.id);
     const item = db.prepare("SELECT status FROM item_state WHERE item_id=?").get(itemId);
     if (item) {
       appendEvent({
@@ -651,7 +651,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   function closedActive(limit = 50) {
     return db.prepare(`
       SELECT w.item_id AS id, c.path
-        FROM checkouts c
+        FROM repo_checkouts c
         JOIN workspaces w ON w.id = c.workspace_id
         JOIN item_state s ON s.item_id = w.item_id
        WHERE s.status IN ('done','cancelled')
@@ -669,7 +669,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     const idle = db.prepare(`
       SELECT r.id, r.git_dir, r.updated_at
         FROM repos r
-       WHERE NOT EXISTS (SELECT 1 FROM checkouts c WHERE c.repo_id = r.id)
+       WHERE NOT EXISTS (SELECT 1 FROM repo_checkouts c WHERE c.repo_id = r.id)
        ORDER BY r.updated_at ASC
     `).all().filter((row) => olderThanMs <= 0 || row.updated_at <= at - olderThanMs);
     const pruned = [];
@@ -705,7 +705,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
 
   function remoteList() {
     return db.prepare(`
-      SELECT r.*, (SELECT COUNT(*) FROM checkouts c WHERE c.repo_id = r.id) AS checkouts
+      SELECT r.*, (SELECT COUNT(*) FROM repo_checkouts c WHERE c.repo_id = r.id) AS checkouts
         FROM repos r ORDER BY r.id
     `).all().map((row) => ({
       id: row.id,
@@ -726,7 +726,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     const scoped = (itemId || storyId || epicId) ? new Set(taskIds({ itemId, storyId, epicId })) : null;
     const rows = db.prepare(`
       SELECT c.*, w.item_id AS item_id, r.url AS remote_url, r.git_dir AS git_dir
-        FROM checkouts c
+        FROM repo_checkouts c
         JOIN workspaces w ON w.id = c.workspace_id
         JOIN repos r ON r.id = c.repo_id
        ORDER BY w.item_id

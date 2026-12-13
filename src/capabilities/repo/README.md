@@ -19,7 +19,7 @@ Two tables, because a repository outlives the task that first used it:
 | `error` | the first line of git's stderr when `state` is `failed` |
 | `last_fetch_at` | when the clone last reached the host |
 
-| `checkouts` (the layer) | meaning |
+| `repo_checkouts` (the layer) | meaning |
 |---|---|
 | `id` | the row's own id; nothing joins on it |
 | `workspace_id` | the workspace directory that holds the worktree; unique, cascades from `workspaces` |
@@ -35,7 +35,7 @@ flowchart TD
   B["repo bind --item T --remote R"] --> M{"remote key exists?"}
   M -->|no| NR["repos row: url, git_dir, bound"]
   M -->|yes| ER["reuse the clone"]
-  NR --> C["checkouts row: path, branch, base, bound"]
+  NR --> C["repo_checkouts row: path, branch, base, bound"]
   ER --> C
   C --> K["repo checkout --item T"]
   K --> F["fetch origin<br/>refs/heads/* = refs/remotes/origin/*"]
