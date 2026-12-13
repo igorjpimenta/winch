@@ -124,13 +124,13 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       SELECT c.*, w.item_id AS item_id, r.git_dir AS git_dir
         FROM checkouts c
         JOIN workspaces w ON w.id = c.workspace_id
-        JOIN remotes r ON r.id = c.remote_id
+        JOIN repos r ON r.id = c.repo_id
        WHERE w.item_id = ?
     `).get(itemId) ?? null;
   }
 
-  function getRemote(id) {
-    return db.prepare("SELECT * FROM remotes WHERE id=?").get(id) ?? null;
+  function getRepo(id) {
+    return db.prepare("SELECT * FROM repos WHERE id=?").get(id) ?? null;
   }
 
   // A path remote whose source repository has learned a network remote is the
@@ -169,37 +169,37 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     if (key === remote.id) return { ok: false, reason: "same" };
     // An identity that already has a row is a second clone of the same
     // repository: merging them would orphan whichever row loses.
-    if (getRemote(key)) return { ok: false, reason: "exists", key };
+    if (getRepo(key)) return { ok: false, reason: "exists", key };
     return { ok: true, key, url };
   }
 
-  function adoptable(remoteId) {
-    const remote = getRemote(remoteId);
-    if (!remote) return { adoptable: false, reason: "missing" };
-    const found = sourceOrigin(remote);
+  function adoptable(repoId) {
+    const repo = getRepo(repoId);
+    if (!repo) return { adoptable: false, reason: "missing" };
+    const found = sourceOrigin(repo);
     if (!found.ok) return { adoptable: false, reason: found.reason, remotes: found.remotes };
-    return { adoptable: true, from: remote.id, to: found.key, url: redactRemote(found.url) };
+    return { adoptable: true, from: repo.id, to: found.key, url: redactRemote(found.url) };
   }
 
   // The clone is kept, not re-cloned: its objects, its refs and every worktree
   // stay valid, so an unpushed `winch/*` branch survives the identity change —
   // which a rebind to the new URL could not promise.
-  function adopt(remoteId, at) {
-    const remote = getRemote(remoteId);
-    if (!remote) return { adopted: false, reason: "missing" };
-    const found = sourceOrigin(remote);
+  function adopt(repoId, at) {
+    const repo = getRepo(repoId);
+    if (!repo) return { adopted: false, reason: "missing" };
+    const found = sourceOrigin(repo);
     if (!found.ok) return { adopted: false, reason: found.reason };
     try {
-      execFileSync("git", ["--git-dir", remote.git_dir, "remote", "set-url", "origin", found.url], {
+      execFileSync("git", ["--git-dir", repo.git_dir, "remote", "set-url", "origin", found.url], {
         stdio: "ignore",
         timeout: 10_000,
       });
     } catch (err) {
       return { adopted: false, reason: "clone", error: String(err?.message ?? err) };
     }
-    db.prepare("UPDATE remotes SET id=?, url=?, updated_at=? WHERE id=?").run(found.key, found.url, at, remoteId);
+    db.prepare("UPDATE repos SET id=?, url=?, updated_at=? WHERE id=?").run(found.key, found.url, at, repoId);
     const items = db.prepare(`
-      SELECT w.item_id AS id FROM checkouts c JOIN workspaces w ON w.id = c.workspace_id WHERE c.remote_id = ?
+      SELECT w.item_id AS id FROM checkouts c JOIN workspaces w ON w.id = c.workspace_id WHERE c.repo_id = ?
     `).all(found.key).map((row) => row.id);
     for (const itemId of items) {
       const item = db.prepare("SELECT status FROM item_state WHERE item_id=?").get(itemId);
@@ -210,11 +210,11 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
         toStatus: item.status,
         kind: "repo.adopted",
         actor: "system",
-        note: `${remoteId} -> ${found.key}`,
+        note: `${repoId} -> ${found.key}`,
         at,
       });
     }
-    return { adopted: true, from: remoteId, to: found.key, url: redactRemote(found.url), items: items.length };
+    return { adopted: true, from: repoId, to: found.key, url: redactRemote(found.url), items: items.length };
   }
 
 
@@ -350,7 +350,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   // so a slice can be bound without retyping the transport.
   function resolveRemote(remote) {
     const key = String(remote ?? "").trim();
-    const known = key ? getRemote(key) : null;
+    const known = key ? getRepo(key) : null;
     if (known) return { url: normalizeRemote(known.url), key: known.id };
     const url = normalizeRemote(key);
     return { url, key: canonicalRemote(url) };
@@ -367,16 +367,16 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     const branchName = normalizeBranch(branch ?? `winch/${itemId}`);
     const ws = owningWorkspace(itemId);
 
-    const existingRemote = getRemote(key);
+    const existingRemote = getRepo(key);
     if (existingRemote) {
       // The transport may change while the identity does not; the next fetch
       // then reaches the host over the new one.
       if (existingRemote.url !== url) {
-        db.prepare("UPDATE remotes SET url=?, updated_at=? WHERE id=?").run(url, at, key);
+        db.prepare("UPDATE repos SET url=?, updated_at=? WHERE id=?").run(url, at, key);
       }
     } else {
       db.prepare(`
-        INSERT INTO remotes(id, url, git_dir, state, error, last_fetch_at, created_at, updated_at)
+        INSERT INTO repos(id, url, git_dir, state, error, last_fetch_at, created_at, updated_at)
         VALUES (?, ?, ?, 'bound', NULL, NULL, ?, ?)
       `).run(key, url, gitDirFor(key), at, at);
     }
@@ -385,9 +385,9 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     // The stored path is where the tree is; it is only re-derived when the
     // repository itself changes. Adoption rewrites the key without moving the
     // tree, so a repeat bind must not treat that path as stale.
-    const target = existing && existing.remote_id === key ? existing.path : worktreePathFor(ws.path, key);
+    const target = existing && existing.repo_id === key ? existing.path : worktreePathFor(ws.path, key);
     if (existing) {
-      const unchanged = existing.remote_id === key && existing.path === target
+      const unchanged = existing.repo_id === key && existing.path === target
         && existing.branch === branchName && existing.base === start;
       // A repeat that changes nothing is a no-op, not a reset: the tree is
       // still there and `state` must keep saying so.
@@ -397,20 +397,20 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       if (treeState(existing.path) === "valid" && treeDirty(existing.path) && !force) {
         throw new Error(`repo: ${itemId} has uncommitted changes in ${existing.path} — commit them, or re-run with --force to discard`);
       }
-      if (existing.remote_id !== key) {
-        const previous = getRemote(existing.remote_id);
-        try { execFileSync("git", ["--git-dir", previous?.git_dir ?? gitDirFor(existing.remote_id), "worktree", "remove", "--force", existing.path], { stdio: "ignore" }); } catch {}
+      if (existing.repo_id !== key) {
+        const previous = getRepo(existing.repo_id);
+        try { execFileSync("git", ["--git-dir", previous?.git_dir ?? gitDirFor(existing.repo_id), "worktree", "remove", "--force", existing.path], { stdio: "ignore" }); } catch {}
         rmSync(existing.path, { recursive: true, force: true });
       }
       db.prepare(`
-        UPDATE checkouts SET remote_id=?, path=?, branch=?, base=?, state='bound', error=NULL, updated_at=?
+        UPDATE checkouts SET repo_id=?, path=?, branch=?, base=?, state='bound', error=NULL, updated_at=?
          WHERE id=?
       `).run(key, target, branchName, start, at, existing.id);
       record(itemId, `${target} <- ${redactRemote(url)} @ ${start} (${branchName})`, at);
       return get(itemId);
     }
     db.prepare(`
-      INSERT INTO checkouts(id, workspace_id, remote_id, path, branch, base, state, error, created_at, updated_at)
+      INSERT INTO checkouts(id, workspace_id, repo_id, path, branch, base, state, error, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, 'bound', NULL, ?, ?)
     `).run(newCheckoutId(), ws.id, key, target, branchName, start, at, at);
     record(itemId, `${target} <- ${redactRemote(url)} @ ${start} (${branchName})`, at);
@@ -441,7 +441,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       SELECT c.*, r.url AS remote_url
         FROM checkouts c
         JOIN workspaces w ON w.id = c.workspace_id
-        JOIN remotes r ON r.id = c.remote_id
+        JOIN repos r ON r.id = c.repo_id
        WHERE w.item_id = ?
     `).get(itemId);
     if (!row) {
@@ -449,7 +449,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     }
     return {
       remote: redactRemote(row.remote_url),
-      key: row.remote_id,
+      key: row.repo_id,
       base: row.base,
       branch: row.branch,
       path: row.path,
@@ -489,7 +489,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     // network owns.
     await exec("git", ["--git-dir", dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], { timeout: timeoutMs, env });
     await exec("git", ["--git-dir", dir, "fetch", "--prune", "origin"], { timeout: timeoutMs, env });
-    db.prepare("UPDATE remotes SET state='ready', error=NULL, last_fetch_at=?, updated_at=? WHERE id=?").run(at, at, remoteRow.id);
+    db.prepare("UPDATE repos SET state='ready', error=NULL, last_fetch_at=?, updated_at=? WHERE id=?").run(at, at, remoteRow.id);
   }
 
   function branchExists(gitDir, branch, env, timeoutMs) {
@@ -538,16 +538,16 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     // A path remote is adopted when its source learned a network remote. This
     // is the operator verb, so the identity change happens here and not in a
     // read: a refusal above leaves the row exactly as it was.
-    const adoption = adopt(row.remote_id, at);
+    const adoption = adopt(row.repo_id, at);
     if (adoption.adopted) row = get(itemId);
 
     const fail = (err, remoteToo) => {
       const message = String(err?.stderr || err?.message || err).trim().split("\n")[0].slice(0, 300);
-      if (remoteToo) db.prepare("UPDATE remotes SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.remote_id);
+      if (remoteToo) db.prepare("UPDATE repos SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.repo_id);
       db.prepare("UPDATE checkouts SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.id);
     };
     try {
-      await syncClone(getRemote(row.remote_id), env, timeoutMs, at);
+      await syncClone(getRepo(row.repo_id), env, timeoutMs, at);
     } catch (err) {
       fail(err, true);
       return get(itemId);
@@ -595,7 +595,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   function probe({ itemId, timeoutMs = 30_000 } = {}) {
     const row = get(itemId);
     if (!row) throw new Error(`repo: nothing bound for ${itemId} — bind first`);
-    const remote = getRemote(row.remote_id);
+    const remote = getRepo(row.repo_id);
     const base = row.base.startsWith("origin/") ? row.base.slice("origin/".length) : row.base;
     try {
       const out = execFileSync("git", ["ls-remote", "--heads", remote.url, `refs/heads/${base}`], {
@@ -668,8 +668,8 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   function prune({ olderThanMs = 0, dryRun = false, force = false, at = now() } = {}) {
     const idle = db.prepare(`
       SELECT r.id, r.git_dir, r.updated_at
-        FROM remotes r
-       WHERE NOT EXISTS (SELECT 1 FROM checkouts c WHERE c.remote_id = r.id)
+        FROM repos r
+       WHERE NOT EXISTS (SELECT 1 FROM checkouts c WHERE c.repo_id = r.id)
        ORDER BY r.updated_at ASC
     `).all().filter((row) => olderThanMs <= 0 || row.updated_at <= at - olderThanMs);
     const pruned = [];
@@ -682,7 +682,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       }
       if (!dryRun) {
         rmSync(row.git_dir, { recursive: true, force: true });
-        db.prepare("DELETE FROM remotes WHERE id=?").run(row.id);
+        db.prepare("DELETE FROM repos WHERE id=?").run(row.id);
       }
       pruned.push({ id: row.id, branches, git_dir: row.git_dir });
     }
@@ -691,22 +691,22 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
 
   function remoteAdd({ remote, at = now() } = {}) {
     const { url, key } = resolveRemote(remote);
-    const existing = getRemote(key);
+    const existing = getRepo(key);
     if (existing) {
-      if (existing.url !== url) db.prepare("UPDATE remotes SET url=?, updated_at=? WHERE id=?").run(url, at, key);
-      return getRemote(key);
+      if (existing.url !== url) db.prepare("UPDATE repos SET url=?, updated_at=? WHERE id=?").run(url, at, key);
+      return getRepo(key);
     }
     db.prepare(`
-      INSERT INTO remotes(id, url, git_dir, state, error, last_fetch_at, created_at, updated_at)
+      INSERT INTO repos(id, url, git_dir, state, error, last_fetch_at, created_at, updated_at)
       VALUES (?, ?, ?, 'bound', NULL, NULL, ?, ?)
     `).run(key, url, gitDirFor(key), at, at);
-    return getRemote(key);
+    return getRepo(key);
   }
 
   function remoteList() {
     return db.prepare(`
-      SELECT r.*, (SELECT COUNT(*) FROM checkouts c WHERE c.remote_id = r.id) AS checkouts
-        FROM remotes r ORDER BY r.id
+      SELECT r.*, (SELECT COUNT(*) FROM checkouts c WHERE c.repo_id = r.id) AS checkouts
+        FROM repos r ORDER BY r.id
     `).all().map((row) => ({
       id: row.id,
       url: redactRemote(row.url),
@@ -728,19 +728,19 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       SELECT c.*, w.item_id AS item_id, r.url AS remote_url, r.git_dir AS git_dir
         FROM checkouts c
         JOIN workspaces w ON w.id = c.workspace_id
-        JOIN remotes r ON r.id = c.remote_id
+        JOIN repos r ON r.id = c.repo_id
        ORDER BY w.item_id
-    `).all().filter((row) => (!scoped || scoped.has(row.item_id)) && (!remote || row.remote_id === remote));
+    `).all().filter((row) => (!scoped || scoped.has(row.item_id)) && (!remote || row.repo_id === remote));
     const unpushed = new Map();
     const adopt = new Map();
     return rows.map((row) => {
-      if (!unpushed.has(row.remote_id)) unpushed.set(row.remote_id, unpushedBranches(row.git_dir));
-      if (!adopt.has(row.remote_id)) adopt.set(row.remote_id, adoptable(row.remote_id));
+      if (!unpushed.has(row.repo_id)) unpushed.set(row.repo_id, unpushedBranches(row.git_dir));
+      if (!adopt.has(row.repo_id)) adopt.set(row.repo_id, adoptable(row.repo_id));
       const state = treeState(row.path);
       return {
         item_id: row.item_id,
         remote: redactRemote(row.remote_url),
-        key: row.remote_id,
+        key: row.repo_id,
         branch: row.branch,
         base: row.base,
         path: row.path,
@@ -748,15 +748,15 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
         since: row.updated_at,
         exists: state === "valid",
         dirty: state === "valid" ? treeDirty(row.path) : false,
-        remote_unpushed: unpushed.get(row.remote_id),
-        adoptable: adopt.get(row.remote_id).adoptable === true,
-        adopt_to: adopt.get(row.remote_id).adoptable ? adopt.get(row.remote_id).to : null,
+        remote_unpushed: unpushed.get(row.repo_id),
+        adoptable: adopt.get(row.repo_id).adoptable === true,
+        adopt_to: adopt.get(row.repo_id).adoptable ? adopt.get(row.repo_id).to : null,
       };
     });
   }
 
   return {
-    get, getRemote, adoptable, bind, bindScope, ensure, provision, read, list,
+    get, getRepo, adoptable, bind, bindScope, ensure, provision, read, list,
     checkout, checkoutScope, checkScope, remoteAdd, remoteList,
     drain, promote, drop, closedActive, prune, validate, repoRoot,
   };

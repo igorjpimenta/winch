@@ -78,9 +78,10 @@ export const workspaces = sqliteTable("workspaces", {
   index("idx_workspaces_state").on(table.state),
 ]);
 
-// A remote is shared: one bare clone per canonical key, reused by every task
-// bound to it. Its lifetime is the remote's, not the task's.
-export const remotes = sqliteTable("remotes", {
+// A repository is shared: one bare clone per canonical key, reused by every
+// task bound to it, and every checkout names the row it came from. Its lifetime
+// is the repository's, not the task's.
+export const repos = sqliteTable("repos", {
   id: text("id").primaryKey(),
   url: text("url").notNull(),
   gitDir: text("git_dir").notNull(),
@@ -90,8 +91,8 @@ export const remotes = sqliteTable("remotes", {
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
-  uniqueIndex("uq_remotes_git_dir").on(table.gitDir),
-  check("remotes_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
+  uniqueIndex("uq_repos_git_dir").on(table.gitDir),
+  check("repos_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
 ]);
 
 // The worktree belongs to the workspace that holds the directory, not to the
@@ -101,7 +102,7 @@ export const remotes = sqliteTable("remotes", {
 export const checkouts = sqliteTable("checkouts", {
   id: text("id").primaryKey(),
   workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
-  remoteId: text("remote_id").notNull().references(() => remotes.id, { onDelete: "restrict", onUpdate: "cascade" }),
+  repoId: text("repo_id").notNull().references(() => repos.id, { onDelete: "restrict", onUpdate: "cascade" }),
   path: text("path").notNull(),
   branch: text("branch").notNull(),
   base: text("base").notNull(),
@@ -112,7 +113,7 @@ export const checkouts = sqliteTable("checkouts", {
 }, (table) => [
   uniqueIndex("uq_checkouts_workspace").on(table.workspaceId),
   uniqueIndex("uq_checkouts_path").on(table.path),
-  index("idx_checkouts_remote").on(table.remoteId),
+  index("idx_checkouts_repo").on(table.repoId),
   check("checkouts_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
 ]);
 

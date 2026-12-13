@@ -10,7 +10,7 @@ without touching the network.
 
 Two tables, because a repository outlives the task that first used it:
 
-| `remotes` | meaning |
+| `repos` | meaning |
 |---|---|
 | `id` | the canonical key: `host/path`, or an absolute path for a local repository |
 | `url` | what the operator typed; the only thing handed to `git clone` |
@@ -23,7 +23,7 @@ Two tables, because a repository outlives the task that first used it:
 |---|---|
 | `id` | the row's own id; nothing joins on it |
 | `workspace_id` | the workspace directory that holds the worktree; unique, cascades from `workspaces` |
-| `remote_id` | the shared clone this worktree belongs to |
+| `repo_id` | the shared clone this worktree belongs to |
 | `path` | `<workspace.path>/repos/<slug>` |
 | `branch` | `winch/<item-id>` unless `--branch` says otherwise |
 | `base` | the start point, `main` unless `--base` says otherwise |
@@ -33,7 +33,7 @@ Two tables, because a repository outlives the task that first used it:
 ```mermaid
 flowchart TD
   B["repo bind --item T --remote R"] --> M{"remote key exists?"}
-  M -->|no| NR["remotes row: url, git_dir, bound"]
+  M -->|no| NR["repos row: url, git_dir, bound"]
   M -->|yes| ER["reuse the clone"]
   NR --> C["checkouts row: path, branch, base, bound"]
   ER --> C

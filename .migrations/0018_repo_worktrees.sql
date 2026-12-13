@@ -1,7 +1,7 @@
 CREATE TABLE `checkouts` (
 	`id` text PRIMARY KEY NOT NULL,
 	`workspace_id` text NOT NULL,
-	`remote_id` text NOT NULL,
+	`repo_id` text NOT NULL,
 	`path` text NOT NULL,
 	`branch` text NOT NULL,
 	`base` text NOT NULL,
@@ -10,13 +10,13 @@ CREATE TABLE `checkouts` (
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
-	FOREIGN KEY (`remote_id`) REFERENCES `remotes`(`id`) ON UPDATE cascade ON DELETE restrict,
+	FOREIGN KEY (`repo_id`) REFERENCES `repos`(`id`) ON UPDATE cascade ON DELETE restrict,
 	CONSTRAINT "checkouts_state" CHECK("checkouts"."state" IN ('bound', 'ready', 'failed'))
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `uq_checkouts_workspace` ON `checkouts` (`workspace_id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `uq_checkouts_path` ON `checkouts` (`path`);--> statement-breakpoint
-CREATE INDEX `idx_checkouts_remote` ON `checkouts` (`remote_id`);--> statement-breakpoint
+CREATE INDEX `idx_checkouts_repo` ON `checkouts` (`repo_id`);--> statement-breakpoint
 CREATE TABLE `item_capabilities` (
 	`item_id` text NOT NULL,
 	`name` text NOT NULL,
@@ -27,7 +27,7 @@ CREATE TABLE `item_capabilities` (
 );
 --> statement-breakpoint
 CREATE INDEX `idx_item_capabilities_name` ON `item_capabilities` (`name`);--> statement-breakpoint
-CREATE TABLE `remotes` (
+CREATE TABLE `repos` (
 	`id` text PRIMARY KEY NOT NULL,
 	`url` text NOT NULL,
 	`git_dir` text NOT NULL,
@@ -36,10 +36,10 @@ CREATE TABLE `remotes` (
 	`last_fetch_at` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	CONSTRAINT "remotes_state" CHECK("remotes"."state" IN ('bound', 'ready', 'failed'))
+	CONSTRAINT "repos_state" CHECK("repos"."state" IN ('bound', 'ready', 'failed'))
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `uq_remotes_git_dir` ON `remotes` (`git_dir`);--> statement-breakpoint
+CREATE UNIQUE INDEX `uq_repos_git_dir` ON `repos` (`git_dir`);--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_workspaces` (
 	`id` text PRIMARY KEY NOT NULL,

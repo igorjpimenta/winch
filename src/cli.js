@@ -79,7 +79,7 @@ const USAGE = `usage: winch <command>
   repo prune [--older-than-ms N] [--dry-run] [--force]
                                            delete clones no task is bound to; keeps unpushed work
   repo remote add --remote URL             record a remote before any task exists
-  repo remote list                         remotes, their clones and unpushed branches`;
+  repo remote list                         repositories, their clones and unpushed branches`;
 
 function fail(msg, code = 2) {
   console.error(msg);

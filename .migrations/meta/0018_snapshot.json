@@ -647,13 +647,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "remote_id": {
-          "name": "remote_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
         "path": {
           "name": "path",
           "type": "text",
@@ -703,6 +696,13 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "repo_id": {
+          "name": "repo_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -720,10 +720,10 @@
           ],
           "isUnique": true
         },
-        "idx_checkouts_remote": {
-          "name": "idx_checkouts_remote",
+        "idx_checkouts_repo": {
+          "name": "idx_checkouts_repo",
           "columns": [
-            "remote_id"
+            "repo_id"
           ],
           "isUnique": false
         }
@@ -742,12 +742,12 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "checkouts_remote_id_remotes_id_fk": {
-          "name": "checkouts_remote_id_remotes_id_fk",
+        "checkouts_repo_id_repos_id_fk": {
+          "name": "checkouts_repo_id_repos_id_fk",
           "tableFrom": "checkouts",
-          "tableTo": "remotes",
+          "tableTo": "repos",
           "columnsFrom": [
-            "remote_id"
+            "repo_id"
           ],
           "columnsTo": [
             "id"
@@ -1572,8 +1572,8 @@
         }
       }
     },
-    "remotes": {
-      "name": "remotes",
+    "repos": {
+      "name": "repos",
       "columns": {
         "id": {
           "name": "id",
