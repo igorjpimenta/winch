@@ -41,8 +41,8 @@ A capability can declare `requires` — the names that must be on for it to mean
 anything. The registry checks it in three places and never cascades: enabling a
 dependent while a dependency is off is refused, disabling a dependency while a
 dependent is on is refused, and `enabled()` reports the dependent as off
-whenever the dependency is. `repo` uses this: its checkout lives inside the
-`workspace` directory, so the two cannot be toggled independently.
+whenever the dependency is. A capability whose resource lives inside another's
+declares that dependency rather than duplicating the resource.
 
 ## Capabilities are code
 
@@ -53,8 +53,7 @@ code, `README.md` for its mechanics — and declares:
   one and how that row is reached from an item (`itemKey`), its `liveStates`
   (the layer rows still worth announcing), its `requires`, plus `summary` and
   `satisfiedBy` — the one-line promise a planner reads and the verb that keeps
-  it — and `satisfiedStates` when a row can be announced without being
-  satisfied (a failed checkout is live, not usable);
+  it — and `satisfiedStates` when a row can be announced without being usable;
 - `validate(config)` — refuses settings the capability cannot honor, called
   before the row is written;
 - its layer API when it has one (`create`, `ensure`, `provision`, `read`,
@@ -68,19 +67,19 @@ toggles and is the single choke point: `get`, `enabled`, `names`, `set`,
 
 Adding a capability is a folder with its `index.js` and `README.md`, a
 `CAPABILITIES` entry, a layer table and its migration if it owns per-item data,
-and a seed row when it ships on. It also
-needs its hooks where the layer must exist before it is announced — for
-`workspace`, task creation, claim and wake delivery. The registry needs no
-change: `set()` drains or promotes whatever layer the module exposes.
+and a seed row when it ships on. It also needs its creation hooks where the
+layer must exist before it is announced — the places an item is created,
+claimed or delivered a wake. The registry needs no change: `set()` drains or
+promotes whatever layer the module exposes.
 
 ## Layers
 
 A layer is one row per item, reachable from it through the key the capability
-declares: `workspace` is keyed by `item_id` itself, while a checkout is keyed by
-the workspace that holds its directory. Either way the row cascades from what
-owns it, and the generic read (`capabilities`, satisfaction, the close sweep)
-asks the capability how to reach the row rather than assuming a column. The
-mechanic is the same for every capability:
+declares — a column on the layer, or a table to join through when the row hangs
+off something the item owns. Either way the row cascades from what owns it, and
+the generic read (`capabilities`, satisfaction, the close sweep) asks the
+capability how to reach the row rather than assuming a column. The mechanic is
+the same for every capability:
 
 ```mermaid
 flowchart LR
@@ -102,14 +101,11 @@ flowchart LR
   invents a row for an item that had none.
 - Closing an item drops its row together with whatever the capability owns.
   Cleanup is a sweep off the dispatch tick, never part of the status write, and
-  it runs dependents first: a worktree must be released from its shared clone
-  before the directory holding it disappears.
-- A capability may keep a table that is not a layer — `repo` owns `repos`,
-  shared by many items and outliving them. A layer is still one row per item;
-  shared state lives beside it and is pruned by the capability's own verb.
-- A repository bound by path is adopted when its source gains a network
-  origin: the next `checkout` rewrites the row's identity in place — the clone
-  and every worktree stay, so no task loses a branch to the change.
+  it runs dependents first, so nothing is released before the resource that
+  depends on it.
+- A capability may keep a table that is not a layer — shared state, outliving
+  the items that point at it and pruned by the capability's own verb. A layer
+  is still one row per item.
 - Nothing about a layer is stored on `items`; it reaches the item read already
   derived.
 
@@ -136,11 +132,11 @@ takes `capabilities` in `backlog_plan` and `backlog_append`, written to
 `item_capabilities`. A story's list is the default for its tasks, exactly like
 tags.
 
-Declaring is not allocating. Nothing is created at plan time — no directory, no
-clone, no worktree; the capability's own verb satisfies the row later.
-Readiness is the gate: `backlog_assign` refuses to move a task to `ready` while
-a declared capability is `off`, missing a `requires`, or `unbound`, and the
-error names the capability and its `satisfiedBy` verb. A plan that declares a
+Declaring is not allocating. Nothing is created at plan time; the capability's
+own verb satisfies the row later. Readiness is the gate: `backlog_assign`
+refuses to move a task to `ready` while a declared capability is `off`, missing
+a `requires`, or `unbound`, and the error names the capability and its
+`satisfiedBy` verb. A plan that declares a
 capability this deployment cannot serve still lands, with
 `warning.code: "capability_unmet"`; an unknown name is refused before anything
 is written.
@@ -169,8 +165,8 @@ capability and whether a layer satisfies it:
 ```
 
 `unmet` appears only when the capability is declared and not satisfied, naming
-the reason. `workspace` reports `state`, `path`, `since` and `exists`; its
-[README](../src/capabilities/workspace/README.md) has the concrete example.
+the reason. Each capability documents the fields it puts in `data`; the shape
+above is the only part that is common.
 
 ```mermaid
 flowchart LR
