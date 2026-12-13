@@ -312,6 +312,22 @@ test("a story binds and checks out as one action", async (t) => {
   assert.equal(new Set(checked.results.map((row) => row.path)).size, 2, "one worktree each");
 });
 
+test("the checkout is keyed to the workspace that holds it", (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  store.repo.bind({ itemId: task.id, remote: makeOrigin(t) });
+
+  const ws = store.workspace.get(task.id);
+  const row = store.repo.get(task.id);
+  assert.match(ws.id, /^WS-/);
+  assert.match(row.id, /^CHK-/);
+  assert.equal(row.workspace_id, ws.id);
+  assert.equal(row.item_id, task.id, "the task id is derived through the workspace, not stored twice");
+
+  store.db.prepare("DELETE FROM workspaces WHERE id=?").run(ws.id);
+  assert.equal(store.repo.get(task.id), null, "the worktree row cascades with its directory");
+});
+
 test("a bound remote can be recorded before any task and reused by key", async (t) => {
   const store = makeStore(t);
   const { story, task } = seedHierarchy(store);

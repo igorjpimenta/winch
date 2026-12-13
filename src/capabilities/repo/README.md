@@ -21,7 +21,8 @@ Two tables, because a repository outlives the task that first used it:
 
 | `checkouts` (the layer) | meaning |
 |---|---|
-| `item_id` | the task; primary key, cascades from `workspaces` |
+| `id` | the row's own id; nothing joins on it |
+| `workspace_id` | the workspace directory that holds the worktree; unique, cascades from `workspaces` |
 | `remote_id` | the shared clone this worktree belongs to |
 | `path` | `<workspace.path>/repos/<slug>` |
 | `branch` | `winch/<item-id>` unless `--branch` says otherwise |

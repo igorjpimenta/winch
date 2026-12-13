@@ -31,6 +31,16 @@ export function requiresMet(db, capability) {
   return requires.every((name) => enabledIn(db, name));
 }
 
+// How a layer row is found from an item. A workspace is keyed by the item
+// itself; a checkout is keyed to the workspace that holds its directory, so the
+// lookup goes through it. Layers default to the item's own key.
+function layerPredicate(capability) {
+  const key = capability.meta.itemKey ?? { column: "item_id" };
+  return key.via
+    ? `${key.column} IN (SELECT id FROM ${key.via} WHERE item_id = ?)`
+    : `${key.column} = ?`;
+}
+
 // Draining stays listed so a resumed session keeps what it already has.
 export function capabilityNamesFor(db, item) {
   const names = db.prepare("SELECT name FROM capabilities WHERE enabled=1 ORDER BY name ASC").all()
@@ -51,7 +61,7 @@ export function capabilityNamesFor(db, item) {
     const states = capability.meta.liveStates ?? DEFAULT_LIVE_STATES;
     const placeholders = states.map(() => "?").join(",");
     const live = db.prepare(
-      `SELECT 1 FROM ${capability.meta.layer} WHERE item_id=? AND state IN (${placeholders})`,
+      `SELECT 1 FROM ${capability.meta.layer} WHERE ${layerPredicate(capability)} AND state IN (${placeholders})`,
     ).get(item.id, ...states);
     if (live) names.push(name);
   }
@@ -74,7 +84,7 @@ export function isSatisfied(db, name, itemId) {
   const states = capability.meta.satisfiedStates ?? capability.meta.liveStates ?? DEFAULT_SATISFIED_STATES;
   const placeholders = states.map(() => "?").join(",");
   return Boolean(db.prepare(
-    `SELECT 1 FROM ${capability.meta.layer} WHERE item_id=? AND state IN (${placeholders})`,
+    `SELECT 1 FROM ${capability.meta.layer} WHERE ${layerPredicate(capability)} AND state IN (${placeholders})`,
   ).get(itemId, ...states));
 }
 

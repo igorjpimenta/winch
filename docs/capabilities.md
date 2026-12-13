@@ -50,10 +50,11 @@ Each capability is a folder under `src/capabilities/` — `index.js` for the
 code, `README.md` for its mechanics — and declares:
 
 - `meta` — its name, the item kinds it applies to, the layer table if it has
-  one, its `liveStates` (the layer rows still worth announcing), its `requires`,
-  plus `summary` and `satisfiedBy` — the one-line promise a planner reads and the
-  verb that keeps it — and `satisfiedStates` when a row can be announced without
-  being satisfied (a failed checkout is live, not usable);
+  one and how that row is reached from an item (`itemKey`), its `liveStates`
+  (the layer rows still worth announcing), its `requires`, plus `summary` and
+  `satisfiedBy` — the one-line promise a planner reads and the verb that keeps
+  it — and `satisfiedStates` when a row can be announced without being
+  satisfied (a failed checkout is live, not usable);
 - `validate(config)` — refuses settings the capability cannot honor, called
   before the row is written;
 - its layer API when it has one (`create`, `ensure`, `provision`, `read`,
@@ -74,7 +75,11 @@ change: `set()` drains or promotes whatever layer the module exposes.
 
 ## Layers
 
-A layer is one row per item, keyed by `item_id` and cascading from `items`. The
+A layer is one row per item, reachable from it through the key the capability
+declares: `workspace` is keyed by `item_id` itself, while a checkout is keyed by
+the workspace that holds its directory. Either way the row cascades from what
+owns it, and the generic read (`capabilities`, satisfaction, the close sweep)
+asks the capability how to reach the row rather than assuming a column. The
 mechanic is the same for every capability:
 
 ```mermaid

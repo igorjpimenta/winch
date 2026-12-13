@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a75d540b-e2de-4e0c-aa3a-920a8718f901",
+  "id": "0c6026a9-a3c1-4dd7-8fb0-e4ba26c777e9",
   "prevId": "a00e04e0-8373-4376-a751-cfc3faed3404",
   "tables": {
     "admission_attempts": {
@@ -633,10 +633,17 @@
     "checkouts": {
       "name": "checkouts",
       "columns": {
-        "item_id": {
-          "name": "item_id",
+        "id": {
+          "name": "id",
           "type": "text",
           "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -699,6 +706,13 @@
         }
       },
       "indexes": {
+        "uq_checkouts_workspace": {
+          "name": "uq_checkouts_workspace",
+          "columns": [
+            "workspace_id"
+          ],
+          "isUnique": true
+        },
         "uq_checkouts_path": {
           "name": "uq_checkouts_path",
           "columns": [
@@ -715,15 +729,15 @@
         }
       },
       "foreignKeys": {
-        "checkouts_item_id_workspaces_item_id_fk": {
-          "name": "checkouts_item_id_workspaces_item_id_fk",
+        "checkouts_workspace_id_workspaces_id_fk": {
+          "name": "checkouts_workspace_id_workspaces_id_fk",
           "tableFrom": "checkouts",
           "tableTo": "workspaces",
           "columnsFrom": [
-            "item_id"
+            "workspace_id"
           ],
           "columnsTo": [
-            "item_id"
+            "id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -2531,10 +2545,17 @@
     "workspaces": {
       "name": "workspaces",
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
         "item_id": {
           "name": "item_id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -2569,6 +2590,13 @@
         }
       },
       "indexes": {
+        "uq_workspaces_item": {
+          "name": "uq_workspaces_item",
+          "columns": [
+            "item_id"
+          ],
+          "isUnique": true
+        },
         "uq_workspaces_path": {
           "name": "uq_workspaces_path",
           "columns": [

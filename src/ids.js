@@ -16,3 +16,8 @@ export function newAttemptId() { return `ATT-${suffix()}`; }
 export function newSessionId() { return `SES-${suffix()}`; }
 export function newArtifactId() { return `ART-${suffix()}`; }
 export function newAdmissionId() { return `ADM-${suffix()}`; }
+// A workspace and the worktree it holds are entities with their own identity:
+// the worktree is keyed to the directory, not to the task that happens to own
+// it today.
+export function newWorkspaceId() { return `WS-${suffix()}`; }
+export function newCheckoutId() { return `CHK-${suffix()}`; }

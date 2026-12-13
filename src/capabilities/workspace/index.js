@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { newWorkspaceId } from "../../ids.js";
 
 export const meta = {
   name: "workspace",
   kinds: ["task"],
   layer: "workspaces",
+  itemKey: { column: "item_id" },
   liveStates: ["active", "draining"],
   summary: "a directory of its own, created with the task and kept until it closes",
   satisfiedBy: "created with the task; nothing to run",
@@ -84,9 +86,9 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     const dir = pathFor(itemId);
     makeDir(dir);
     db.prepare(`
-      INSERT INTO workspaces(item_id, path, state, created_at, updated_at)
-      VALUES (?, ?, 'active', ?, ?)
-    `).run(itemId, dir, at, at);
+      INSERT INTO workspaces(id, item_id, path, state, created_at, updated_at)
+      VALUES (?, ?, ?, 'active', ?, ?)
+    `).run(newWorkspaceId(), itemId, dir, at, at);
     return get(itemId);
   }
 

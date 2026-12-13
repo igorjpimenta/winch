@@ -65,12 +65,14 @@ export const items = sqliteTable("items", {
 ]);
 
 export const workspaces = sqliteTable("workspaces", {
-  itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
+  id: text("id").primaryKey(),
+  itemId: text("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
   path: text("path").notNull(),
   state: text("state").notNull().default("active"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
+  uniqueIndex("uq_workspaces_item").on(table.itemId),
   uniqueIndex("uq_workspaces_path").on(table.path),
   check("workspaces_state", sql`${table.state} IN ('active', 'draining')`),
   index("idx_workspaces_state").on(table.state),
@@ -92,11 +94,13 @@ export const remotes = sqliteTable("remotes", {
   check("remotes_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
 ]);
 
-// The per-task half: a worktree of the shared clone. `state` describes the
-// last checkout winch ran; `exists` in the read is the only live truth, so an
-// agent that creates the worktree itself needs no write here.
+// The worktree belongs to the workspace that holds the directory, not to the
+// item: one row per workspace, cascading with it. `state` describes the last
+// checkout winch ran; `exists` in the read is the only live truth, so an agent
+// that creates the worktree itself needs no write here.
 export const checkouts = sqliteTable("checkouts", {
-  itemId: text("item_id").primaryKey().references(() => workspaces.itemId, { onDelete: "cascade" }),
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   remoteId: text("remote_id").notNull().references(() => remotes.id, { onDelete: "restrict" }),
   path: text("path").notNull(),
   branch: text("branch").notNull(),
@@ -106,6 +110,7 @@ export const checkouts = sqliteTable("checkouts", {
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
+  uniqueIndex("uq_checkouts_workspace").on(table.workspaceId),
   uniqueIndex("uq_checkouts_path").on(table.path),
   index("idx_checkouts_remote").on(table.remoteId),
   check("checkouts_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
