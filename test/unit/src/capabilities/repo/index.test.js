@@ -25,6 +25,10 @@ function makeOrigin(t, branch = "main") {
   git(["-C", work, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "init"]);
   const bare = path.join(dir, "origin.git");
   git(["clone", "-q", "--bare", work, bare]);
+  // A bare clone carries an origin naming its own source. Drop it: the fixture
+  // must be a repository that never learned a remote, which is what the
+  // adoption tests start from.
+  git(["-C", bare, "remote", "remove", "origin"]);
   return bare;
 }
 
@@ -416,4 +420,100 @@ test("prune keeps a clone whose branches the network has never seen", async (t) 
   const forced = store.repo.prune({ force: true });
   assert.deepEqual(forced.pruned.map((r) => r.id), [key]);
   assert.equal(store.repo.getRemote(key), null);
+});
+
+test("a path remote adopts the origin its source learned, in place", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const source = makeOrigin(t);
+  const target = makeOrigin(t);
+
+  store.repo.bind({ itemId: task.id, remote: source });
+  const before = await store.repo.checkout({ itemId: task.id });
+  assert.equal(before.state, "ready");
+  const clone = store.repo.getRemote(source).git_dir;
+  const head = git(["--git-dir", clone, "rev-parse", `refs/heads/winch/${task.id}`]).trim();
+
+  // The local repository gets a remote after the task is already checked out.
+  git(["-C", source, "remote", "add", "origin", target]);
+  assert.deepEqual(store.repo.adoptable(source), { adoptable: true, from: source, to: target, url: target });
+  const [listed] = store.repo.list({ itemId: task.id });
+  assert.equal(listed.adoptable, true, "the list says the identity is about to move");
+  assert.equal(listed.adopt_to, target);
+  assert.equal(store.repo.remoteList().find((r) => r.id === source).adoptable, true);
+
+  const after = await store.repo.checkout({ itemId: task.id });
+  assert.equal(after.state, "ready");
+  assert.equal(after.remote_id, target, "the row names the repository, not the path that led to it");
+  assert.equal(after.path, before.path, "the worktree stays where the session is working");
+  assert.equal(store.repo.getRemote(source), null, "the old identity leaves no row behind");
+  assert.equal(store.repo.getRemote(target).git_dir, clone, "the clone is kept, not re-created");
+  assert.equal(git(["--git-dir", clone, "remote", "get-url", "origin"]).trim(), target, "the clone follows its source");
+  assert.equal(git(["--git-dir", clone, "rev-parse", `refs/heads/winch/${task.id}`]).trim(), head, "the task branch survives");
+  assert.equal(store.capability.read("repo", task.id).data.key, target);
+
+  const notes = store.db.prepare("SELECT note FROM item_events WHERE item_id=? AND kind='repo.adopted'").all(task.id).map((r) => r.note);
+  assert.deepEqual(notes, [`${source} -> ${target}`], "the ledger says the identity moved");
+
+  const rebound = store.repo.bind({ itemId: task.id, remote: target });
+  assert.equal(rebound.path, before.path, "a repeat bind keeps the adopted worktree where it is");
+  assert.equal(existsSync(before.path), true);
+});
+
+test("a source with two remotes is a fork question, not a guess", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const source = makeOrigin(t);
+  git(["-C", source, "remote", "add", "origin", makeOrigin(t)]);
+  git(["-C", source, "remote", "add", "upstream", makeOrigin(t)]);
+
+  store.repo.bind({ itemId: task.id, remote: source });
+  const row = await store.repo.checkout({ itemId: task.id });
+
+  assert.equal(row.state, "ready");
+  assert.equal(row.remote_id, source, "an ambiguous source keeps its path identity");
+  assert.equal(store.repo.adoptable(source).reason, "ambiguous");
+});
+
+test("a source that never learned a remote is left alone", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const source = makeOrigin(t);
+
+  store.repo.bind({ itemId: task.id, remote: source });
+  const row = await store.repo.checkout({ itemId: task.id });
+
+  assert.equal(row.remote_id, source);
+  assert.equal(store.repo.adoptable(source).reason, "no-origin");
+  assert.deepEqual(store.db.prepare("SELECT note FROM item_events WHERE kind='repo.adopted'").all(), []);
+});
+
+test("an identity that already has a row is not merged", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const source = makeOrigin(t);
+  const target = makeOrigin(t);
+  store.repo.remoteAdd({ remote: target });
+  git(["-C", source, "remote", "add", "origin", target]);
+
+  store.repo.bind({ itemId: task.id, remote: source });
+  const row = await store.repo.checkout({ itemId: task.id });
+
+  assert.equal(row.remote_id, source);
+  assert.equal(store.repo.adoptable(source).reason, "exists");
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM remotes").get().n, 2, "two clones of one repository are not silently merged");
+});
+
+test("the check reports an adoptable source without adopting it", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const source = makeOrigin(t);
+  const target = makeOrigin(t);
+  store.repo.bind({ itemId: task.id, remote: source });
+  await store.repo.checkout({ itemId: task.id });
+  git(["-C", source, "remote", "add", "origin", target]);
+
+  const check = store.repo.checkScope({ itemId: task.id });
+  assert.equal(check.failed, 0);
+  assert.equal(store.repo.getRemote(source) !== null, true, "a check is a read: the identity is untouched");
 });

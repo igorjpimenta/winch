@@ -94,6 +94,21 @@ the worktree starts from `origin/<base>`: with a heads-to-heads refspec and
 `--prune`, a fetch would delete the branch of every other task on the same
 remote. Local heads belong to tasks; only tracking refs belong to the network.
 
+## When the path learns a remote
+
+A repository bound by absolute path is the same repository once its source
+gains a network remote, and `checkout` treats it that way: it asks the source
+for `origin`, and when that is the only remote it rewrites the identity in
+place — the row's key, its url and the clone's `origin` — with every checkout
+following through `ON UPDATE CASCADE`. The clone, its objects and every
+worktree stay where they are, so an unpushed `winch/*` branch survives the
+change; a rebind to the new URL would remove the tree first.
+
+Nothing is adopted by a read: `show`, `list` and the wake only report
+`adoptable`. A source with `origin` and `upstream` is left alone — that is a
+fork question — and so is an identity that already has a row, because merging
+two clones silently would orphan one of them.
+
 ## What a repeat does
 
 Every verb is safe to run twice, which is what makes a retry a retry and not a
@@ -104,6 +119,7 @@ gamble:
 | `bind` with the same remote, base and branch | writes nothing and leaves `state` alone |
 | `bind` that moves a tree with uncommitted changes | refuses; `--force` discards |
 | `checkout` on a clean worktree | fetches the clone, leaves the tree and its commits alone |
+| `checkout` on a path remote whose source learned an origin | adopts the identity in place; the tree and its branches stay |
 | `checkout` on a worktree with uncommitted or untracked files | refuses; `--force` discards |
 | `checkout --force` | removes and recreates from `origin/<base>` |
 | `prune` on a clone holding unpushed `winch/*` branches | keeps it and says which branches |
@@ -132,8 +148,9 @@ one thing this capability cannot reconstruct.
 - **`winch repo show --item ID`** is the same read the wake uses: `remote`,
   `key`, `base`, `branch`, `path`, `state`, `since`, `exists`, `error`.
 - **`winch repo list [--item|--story|--epic ID] [--remote KEY]`** is the plural
-  read: per item, the disk truth (`exists`, `dirty`) and the remote's unpushed
-  branches.
+  read: per item, the disk truth (`exists`, `dirty`), the remote's unpushed
+  branches, and `adoptable`/`adopt_to` when a path remote is about to become
+  the network remote its source points at.
 
 `exists` is a stat of `<path>/.git`, which makes it the only live truth: an
 agent that creates the worktree itself needs no write, and the next read sees

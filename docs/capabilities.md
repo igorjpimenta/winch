@@ -107,6 +107,9 @@ flowchart LR
 - A capability may keep a table that is not a layer — `repo` owns `remotes`,
   shared by many items and outliving them. A layer is still one row per item;
   shared state lives beside it and is pruned by the capability's own verb.
+- A repository bound by path is adopted when its source gains a network
+  origin: the next `checkout` rewrites the row's identity in place — the clone
+  and every worktree stay, so no task loses a branch to the change.
 - Nothing about a layer is stored on `items`; it reaches the item read already
   derived.
 

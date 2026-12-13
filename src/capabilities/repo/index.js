@@ -116,11 +116,15 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   const { db, now, appendEvent, jsonIn } = core;
 
   // The worktree is keyed to the workspace that holds it, so every lookup by
-  // task goes through the directory row.
+  // task goes through the directory row. The clone path comes from its own row:
+  // it is written once and then moves only with the repository, never with the
+  // config that happened to be in force at creation time.
   function get(itemId) {
     return db.prepare(`
-      SELECT c.*, w.item_id AS item_id
-        FROM checkouts c JOIN workspaces w ON w.id = c.workspace_id
+      SELECT c.*, w.item_id AS item_id, r.git_dir AS git_dir
+        FROM checkouts c
+        JOIN workspaces w ON w.id = c.workspace_id
+        JOIN remotes r ON r.id = c.remote_id
        WHERE w.item_id = ?
     `).get(itemId) ?? null;
   }
@@ -128,6 +132,91 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   function getRemote(id) {
     return db.prepare("SELECT * FROM remotes WHERE id=?").get(id) ?? null;
   }
+
+  // A path remote whose source repository has learned a network remote is the
+  // same repository under a new name. Interrogating the source is the only way
+  // to find out: nothing in a bare clone records where its source came from.
+  function sourceOrigin(remote) {
+    if (!path.isAbsolute(remote.url)) return { ok: false, reason: "not-a-path" };
+    let names;
+    try {
+      names = execFileSync("git", ["-C", remote.url, "remote"], {
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 10_000,
+      }).toString().split("\n").map((line) => line.trim()).filter(Boolean);
+    } catch {
+      return { ok: false, reason: "unreadable" };
+    }
+    if (!names.includes("origin")) return { ok: false, reason: "no-origin" };
+    // origin plus upstream is a fork question, and a guess would silently point
+    // the task at the wrong repository.
+    if (names.length > 1) return { ok: false, reason: "ambiguous", remotes: names };
+    let url;
+    try {
+      url = execFileSync("git", ["-C", remote.url, "remote", "get-url", "origin"], {
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 10_000,
+      }).toString().trim();
+    } catch {
+      return { ok: false, reason: "unreadable" };
+    }
+    let key;
+    try {
+      key = canonicalRemote(url);
+    } catch {
+      return { ok: false, reason: "invalid" };
+    }
+    if (key === remote.id) return { ok: false, reason: "same" };
+    // An identity that already has a row is a second clone of the same
+    // repository: merging them would orphan whichever row loses.
+    if (getRemote(key)) return { ok: false, reason: "exists", key };
+    return { ok: true, key, url };
+  }
+
+  function adoptable(remoteId) {
+    const remote = getRemote(remoteId);
+    if (!remote) return { adoptable: false, reason: "missing" };
+    const found = sourceOrigin(remote);
+    if (!found.ok) return { adoptable: false, reason: found.reason, remotes: found.remotes };
+    return { adoptable: true, from: remote.id, to: found.key, url: redactRemote(found.url) };
+  }
+
+  // The clone is kept, not re-cloned: its objects, its refs and every worktree
+  // stay valid, so an unpushed `winch/*` branch survives the identity change —
+  // which a rebind to the new URL could not promise.
+  function adopt(remoteId, at) {
+    const remote = getRemote(remoteId);
+    if (!remote) return { adopted: false, reason: "missing" };
+    const found = sourceOrigin(remote);
+    if (!found.ok) return { adopted: false, reason: found.reason };
+    try {
+      execFileSync("git", ["--git-dir", remote.git_dir, "remote", "set-url", "origin", found.url], {
+        stdio: "ignore",
+        timeout: 10_000,
+      });
+    } catch (err) {
+      return { adopted: false, reason: "clone", error: String(err?.message ?? err) };
+    }
+    db.prepare("UPDATE remotes SET id=?, url=?, updated_at=? WHERE id=?").run(found.key, found.url, at, remoteId);
+    const items = db.prepare(`
+      SELECT w.item_id AS id FROM checkouts c JOIN workspaces w ON w.id = c.workspace_id WHERE c.remote_id = ?
+    `).all(found.key).map((row) => row.id);
+    for (const itemId of items) {
+      const item = db.prepare("SELECT status FROM item_state WHERE item_id=?").get(itemId);
+      if (!item) continue;
+      appendEvent({
+        itemId,
+        fromStatus: item.status,
+        toStatus: item.status,
+        kind: "repo.adopted",
+        actor: "system",
+        note: `${remoteId} -> ${found.key}`,
+        at,
+      });
+    }
+    return { adopted: true, from: remoteId, to: found.key, url: redactRemote(found.url), items: items.length };
+  }
+
 
   function enabled(name) {
     const row = db.prepare("SELECT enabled FROM capabilities WHERE name=?").get(name);
@@ -277,7 +366,6 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     const start = normalizeBase(base);
     const branchName = normalizeBranch(branch ?? `winch/${itemId}`);
     const ws = owningWorkspace(itemId);
-    const target = worktreePathFor(ws.path, key);
 
     const existingRemote = getRemote(key);
     if (existingRemote) {
@@ -294,6 +382,10 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     }
 
     const existing = get(itemId);
+    // The stored path is where the tree is; it is only re-derived when the
+    // repository itself changes. Adoption rewrites the key without moving the
+    // tree, so a repeat bind must not treat that path as stale.
+    const target = existing && existing.remote_id === key ? existing.path : worktreePathFor(ws.path, key);
     if (existing) {
       const unchanged = existing.remote_id === key && existing.path === target
         && existing.branch === branchName && existing.base === start;
@@ -305,8 +397,9 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       if (treeState(existing.path) === "valid" && treeDirty(existing.path) && !force) {
         throw new Error(`repo: ${itemId} has uncommitted changes in ${existing.path} — commit them, or re-run with --force to discard`);
       }
-      if (existing.path !== target || existing.remote_id !== key) {
-        try { execFileSync("git", ["--git-dir", gitDirFor(existing.remote_id), "worktree", "remove", "--force", existing.path], { stdio: "ignore" }); } catch {}
+      if (existing.remote_id !== key) {
+        const previous = getRemote(existing.remote_id);
+        try { execFileSync("git", ["--git-dir", previous?.git_dir ?? gitDirFor(existing.remote_id), "worktree", "remove", "--force", existing.path], { stdio: "ignore" }); } catch {}
         rmSync(existing.path, { recursive: true, force: true });
       }
       db.prepare(`
@@ -430,7 +523,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   }
 
   async function checkout({ itemId, force = false, timeoutMs = CHECKOUT_TIMEOUT_MS, at = now() } = {}) {
-    const row = get(itemId);
+    let row = get(itemId);
     if (!row) throw new Error(`repo: nothing bound for ${itemId} — bind first`);
     if (!enabled("repo")) throw new Error("repo: capability is off");
 
@@ -441,6 +534,12 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     if (state === "valid" && !force && treeDirty(row.path)) {
       throw new Error(`repo: ${itemId} has uncommitted changes in ${row.path} — commit them, or re-run with --force to discard`);
     }
+
+    // A path remote is adopted when its source learned a network remote. This
+    // is the operator verb, so the identity change happens here and not in a
+    // read: a refusal above leaves the row exactly as it was.
+    const adoption = adopt(row.remote_id, at);
+    if (adoption.adopted) row = get(itemId);
 
     const fail = (err, remoteToo) => {
       const message = String(err?.stderr || err?.message || err).trim().split("\n")[0].slice(0, 300);
@@ -461,7 +560,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     }
     try {
       await addWorktree({
-        gitDir: gitDirFor(row.remote_id),
+        gitDir: row.git_dir,
         target: row.path,
         branch: row.branch,
         base: row.base,
@@ -530,9 +629,9 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
     // Unregister before deleting: a worktree removed by `rm` leaves an entry
     // in the shared clone that `prune` would have to sweep later.
-    try { execFileSync("git", ["--git-dir", gitDirFor(row.remote_id), "worktree", "remove", "--force", row.path], { stdio: "ignore", env }); } catch {}
+    try { execFileSync("git", ["--git-dir", row.git_dir, "worktree", "remove", "--force", row.path], { stdio: "ignore", env }); } catch {}
     rmSync(row.path, { recursive: true, force: true });
-    try { execFileSync("git", ["--git-dir", gitDirFor(row.remote_id), "worktree", "prune"], { stdio: "ignore", env }); } catch {}
+    try { execFileSync("git", ["--git-dir", row.git_dir, "worktree", "prune"], { stdio: "ignore", env }); } catch {}
     db.prepare("DELETE FROM checkouts WHERE id=?").run(row.id);
     const item = db.prepare("SELECT status FROM item_state WHERE item_id=?").get(itemId);
     if (item) {
@@ -617,6 +716,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       last_fetch_at: row.last_fetch_at ?? null,
       checkouts: row.checkouts,
       unpushed: unpushedBranches(row.git_dir),
+      adoptable: adoptable(row.id).adoptable === true,
     }));
   }
 
@@ -625,15 +725,17 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   function list({ itemId, storyId, epicId, remote } = {}) {
     const scoped = (itemId || storyId || epicId) ? new Set(taskIds({ itemId, storyId, epicId })) : null;
     const rows = db.prepare(`
-      SELECT c.*, w.item_id AS item_id, r.url AS remote_url
+      SELECT c.*, w.item_id AS item_id, r.url AS remote_url, r.git_dir AS git_dir
         FROM checkouts c
         JOIN workspaces w ON w.id = c.workspace_id
         JOIN remotes r ON r.id = c.remote_id
        ORDER BY w.item_id
     `).all().filter((row) => (!scoped || scoped.has(row.item_id)) && (!remote || row.remote_id === remote));
     const unpushed = new Map();
+    const adopt = new Map();
     return rows.map((row) => {
-      if (!unpushed.has(row.remote_id)) unpushed.set(row.remote_id, unpushedBranches(gitDirFor(row.remote_id)));
+      if (!unpushed.has(row.remote_id)) unpushed.set(row.remote_id, unpushedBranches(row.git_dir));
+      if (!adopt.has(row.remote_id)) adopt.set(row.remote_id, adoptable(row.remote_id));
       const state = treeState(row.path);
       return {
         item_id: row.item_id,
@@ -647,12 +749,14 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
         exists: state === "valid",
         dirty: state === "valid" ? treeDirty(row.path) : false,
         remote_unpushed: unpushed.get(row.remote_id),
+        adoptable: adopt.get(row.remote_id).adoptable === true,
+        adopt_to: adopt.get(row.remote_id).adoptable ? adopt.get(row.remote_id).to : null,
       };
     });
   }
 
   return {
-    get, getRemote, bind, bindScope, ensure, provision, read, list,
+    get, getRemote, adoptable, bind, bindScope, ensure, provision, read, list,
     checkout, checkoutScope, checkScope, remoteAdd, remoteList,
     drain, promote, drop, closedActive, prune, validate, repoRoot,
   };

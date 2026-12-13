@@ -10,7 +10,7 @@ CREATE TABLE `checkouts` (
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON UPDATE no action ON DELETE cascade,
-	FOREIGN KEY (`remote_id`) REFERENCES `remotes`(`id`) ON UPDATE no action ON DELETE restrict,
+	FOREIGN KEY (`remote_id`) REFERENCES `remotes`(`id`) ON UPDATE cascade ON DELETE restrict,
 	CONSTRAINT "checkouts_state" CHECK("checkouts"."state" IN ('bound', 'ready', 'failed'))
 );
 --> statement-breakpoint

@@ -101,7 +101,7 @@ export const remotes = sqliteTable("remotes", {
 export const checkouts = sqliteTable("checkouts", {
   id: text("id").primaryKey(),
   workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
-  remoteId: text("remote_id").notNull().references(() => remotes.id, { onDelete: "restrict" }),
+  remoteId: text("remote_id").notNull().references(() => remotes.id, { onDelete: "restrict", onUpdate: "cascade" }),
   path: text("path").notNull(),
   branch: text("branch").notNull(),
   base: text("base").notNull(),
