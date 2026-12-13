@@ -689,18 +689,25 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     return { pruned, kept, dryRun };
   }
 
+  // `state` is what the last clone or fetch did; it is never rewritten when the
+  // bare clone disappears under it, so a read has to stat the directory.
+  function cloneExists(gitDir) {
+    return existsSync(path.join(gitDir, "HEAD"));
+  }
+
   function remoteAdd({ remote, at = now() } = {}) {
     const { url, key } = resolveRemote(remote);
     const existing = getRepo(key);
     if (existing) {
       if (existing.url !== url) db.prepare("UPDATE repos SET url=?, updated_at=? WHERE id=?").run(url, at, key);
-      return getRepo(key);
+      const row = getRepo(key);
+      return { ...row, exists: cloneExists(row.git_dir) };
     }
     db.prepare(`
       INSERT INTO repos(id, url, git_dir, state, error, last_fetch_at, created_at, updated_at)
       VALUES (?, ?, ?, 'bound', NULL, NULL, ?, ?)
     `).run(key, url, gitDirFor(key), at, at);
-    return getRepo(key);
+    return { ...getRepo(key), exists: cloneExists(gitDirFor(key)) };
   }
 
   function remoteList() {
@@ -712,6 +719,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       url: redactRemote(row.url),
       git_dir: row.git_dir,
       state: row.state,
+      exists: cloneExists(row.git_dir),
       since: row.updated_at,
       last_fetch_at: row.last_fetch_at ?? null,
       checkouts: row.checkouts,

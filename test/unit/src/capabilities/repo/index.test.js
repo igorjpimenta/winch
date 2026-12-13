@@ -517,3 +517,34 @@ test("the check reports an adoptable source without adopting it", async (t) => {
   assert.equal(check.failed, 0);
   assert.equal(store.repo.getRepo(source) !== null, true, "a check is a read: the identity is untouched");
 });
+
+test("a repo read says whether the clone is still on disk", async (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  store.repo.bind({ itemId: task.id, remote: makeOrigin(t) });
+  const row = await store.repo.checkout({ itemId: task.id });
+
+  const [before] = store.repo.remoteList();
+  assert.equal(before.state, "ready");
+  assert.equal(before.exists, true);
+
+  // The directory goes away without winch being told: `state` keeps saying what
+  // the last fetch did, so the read has to be the one that notices.
+  rmSync(store.repo.getRepo(row.repo_id).git_dir, { recursive: true, force: true });
+  const [after] = store.repo.remoteList();
+  assert.equal(after.state, "ready", "state is the last fetch, not the disk");
+  assert.equal(after.exists, false, "exists is the live truth");
+  assert.deepEqual(after.unpushed, [], "a missing clone reports no branches, not an error");
+
+  const again = await store.repo.checkout({ itemId: task.id });
+  assert.equal(again.state, "ready", "the next checkout re-clones from nothing");
+  assert.equal(store.repo.remoteList()[0].exists, true);
+});
+
+test("a repo that was recorded but never fetched says so", (t) => {
+  const store = makeStore(t);
+  const row = store.repo.remoteAdd({ remote: "/tmp/winch-never-cloned" });
+
+  assert.equal(row.state, "bound");
+  assert.equal(row.exists, false, "no clone on disk yet");
+});

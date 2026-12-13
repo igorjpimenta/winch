@@ -19,6 +19,10 @@ Two tables, because a repository outlives the task that first used it:
 | `error` | the first line of git's stderr when `state` is `failed` |
 | `last_fetch_at` | when the clone last reached the host |
 
+`exists` is not a column: every read that returns a repo stats `<git_dir>/HEAD`.
+A clone deleted out of band therefore shows `state: ready, exists: false`, and
+the next `checkout` clones it again instead of trusting the row.
+
 | `repo_checkouts` (the layer) | meaning |
 |---|---|
 | `id` | the row's own id; nothing joins on it |
@@ -131,8 +135,8 @@ one thing this capability cannot reconstruct.
 ## Bind, checkout, read
 
 - **`winch repo remote add --remote URL`** records a remote before any task
-  exists; `repo remote list` shows the clones, their checkouts and any branch
-  the network has not seen.
+  exists; `repo remote list` shows the clones, whether each is still on disk
+  (`exists`), their checkouts and any branch the network has not seen.
 - **`winch repo bind --item ID --remote URL|KEY [--base B] [--branch N]`**
   writes both rows and never clones, so it cannot fail on the network or a
   credential prompt. `--remote` takes a URL or a key `remote add` recorded, and
