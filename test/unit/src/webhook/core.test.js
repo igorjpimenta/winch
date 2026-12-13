@@ -356,7 +356,10 @@ test("the capability route reads the layer without provisioning it", async () =>
   assert.deepEqual(await res.json(), {
     name: "workspace",
     itemId: task.id,
+    declared: false,
+    applies: true,
     enabled: true,
+    satisfied: false,
     data: { state: null, path: null, since: null, exists: false },
   });
   assert.equal(store.workspace.get(task.id), null, "the route creates no row");

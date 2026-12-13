@@ -33,7 +33,10 @@ export const TOOL_DEFS = [
         "Assigning moves a backlog item to ready; clearing it returns the item to backlog. " +
         "A task assignee claims and delivers it. A story assignee breaks it down first: it reads the story and appends the tasks with " +
         "`backlog_append`, unassigned, so the planner can route them — use story assignment when the breakdown is not known at plan time. " +
-        "Refuses to reassign a task already in progress by someone else. Passing `agent: null` or \"\" clears it. " +
+        "Refuses to reassign a task already in progress by someone else. " +
+        "Refuses to make a task ready while a capability it declares is not set up (off, missing its own requirement, or unbound); " +
+        "the error names the declaration and the verb that satisfies it. " +
+        "Passing `agent: null` or \"\" clears it. " +
         "The reserved agent `human` assigns human work with the reserved harness `human_in_the_loop`. " +
         "Optional `tags` replaces the item's tags. " +
         "A successful result may carry `warning.code: \"no_route\"` when no enabled dispatch subscription matches the harness — the row is ready but will not wake until a receiver is registered.",
@@ -93,6 +96,10 @@ export const TOOL_DEFS = [
         "worker receives only a task id and reads the record itself. Tasks land `backlog`; assigning one moves it to `ready`. Use " +
         "`backlog_assign`. `dependsOn` references other tasks in the same plan by key (default `s<story>t<task>`, zero-based) " +
         "and may only point backward, so the plan is acyclic by construction. All-or-nothing: an invalid key rolls back the plan. " +
+        "A story or task may declare `capabilities` — what the work needs from the deployment, such as a git worktree when the " +
+        "`repo` capability is on. Names are deployment-specific; list them with `backlog_capability_list`. A declaration is a " +
+        "requirement, not an allocation: nothing is cloned at plan time, and assigning a task whose declared capability is not " +
+        "set up is refused. " +
         "A successful result may carry `warning.code: \"no_route\"` when no dispatch subscription is registered at all — nothing can wake until a receiver is.",
       inputSchema: {
         type: "object",
@@ -125,6 +132,11 @@ export const TOOL_DEFS = [
                 acceptance: { type: "string", description: "Verifiable acceptance criteria; every worker on this story sees it." },
                 priority: { type: "integer" },
                 tags: { type: "array", items: { type: "string" }, description: "Default tags for the story's tasks." },
+                capabilities: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "Capabilities every task in this story needs; a task may override. Names are deployment-specific — list them with `backlog_capability_list`. The declaration is enforced at assignment: winch refuses to make a task ready until its declared capabilities are set up.",
+                },
                 tasks: {
                   type: "array",
                   minItems: 1,
@@ -139,6 +151,11 @@ export const TOOL_DEFS = [
                       executionKind: { type: "string", enum: ["pipeclaw", "subagent", "cli", "gate", "manual"] },
                       executionArgs: { type: "object", description: "Structured args the worker's harness understands." },
                       tags: { type: "array", items: { type: "string" }, description: "Tags the work truly needs." },
+                      capabilities: {
+                        type: "array",
+                        items: { type: "string" },
+                        description: "Capabilities this task needs; inherits the story's list when omitted. Example: `repo` when the work edits a git repository — the worker then starts inside a worktree instead of an empty workspace.",
+                      },
                       dependsOn: { type: "array", items: { type: "string" }, description: "Keys of earlier tasks in this plan that must finish first." },
                     },
                   },
@@ -155,7 +172,8 @@ export const TOOL_DEFS = [
         "Append to an existing plan: add stories to an epic, and/or tasks to a story, after work has started. Use it for a gap a worker " +
         "found, a follow-up from review, or a story split discovered late. Both kinds are written with the same self-sufficient record a " +
         "planned item carries; tasks land `backlog` unless `assigned` is given (then `ready`), and a `task.appended` row is written so a dispatcher can " +
-        "route them. `dependsOn` accepts a key from this call or an existing item id. All-or-nothing.",
+        "route them. `dependsOn` accepts a key from this call or an existing item id. A task or story may declare `capabilities`; a task appended " +
+        "without one inherits its story's declarations. All-or-nothing.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -175,6 +193,11 @@ export const TOOL_DEFS = [
                 acceptance: { type: "string", description: "Verifiable criteria; every worker on the story reads them." },
                 priority: { type: "integer" },
                 tags: { type: "array", items: { type: "string" } },
+                capabilities: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "Capabilities this story's tasks need; a task may override. List valid names with `backlog_capability_list`.",
+                },
                 tasks: {
                   type: "array",
                   minItems: 1,
@@ -189,6 +212,7 @@ export const TOOL_DEFS = [
                       executionKind: { type: "string", enum: ["pipeclaw", "subagent", "cli", "gate", "manual"] },
                       executionArgs: { type: "object" },
                       tags: { type: "array", items: { type: "string" } },
+                      capabilities: { type: "array", items: { type: "string" }, description: "Inherits the story's list when omitted." },
                       assigned: { type: "string", description: "Leave empty so the planner routes it." },
                       dependsOn: { type: "array", items: { type: "string" } },
                     },
@@ -212,6 +236,7 @@ export const TOOL_DEFS = [
                 executionKind: { type: "string", enum: ["pipeclaw", "subagent", "cli", "gate", "manual"] },
                 executionArgs: { type: "object" },
                 tags: { type: "array", items: { type: "string" } },
+                capabilities: { type: "array", items: { type: "string" }, description: "Capabilities this task needs; inherits the story's declarations when omitted." },
                 assigned: { type: "string", description: "Leave empty so the planner routes it." },
                 dependsOn: { type: "array", items: { type: "string" } },
               },
@@ -371,9 +396,10 @@ export const TOOL_DEFS = [
     {
       name: "backlog_capability_list",
       description:
-        "List the capabilities this deployment implements and whether each is on. Names and toggles only: capability settings are " +
-        "operator state and are not exposed here. A capability that is off is still listed, so a caller can tell 'turned off' " +
-        "from 'does not exist'.",
+        "List the capabilities this deployment implements and whether each is on. Each row also says what the capability adds " +
+        "(`summary`), which item kinds accept it (`appliesTo`), and how a declaration is satisfied (`satisfiedBy`) — this is the " +
+        "list to declare from when planning. Settings stay operator state and are not exposed here. A capability that is off is " +
+        "still listed, so a caller can tell 'turned off' from 'does not exist'.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -383,11 +409,13 @@ export const TOOL_DEFS = [
     {
       name: "backlog_capability_read",
       description:
-        "Read one capability for one item: whether the capability applies to the item and is enabled on this deployment, plus " +
+        "Read one capability for one item: whether the item declares it (`declared`), whether it applies and is enabled on this " +
+        "deployment, whether a live row satisfies it (`satisfied`), why not (`unmet`: off, requires, unbound, unknown), plus " +
         "the capability's own data block (workspace: state, path, since and whether the directory currently exists; repo: " +
-        "remote, branch, path, state and whether the worktree currently exists). Unknown capability name or item id answers " +
-        "not_found. The wake payload names capabilities only, so this is how a receiver learns their data. Read-only: it " +
-        "never creates a directory, a row, or a worktree.",
+        "remote, branch, path, state and whether the worktree currently exists). Declaring a capability and satisfying it are " +
+        "different facts: a declared repo with no checkout reads `declared: true, satisfied: false, unmet: \"unbound\"`. " +
+        "Unknown capability name or item id answers not_found. The wake payload names capabilities only, so this is how a " +
+        "receiver learns their data. Read-only: it never creates a directory, a row, or a worktree.",
       inputSchema: {
         type: "object",
         additionalProperties: false,

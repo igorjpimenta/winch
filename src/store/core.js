@@ -10,7 +10,7 @@ import {
   EXECUTION_KINDS,
   ITEM_KINDS,
 } from "../schema.js";
-import { capabilityNamesFor } from "../capabilities/index.js";
+import { capabilityNamesFor, declaredCapabilities, unmetCapabilities } from "../capabilities/index.js";
 
 export const MAX_ATTEMPTS = 3;
 
@@ -77,6 +77,10 @@ export function createCore({ db, cfg }) {
       execution_args: jsonIn(r.execution_args) ?? {},
       tags,
       capabilities: capabilityNamesFor(db, r),
+      // Declared is intent, live is the row, missing is why a ready task would
+      // start in the wrong place.
+      capabilities_declared: declaredCapabilities(db, r.id),
+      capabilities_missing: unmetCapabilities(db, r),
       assigned: r.assignee_agent ?? null,
       attempt_count: count,
       claimed_at: live?.claimed_at ?? null,

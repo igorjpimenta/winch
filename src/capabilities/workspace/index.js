@@ -1,7 +1,14 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
-export const meta = { name: "workspace", kinds: ["task"], layer: "workspaces", liveStates: ["active", "draining"] };
+export const meta = {
+  name: "workspace",
+  kinds: ["task"],
+  layer: "workspaces",
+  liveStates: ["active", "draining"],
+  summary: "a directory of its own, created with the task and kept until it closes",
+  satisfiedBy: "created with the task; nothing to run",
+};
 
 const CONFIG_KEYS = ["root", "retentionMs"];
 

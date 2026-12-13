@@ -50,8 +50,10 @@ Each capability is a folder under `src/capabilities/` — `index.js` for the
 code, `README.md` for its mechanics — and declares:
 
 - `meta` — its name, the item kinds it applies to, the layer table if it has
-  one, its `liveStates` (the layer rows still worth announcing) and its
-  `requires`;
+  one, its `liveStates` (the layer rows still worth announcing), its `requires`,
+  plus `summary` and `satisfiedBy` — the one-line promise a planner reads and the
+  verb that keeps it — and `satisfiedStates` when a row can be announced without
+  being satisfied (a failed checkout is live, not usable);
 - `validate(config)` — refuses settings the capability cannot honor, called
   before the row is written;
 - its layer API when it has one (`create`, `ensure`, `provision`, `read`,
@@ -105,14 +107,39 @@ flowchart LR
 
 ## Item contract
 
-Every item read carries both:
+Every item read carries all four:
 
 - `tags` — the requirements recorded in `item_tags`; independent of any
   capability.
 - `capabilities` — the enabled registry names that apply to the item's kind,
   plus any live layer. A draining layer stays listed so a resumed session keeps
-  what it already has; a name no module implements is never listed. Neither is
-  a column on `items`.
+  what it already has; a name no module implements is never listed. None of
+  these is a column on `items`.
+- `capabilities_declared` — what the record says the work needs, from
+  `item_capabilities`.
+- `capabilities_missing` — declarations with no satisfied layer, each with a
+  `reason`: `off` (the toggle), `requires` (a dependency is off), `unbound`
+  (the capability's own verb has not run) or `unknown` (no module by that name).
+
+## Declaring a need
+
+A plan says what the work needs, not only what it touches: a story or task
+takes `capabilities` in `backlog_plan` and `backlog_append`, written to
+`item_capabilities`. A story's list is the default for its tasks, exactly like
+tags.
+
+Declaring is not allocating. Nothing is created at plan time — no directory, no
+clone, no worktree; the capability's own verb satisfies the row later.
+Readiness is the gate: `backlog_assign` refuses to move a task to `ready` while
+a declared capability is `off`, missing a `requires`, or `unbound`, and the
+error names the capability and its `satisfiedBy` verb. A plan that declares a
+capability this deployment cannot serve still lands, with
+`warning.code: "capability_unmet"`; an unknown name is refused before anything
+is written.
+
+`backlog_capability_list` is the list to declare from: each row carries
+`summary` (what the capability adds), `appliesTo` (which kinds accept it) and
+`satisfiedBy` (how a declaration is met).
 
 ## Reading a capability
 
@@ -125,13 +152,16 @@ with either surface and lists the registry with either of the other two:
 - `backlog_capability_list()`
 - `GET /capabilities`
 
-The read returns the item's half in `data`, shaped by the capability itself:
+The read returns the item's half in `data`, plus whether the item declares the
+capability and whether a layer satisfies it:
 
 ```json
-{ "name": "<capability>", "itemId": "TASK-…", "enabled": true, "data": { "…": "…" } }
+{ "name": "<capability>", "itemId": "TASK-…", "declared": false, "applies": true,
+  "enabled": true, "satisfied": true, "data": { "…": "…" } }
 ```
 
-`workspace` reports `state`, `path`, `since` and `exists`; its
+`unmet` appears only when the capability is declared and not satisfied, naming
+the reason. `workspace` reports `state`, `path`, `since` and `exists`; its
 [README](../src/capabilities/workspace/README.md) has the concrete example.
 
 ```mermaid
@@ -153,6 +183,7 @@ capability names answer `not_found`, the same way an unknown item does. All
 reads are side-effect free: a read never creates a directory or a row, so
 polling one can never provision.
 
-The list surfaces return names and toggles only — `[{ "name": "workspace",
-"enabled": true }]`. Settings are operator state and are not exposed over MCP
-or HTTP.
+The list surfaces return what the capability is for as well as its toggle —
+`[{ "name": "workspace", "enabled": true, "appliesTo": ["task"], "summary":
+"…", "satisfiedBy": "…" }]`. Settings remain operator state and are not exposed
+over MCP or HTTP.

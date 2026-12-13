@@ -79,7 +79,10 @@ test("read reports the toggle and a layerless item without provisioning it", (t)
   assert.deepEqual(store.capability.read("workspace", task.id), {
     name: "workspace",
     itemId: task.id,
+    declared: false,
+    applies: true,
     enabled: true,
+    satisfied: false,
     data: { state: null, path: null, since: null, exists: false },
   });
   assert.equal(store.workspace.get(task.id), null, "a read creates no row");
@@ -100,7 +103,10 @@ test("read applies the capability's kinds: a story is never offered workspace", 
   assert.deepEqual(store.capability.read("workspace", story.id), {
     name: "workspace",
     itemId: story.id,
+    declared: false,
+    applies: false,
     enabled: false,
+    satisfied: false,
     data: {},
   });
 });

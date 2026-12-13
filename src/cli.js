@@ -64,7 +64,7 @@ const USAGE = `usage: winch <command>
   webhook revoke [--topic T] --id I       remove a webhook subscription
   webhook test [--topic T] [--harness H] [--id I]
                                            POST a ping to webhook subscriptions
-  capability list                          list capability toggles and settings
+  capability list                          list capabilities: what each adds, its toggle, and how a declaration is satisfied
   capability set <name> [--enabled|--disabled] [--config JSON|PATH]
                                            toggle a capability or replace its settings
   capability provision <name> --item ID    create a layer the item is missing
@@ -523,7 +523,19 @@ export async function runCli(argv) {
 
     case "capability": {
       const [sub, name, ...subRest] = rest;
-      const view = (r) => ({ name: r.name, enabled: r.enabled, known: r.known, config: r.config, updated_at: r.updated_at });
+      const view = (r) => {
+        const meta = CAPABILITIES[r.name]?.meta ?? {};
+        return {
+          name: r.name,
+          enabled: r.enabled,
+          known: r.known,
+          appliesTo: meta.kinds ?? [],
+          summary: meta.summary ?? null,
+          satisfiedBy: meta.satisfiedBy ?? null,
+          config: r.config,
+          updated_at: r.updated_at,
+        };
+      };
       if (sub === "list") {
         const store = openStore();
         try {

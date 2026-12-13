@@ -14,7 +14,13 @@ export const meta = {
   layer: "checkouts",
   requires: ["workspace"],
   liveStates: ["bound", "ready", "failed"],
+  // A worktree exists only after checkout succeeded; `bound` is a registered
+  // remote and branch with no directory yet, and `failed` is the attempt that
+  // did not finish.
+  satisfiedStates: ["ready"],
   lazy: true,
+  summary: "a git worktree of a shared remote, on a branch of its own",
+  satisfiedBy: "bind a remote (winch repo bind) and check it out (winch repo checkout)",
 };
 
 const DEFAULT_BASE = "main";

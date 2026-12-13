@@ -143,6 +143,20 @@ export const itemTags = sqliteTable("item_tags", {
   index("idx_tags_tag").on(table.tag),
 ]);
 
+// A requirement the record declares, not an allocation: the row exists from
+// plan time, and whether the deployment can satisfy it is a separate fact
+// (`capabilities_missing` on the item view). Nothing here creates a directory
+// or a worktree.
+export const itemCapabilities = sqliteTable("item_capabilities", {
+  itemId: text("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  source: text("source"),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.itemId, table.name] }),
+  index("idx_item_capabilities_name").on(table.name),
+]);
+
 export const capabilities = sqliteTable("capabilities", {
   name: text("name").primaryKey(),
   enabled: integer("enabled").notNull().default(1),

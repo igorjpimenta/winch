@@ -61,6 +61,26 @@ the retry, then the cleanup.
 | know the remote resolves before an agent does | operator | `check` (network, explicitly) |
 | where is everyone | operator | `list` |
 
+## Declaring it on a task
+
+A planner does not bind; it declares. `backlog_plan` (and `backlog_append`)
+accept `capabilities: ["repo"]` on a story — where it defaults onto the story's
+tasks — or on a single task. The row lands in `item_capabilities` and nothing
+else happens: no clone, no fetch, no worktree, no network. Declaring twice is a
+no-op.
+
+Readiness is where the declaration is enforced. `backlog_assign` refuses to
+move the task to `ready` while `repo` is `off`, while `workspace` is off (its
+`requires`), or while the checkout is not `ready`; the error names the task's
+declaration and this capability's `satisfiedBy` — bind a remote, then check it
+out. A task born `ready` (append with `assigned`) is refused the same way,
+before the write commits, so no path produces a ready task with no worktree.
+
+"What can I declare" is answered by data, not prose: `backlog_capability_list`
+returns `summary`, `appliesTo` and `satisfiedBy` for each capability, and
+`backlog_capability_read` on a declared, unbound task answers `declared: true,
+satisfied: false, unmet: "unbound"`.
+
 ## One clone, many worktrees
 
 `repo checkout` ensures the shared clone exists (`git clone --bare`), fetches

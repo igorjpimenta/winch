@@ -2,7 +2,9 @@
 // known capability's missing row reading as on.
 
 import { jsonIn, jsonOut } from "./core.js";
-import { requiresMet } from "../capabilities/index.js";
+import {
+  requiresMet, isSatisfied, declaredCapabilities, unmetCapabilities,
+} from "../capabilities/index.js";
 
 export function createCapabilityApi({ core, capabilities = {} }) {
   const { db, now } = core;
@@ -96,15 +98,28 @@ export function createCapabilityApi({ core, capabilities = {} }) {
   function read(name, itemId) {
     const capability = capabilities[name];
     if (!capability) return null;
-    const item = db.prepare("SELECT kind FROM items WHERE id=?").get(itemId);
+    const item = db.prepare("SELECT id, kind FROM items WHERE id=?").get(itemId);
     if (!item) return null;
     const applies = !capability.meta.kinds || capability.meta.kinds.includes(item.kind);
+    const declared = declaredCapabilities(db, itemId).includes(String(name));
+    const missing = unmetCapabilities(db, item).find((m) => m.name === String(name)) ?? null;
     return {
       name: String(name),
       itemId,
+      declared,
+      applies,
       enabled: applies ? enabled(name) : false,
+      satisfied: applies && isSatisfied(db, String(name), itemId),
+      ...(missing ? { unmet: missing.reason } : {}),
       data: applies ? (capability.read(itemId) ?? {}) : {},
     };
+  }
+
+  // The declaration rows are written by the item store, inside the same
+  // transaction as the item; this is the read side the assign gate uses.
+  function unmet(itemId) {
+    const item = db.prepare("SELECT id, kind FROM items WHERE id=?").get(itemId);
+    return unmetCapabilities(db, item ?? null);
   }
 
   function provision(name, itemId) {
@@ -120,5 +135,5 @@ export function createCapabilityApi({ core, capabilities = {} }) {
     return capability.provision(itemId);
   }
 
-  return { get, enabled, names, set, list, read, provision };
+  return { get, enabled, names, set, list, read, unmet, provision };
 }

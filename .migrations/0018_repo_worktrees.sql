@@ -15,6 +15,16 @@ CREATE TABLE `checkouts` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `uq_checkouts_path` ON `checkouts` (`path`);--> statement-breakpoint
 CREATE INDEX `idx_checkouts_remote` ON `checkouts` (`remote_id`);--> statement-breakpoint
+CREATE TABLE `item_capabilities` (
+	`item_id` text NOT NULL,
+	`name` text NOT NULL,
+	`source` text,
+	`created_at` integer NOT NULL,
+	PRIMARY KEY(`item_id`, `name`),
+	FOREIGN KEY (`item_id`) REFERENCES `items`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE INDEX `idx_item_capabilities_name` ON `item_capabilities` (`name`);--> statement-breakpoint
 CREATE TABLE `remotes` (
 	`id` text PRIMARY KEY NOT NULL,
 	`url` text NOT NULL,

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "765c8480-b75b-4d39-af5d-a1e5a48118bc",
+  "id": "a75d540b-e2de-4e0c-aa3a-920a8718f901",
   "prevId": "a00e04e0-8373-4376-a751-cfc3faed3404",
   "tables": {
     "admission_attempts": {
@@ -858,6 +858,74 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "item_capabilities": {
+      "name": "item_capabilities",
+      "columns": {
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "idx_item_capabilities_name": {
+          "name": "idx_item_capabilities_name",
+          "columns": [
+            "name"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "item_capabilities_item_id_items_id_fk": {
+          "name": "item_capabilities_item_id_items_id_fk",
+          "tableFrom": "item_capabilities",
+          "tableTo": "items",
+          "columnsFrom": [
+            "item_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "item_capabilities_item_id_name_pk": {
+          "columns": [
+            "item_id",
+            "name"
+          ],
+          "name": "item_capabilities_item_id_name_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

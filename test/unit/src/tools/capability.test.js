@@ -9,17 +9,22 @@ afterEach(() => h.teardown());
 test("backlog_capability_list names what the deployment implements and whether it is on", async () => {
   const res = await h.call("backlog_capability_list", {}, ATLAS);
   assert.equal(res.details.status, "ok");
-  assert.deepEqual(JSON.parse(res.content[0].text), [{ name: "repo", enabled: true }, { name: "workspace", enabled: true }]);
+  const rows = JSON.parse(res.content[0].text);
+  assert.deepEqual(rows.map((r) => [r.name, r.enabled]), [["repo", true], ["workspace", true]]);
+  const repo = rows.find((r) => r.name === "repo");
+  assert.deepEqual(repo.appliesTo, ["task"]);
+  assert.match(repo.summary, /worktree/);
+  assert.match(repo.satisfiedBy, /repo checkout/);
 
   h.store.capability.set("workspace", { enabled: false });
   const off = await h.call("backlog_capability_list", {}, ATLAS);
-  assert.deepEqual(JSON.parse(off.content[0].text), [{ name: "repo", enabled: false }, { name: "workspace", enabled: false }]);
+  assert.deepEqual(JSON.parse(off.content[0].text).map((r) => [r.name, r.enabled]), [["repo", false], ["workspace", false]]);
 });
 
 test("backlog_capability_list hides a stale row for an unimplemented name", async () => {
   h.store.db.prepare("INSERT INTO capabilities(name, enabled, config_json, updated_at) VALUES ('ghost', 1, '{}', 1)").run();
   const res = await h.call("backlog_capability_list", {}, ATLAS);
-  assert.deepEqual(JSON.parse(res.content[0].text), [{ name: "repo", enabled: true }, { name: "workspace", enabled: true }]);
+  assert.deepEqual(JSON.parse(res.content[0].text).map((r) => r.name), ["repo", "workspace"]);
 });
 
 test("backlog_capability_read returns the capability's data block", async () => {
@@ -33,6 +38,19 @@ test("backlog_capability_read returns the capability's data block", async () => 
   assert.equal(body.data.state, "active");
   assert.equal(body.data.path, h.store.workspace.get(task.id).path);
   assert.equal(body.data.exists, true);
+});
+
+test("backlog_capability_read distinguishes a declaration from a satisfied layer", async () => {
+  const { story } = h.seedReadyTask();
+  const task = h.store.task.create({ storyId: story.id, title: "T-decl", capabilities: ["repo"] });
+
+  const res = await h.call("backlog_capability_read", { name: "repo", itemId: task.id }, ATLAS);
+  const body = JSON.parse(res.content[0].text);
+  assert.equal(body.declared, true);
+  assert.equal(body.applies, true);
+  assert.equal(body.enabled, true);
+  assert.equal(body.satisfied, false);
+  assert.equal(body.unmet, "unbound");
 });
 
 test("backlog_capability_read never provisions a missing layer", async () => {
