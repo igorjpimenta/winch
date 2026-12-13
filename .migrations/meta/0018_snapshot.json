@@ -630,141 +630,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "repo_checkouts": {
-      "name": "repo_checkouts",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "path": {
-          "name": "path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "branch": {
-          "name": "branch",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "base": {
-          "name": "base",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'bound'"
-        },
-        "error": {
-          "name": "error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "repo_id": {
-          "name": "repo_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "uq_repo_checkouts_workspace": {
-          "name": "uq_repo_checkouts_workspace",
-          "columns": [
-            "workspace_id"
-          ],
-          "isUnique": true
-        },
-        "uq_repo_checkouts_path": {
-          "name": "uq_repo_checkouts_path",
-          "columns": [
-            "path"
-          ],
-          "isUnique": true
-        },
-        "idx_repo_checkouts_repo": {
-          "name": "idx_repo_checkouts_repo",
-          "columns": [
-            "repo_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "repo_checkouts_workspace_id_workspaces_id_fk": {
-          "name": "repo_checkouts_workspace_id_workspaces_id_fk",
-          "tableFrom": "repo_checkouts",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "repo_checkouts_repo_id_repos_id_fk": {
-          "name": "repo_checkouts_repo_id_repos_id_fk",
-          "tableFrom": "repo_checkouts",
-          "tableTo": "repos",
-          "columnsFrom": [
-            "repo_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "repo_checkouts_state": {
-          "name": "repo_checkouts_state",
-          "value": "\"repo_checkouts\".\"state\" IN ('bound', 'ready', 'failed')"
-        }
-      }
-    },
     "dispatch_events": {
       "name": "dispatch_events",
       "columns": {
@@ -1572,6 +1437,141 @@
         }
       }
     },
+    "repo_checkouts": {
+      "name": "repo_checkouts",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "repo_id": {
+          "name": "repo_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "path": {
+          "name": "path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "branch": {
+          "name": "branch",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "base": {
+          "name": "base",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'bound'"
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "uq_repo_checkouts_workspace": {
+          "name": "uq_repo_checkouts_workspace",
+          "columns": [
+            "workspace_id"
+          ],
+          "isUnique": true
+        },
+        "uq_repo_checkouts_path": {
+          "name": "uq_repo_checkouts_path",
+          "columns": [
+            "path"
+          ],
+          "isUnique": true
+        },
+        "idx_repo_checkouts_repo": {
+          "name": "idx_repo_checkouts_repo",
+          "columns": [
+            "repo_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "repo_checkouts_workspace_id_workspaces_id_fk": {
+          "name": "repo_checkouts_workspace_id_workspaces_id_fk",
+          "tableFrom": "repo_checkouts",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "repo_checkouts_repo_id_repos_id_fk": {
+          "name": "repo_checkouts_repo_id_repos_id_fk",
+          "tableFrom": "repo_checkouts",
+          "tableTo": "repos",
+          "columnsFrom": [
+            "repo_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "repo_checkouts_state": {
+          "name": "repo_checkouts_state",
+          "value": "\"repo_checkouts\".\"state\" IN ('bound', 'ready', 'failed')"
+        }
+      }
+    },
     "repos": {
       "name": "repos",
       "columns": {
@@ -1634,8 +1634,8 @@
         }
       },
       "indexes": {
-        "uq_remotes_git_dir": {
-          "name": "uq_remotes_git_dir",
+        "uq_repos_git_dir": {
+          "name": "uq_repos_git_dir",
           "columns": [
             "git_dir"
           ],
@@ -1646,9 +1646,9 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {
-        "remotes_state": {
-          "name": "remotes_state",
-          "value": "\"remotes\".\"state\" IN ('bound', 'ready', 'failed')"
+        "repos_state": {
+          "name": "repos_state",
+          "value": "\"repos\".\"state\" IN ('bound', 'ready', 'failed')"
         }
       }
     },
