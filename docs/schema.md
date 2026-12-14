@@ -5,8 +5,8 @@ a temporary store opens (applying every migration) and the diagram is read back
 with `PRAGMA table_info`, `PRAGMA foreign_key_list`, `PRAGMA index_list` and
 the `sqlite_master` SQL text.
 
-**18 tables · 25 foreign keys · 45 indexes
-(12 unique, 5 partial) · 5 domains.**
+**21 tables · 28 foreign keys · 51 indexes
+(16 unique, 5 partial) · 5 domains.**
 The interactive version — click a table to pin its keys, filter by domain —
 is [the Pages build](https://igorjpimenta.github.io/winch/schema.html). Both it
 and this page are written by `node scripts/er-diagram.mjs`.
@@ -27,6 +27,7 @@ flowchart LR
   attempts -->|item_id| items
   dispatch_events -->|item_id| items
   dispatch_events -->|admission_id| admission_queue
+  item_capabilities -->|item_id| items
   item_edges -->|to_item_id| items
   item_edges -->|from_item_id| items
   item_events -->|session_id| work_sessions
@@ -35,6 +36,8 @@ flowchart LR
   item_state -->|item_id| items
   item_tags -->|item_id| items
   items -->|parent_id| items
+  repo_checkouts -->|repo_id| repos
+  repo_checkouts -->|workspace_id| workspaces
   resume_deliveries -->|item_id| items
   usage_events -->|attempt_id| attempts
   usage_events -->|session_id| work_sessions
@@ -51,6 +54,45 @@ arrow leaving the row that holds the column and pointing at the row it names.
 Each domain below repeats the graph around its own tables, listing only the key
 columns inside each box — the full column list is in the tables underneath.
 
+## The repo pair, by journey
+
+Two tables serve one capability: one row is the repository, the other is its
+assignment to a task's directory — and the verbs are what tells them apart.
+
+| verb | `repos` | `repo_checkouts` | network |
+|---|---|---|---|
+| `repo remote add` | write | — | no |
+| `repo bind` | write if new | write | no |
+| `repo checkout` | read, write on fetch | read, write | yes |
+| `repo show` · wake | read | read | no |
+| close sweep | — | delete | no |
+| `repo prune` | delete, when unreferenced | — | no |
+
+The asymmetry is the design: a task's worktree disappears when the task closes,
+but the clone it came from survives every task and is deleted only on purpose.
+The foreign key says the same thing — `repo_checkouts.workspace_id` cascades,
+`repo_checkouts.repo_id` restricts.
+
+## Adopting a path that learned a remote
+
+A repository bound by absolute path is the same repository once its source gains
+a network remote. The three possible triggers differ in *who* is allowed to
+write:
+
+| trigger | writes inside | verdict |
+|---|---|---|
+| on `checkout` | an operator verb that already touches the network | **shipped** — zero new commands, and the rewrite happens only when the source really learned a remote |
+| on a read (`show`, wake) | a write where the code promises none, plus a git subprocess per wake | rejected — `ensure()` and `drain()` both say a read never provisions |
+| on demand (`repo adopt`) | an explicit command | rejected — the row would say `adoptable` until someone runs it, and `origin`/`upstream` is a fork question |
+
+The rewrite is in place: the row's key, its url and the clone's `origin` move
+together while every worktree stays where it is, which is why an unpushed
+`winch/*` branch survives it. `repos.git_dir` is the stored truth instead of
+being recomputed from the key, and `repo_checkouts.repo_id` cascades on update,
+so the key can move under the worktree. A refusal — more than one source
+remote, no `origin`, an identity that already has a row — leaves the row
+exactly as it was.
+
 ## The tables
 
 Every column, in the order SQLite holds it.
@@ -62,11 +104,13 @@ flowchart TD
   items["items<br/>id pk<br/>parent_id fk → items.id"]
   item_state["item_state<br/>item_id pk, fk → items.id"]
   item_tags["item_tags<br/>item_id pk, fk → items.id<br/>tag pk2"]
+  item_capabilities["item_capabilities<br/>item_id pk, fk → items.id<br/>name pk2"]
   item_edges["item_edges<br/>from_item_id pk, fk → items.id<br/>to_item_id pk2, fk → items.id<br/>kind pk3"]
   item_events["item_events<br/>id pk<br/>item_id fk → items.id<br/>attempt_id fk → attempts.id<br/>session_id fk → work_sessions.id"]
   items -->|parent_id| items
   item_state -->|item_id| items
   item_tags -->|item_id| items
+  item_capabilities -->|item_id| items
   item_edges -->|to_item_id| items
   item_edges -->|from_item_id| items
   item_events -->|item_id| items
@@ -112,6 +156,15 @@ flowchart TD
 |---|---|---|---|---|
 | `item_id` | text | no |  | pk |
 | `tag` | text | no |  | pk 2 |
+| `source` | text | yes |  | — |
+| `created_at` | integer | no |  | — |
+
+#### `item_capabilities`
+
+| column | type | null | default | key |
+|---|---|---|---|---|
+| `item_id` | text | no |  | pk |
+| `name` | text | no |  | pk 2 |
 | `source` | text | yes |  | — |
 | `created_at` | integer | no |  | — |
 
@@ -230,7 +283,11 @@ flowchart TD
 ```mermaid
 flowchart TD
   capabilities["capabilities<br/>name pk"]
-  workspaces["workspaces<br/>item_id pk, fk → items.id<br/>path uq"]
+  workspaces["workspaces<br/>id pk<br/>item_id fk → items.id, uq<br/>path uq"]
+  repo_checkouts["repo_checkouts<br/>id pk<br/>workspace_id fk → workspaces.id, uq<br/>repo_id fk → repos.id<br/>path uq"]
+  repos["repos<br/>id pk<br/>git_dir uq"]
+  repo_checkouts -->|repo_id| repos
+  repo_checkouts -->|workspace_id| workspaces
 ```
 
 #### `capabilities`
@@ -246,9 +303,38 @@ flowchart TD
 
 | column | type | null | default | key |
 |---|---|---|---|---|
-| `item_id` | text | no |  | pk |
+| `id` | text | no |  | pk |
+| `item_id` | text | no |  | fk → items.id |
 | `path` | text | no |  | uq |
 | `state` | text | no | `active` | — |
+| `created_at` | integer | no |  | — |
+| `updated_at` | integer | no |  | — |
+
+#### `repo_checkouts`
+
+| column | type | null | default | key |
+|---|---|---|---|---|
+| `id` | text | no |  | pk |
+| `workspace_id` | text | no |  | fk → workspaces.id |
+| `repo_id` | text | no |  | fk → repos.id |
+| `path` | text | no |  | uq |
+| `branch` | text | no |  | — |
+| `base` | text | no |  | — |
+| `state` | text | no | `bound` | — |
+| `error` | text | yes |  | — |
+| `created_at` | integer | no |  | — |
+| `updated_at` | integer | no |  | — |
+
+#### `repos`
+
+| column | type | null | default | key |
+|---|---|---|---|---|
+| `id` | text | no |  | pk |
+| `url` | text | no |  | — |
+| `git_dir` | text | no |  | uq |
+| `state` | text | no | `bound` | — |
+| `error` | text | yes |  | — |
+| `last_fetch_at` | integer | yes |  | — |
 | `created_at` | integer | no |  | — |
 | `updated_at` | integer | no |  | — |
 
@@ -397,6 +483,7 @@ flowchart TD
 | `attempts.item_id` | `items.id` | CASCADE |
 | `dispatch_events.item_id` | `items.id` | CASCADE |
 | `dispatch_events.admission_id` | `admission_queue.id` | CASCADE |
+| `item_capabilities.item_id` | `items.id` | CASCADE |
 | `item_edges.to_item_id` | `items.id` | CASCADE |
 | `item_edges.from_item_id` | `items.id` | CASCADE |
 | `item_events.session_id` | `work_sessions.id` | SET NULL |
@@ -405,6 +492,8 @@ flowchart TD
 | `item_state.item_id` | `items.id` | CASCADE |
 | `item_tags.item_id` | `items.id` | CASCADE |
 | `items.parent_id` | `items.id` | CASCADE |
+| `repo_checkouts.repo_id` | `repos.id` | RESTRICT |
+| `repo_checkouts.workspace_id` | `workspaces.id` | CASCADE |
 | `resume_deliveries.item_id` | `items.id` | CASCADE |
 | `usage_events.attempt_id` | `attempts.id` | SET NULL |
 | `usage_events.session_id` | `work_sessions.id` | SET NULL |
@@ -424,6 +513,8 @@ flowchart TD
 | `item_edges` | `item_edges_kind` |
 | `item_state` | `item_state_status`, `item_state_assignment_pair`, `item_state_human_pair`, `item_state_ready_assigned` |
 | `items` | `items_kind`, `items_execution_kind`, `items_root` |
+| `repo_checkouts` | `repo_checkouts_state` |
+| `repos` | `repos_state` |
 | `usage_events` | `usage_source`, `usage_nonneg` |
 | `webhook_deliveries` | `delivery_status` |
 | `webhooks` | `webhooks_state` |
@@ -458,4 +549,4 @@ on top of these rows.
 
 ---
 
-`0017_workspace_capability` head · generated 2026-12-14
+`0018_repo_worktrees` head · generated 2026-12-14
