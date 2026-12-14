@@ -5,7 +5,7 @@
 // assignee_agent=?`): a race loser gets `claim === null` and moves on. There is
 // no blocking wait inside a tool call.
 
-import { assertCleanTriple } from "../identity.js";
+import { assertCleanTriple } from "../identity/index.js";
 import { resolveRequestConfig } from "../config.js";
 import { TOOL_DEFS } from "./definitions.js";
 import { err } from "./shared.js";

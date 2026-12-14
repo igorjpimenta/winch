@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createStore } from "../../../../src/store/index.js";
-import { kindForEvent, toEventMessage } from "../../../../src/webhook/envelope.js";
+import { kindForEvent, toEventMessage } from "../../../../src/dispatch/envelope.js";
 
 let dir, store;
 
@@ -54,7 +54,7 @@ test("a close carries the work it just made claimable", async () => {
   const first = store.task.create({ storyId: story.id, title: "first", status: "done", executionKind: "manual" });
   const next = store.task.create({ storyId: story.id, title: "next", status: "ready", executionKind: "manual", assigned: "builder", assigneeHarness: "test", capabilities: ["workspace"] });
   const human = store.task.create({ storyId: story.id, title: "human", status: "ready", executionKind: "manual", assigned: "human" });
-  const { addDep } = await import("../../../../src/deps.js");
+  const { addDep } = await import("../../../../src/store/deps-policy.js");
   assert.ok(addDep(store, next.id, first.id).ok);
   const row = store.db.prepare("SELECT * FROM item_events WHERE item_id=? AND to_status='done' ORDER BY id DESC LIMIT 1").get(first.id);
   const msg = toEventMessage(store, row);

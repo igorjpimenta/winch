@@ -1,9 +1,9 @@
 // Artifacts are links (or content-addressed URIs) attached to an item and
 // optionally to the attempt that produced them.
 
-import { newArtifactId } from "../ids.js";
-import { addDep } from "../deps.js";
-import { HUMAN_AGENT, HUMAN_HARNESS } from "../reserved.js";
+import { newArtifactId } from "./ids.js";
+import { addDep } from "./deps-policy.js";
+import { HUMAN_AGENT, HUMAN_HARNESS } from "../identity/reserved.js";
 
 export function createArtifactApi({ core }) {
   const { db, now } = core;

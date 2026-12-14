@@ -1,4 +1,4 @@
-// mcp.js — stdio MCP server exposing the backlog tools. stdout is the
+// stdio.js — stdio MCP server exposing the backlog tools. stdout is the
 // JSON-RPC channel: every log line goes to stderr, and nothing else may be
 // written to stdout.
 //
@@ -10,10 +10,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import * as z from "zod/v4-mini";
-import { createToolHandlers } from "./tools/index.js";
-import { toMcpResult } from "./tools/shared.js";
-import { resolveIdentity, identitySessionKey, assertDeclaration } from "./identity.js";
-import { VERSION } from "./version.js";
+import { createToolHandlers } from "../tools/index.js";
+import { toMcpResult } from "../tools/shared.js";
+import { resolveIdentity, identitySessionKey, assertDeclaration } from "../identity/index.js";
+import { VERSION } from "../version.js";
 
 // JSON Schema → zod raw shape for the subset the tool defs use (string,
 // boolean, string arrays, nested objects, string enums). zod is the MCP

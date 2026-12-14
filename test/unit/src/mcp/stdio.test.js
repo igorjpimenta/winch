@@ -1,4 +1,4 @@
-// mcp.test.js — server construction refuses an undeclared or poisoned
+// stdio.test.js — server construction refuses an undeclared or poisoned
 // harness before connecting. (A harness-only base is accepted up to the
 // transport, so only rejection paths are unit-tested here.)
 import { test, afterEach } from "node:test";
@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createStore } from "../../../src/store/index.js";
-import { startMcpServer, toolErrorResult } from "../../../src/mcp.js";
-import { err, toMcpResult } from "../../../src/tools/shared.js";
+import { createStore } from "../../../../src/store/index.js";
+import { startMcpServer, toolErrorResult } from "../../../../src/mcp/stdio.js";
+import { err, toMcpResult } from "../../../../src/tools/shared.js";
 
 let dir, store;
 

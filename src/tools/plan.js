@@ -1,5 +1,5 @@
 // plan.js — create and reshape the plan: plan, append, drop, restore.
-import { addDep } from "../deps.js";
+import { addDep } from "../store/deps-policy.js";
 import { validateDeclarations } from "../capabilities/index.js";
 import { ok, err, noSubscriptionWarning, capabilityWarning, warningFields } from "./shared.js";
 
