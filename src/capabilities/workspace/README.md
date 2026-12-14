@@ -51,15 +51,28 @@ The root is deployment state on the capability row, not an environment
 variable. It is read when a directory is created, so the next layer picks up a
 new root without a restart; a `path` already written is never relocated.
 
-## Operations
+## Surfaces
 
-| command | does | note |
-|---|---|---|
-| `winch capability set workspace --config '{"root": "/srv/winch/workspaces"}'` | writes the root | validated before the row lands |
-| `winch capability set workspace --disabled` | `active` → `draining` | same transaction as the toggle |
-| `winch capability set workspace --enabled` | `draining` → `active` | never invents a row for an item that had none |
-| `winch capability provision workspace --item ID` | creates a missing layer | refused when off, or for a non-task |
-| `winch capability list` | toggle + settings per capability | read-only |
+One table for every way to reach the capability, so "can an agent do this?" is
+answered without reading two sections. Declaration and enforcement are the
+shared MCP contract ([capabilities](../../../docs/capabilities.md#declaring-a-need));
+the rows below are what is specific to `workspace`.
+
+| surface | call | does | access | network |
+|---|---|---|---|---|
+| CLI | `winch capability set workspace --config '{"root": "/srv/winch/workspaces"}'` | writes the root | write | no |
+| CLI | `winch capability set workspace --disabled` / `--enabled` | drains or promotes every layer, in the toggle's transaction | write | no |
+| CLI | `winch capability provision workspace --item ID` | creates a missing layer; refused when off | write | no |
+| CLI | `winch capability list` | toggles and settings per capability | read | no |
+| MCP tool | `backlog_capability_read({ name: "workspace", itemId })` | this item's data block | read | no |
+| MCP tool | `backlog_capability_list()` | names, `summary`, `satisfiedBy` | read | no |
+| MCP, at plan time | `backlog_plan` / `backlog_append` with `capabilities: ["workspace"]` | records the declaration, allocates nothing | write | no |
+| MCP, at assign | `backlog_assign` | refuses `ready` while the declaration is unmet | gate | no |
+| HTTP | `GET /capabilities/workspace?item=TASK-…` | the same block as `backlog_capability_read` | read | no |
+| HTTP | `GET /capabilities` | the same list as `backlog_capability_list` | read | no |
+
+Nothing here touches the network: a directory is local state, and the only
+verb that writes is the operator's.
 
 Draining has no deadline on purpose: the directory may be a running session's
 working tree, and closing the item is what releases it.
@@ -78,13 +91,9 @@ working tree, and closing the item is what releases it.
 | `since` | when the row last changed state |
 | `exists` | a `stat` of `path` — never creates or repairs |
 
-| surface | call |
-|---|---|
-| MCP tool | `backlog_capability_read({ name: "workspace", itemId })` |
-| HTTP | `GET /capabilities/workspace?item=TASK-…` |
-
-The wake carries the name only; an adapter that needs the path fetches the read
-and falls back to the process cwd when the read fails.
+The wake carries the name only; an adapter that needs the path fetches
+`backlog_capability_read` (or `GET /capabilities/workspace?item=…`) and falls
+back to the process cwd when the read fails.
 
 ## Failures
 

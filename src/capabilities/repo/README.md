@@ -105,19 +105,33 @@ The root is deployment state on the capability row, not an environment
 variable. It is read when a clone is created; an existing `git_dir` is never
 relocated.
 
-## Operations
+## Surfaces
 
-| command | does | network |
-|---|---|---|
-| `winch repo remote add --remote URL` | records a repository before any task exists | no |
-| `winch repo remote list` | every clone: `exists`, checkouts, unpushed branches, `adoptable` | no |
-| `winch repo bind --item ID --remote URL\|KEY [--base B] [--branch N]` | writes both rows; never clones | no |
-| `winch repo bind --story\|--epic ID …` | the same for a whole slice | no |
-| `winch repo check --item\|--story\|--epic ID` | resolves the remote and base with `ls-remote` | yes |
-| `winch repo checkout --item\|--story\|--epic ID [--force]` | the only thing that clones | yes |
-| `winch repo show --item ID` | the same read the wake uses | no |
-| `winch repo list [--item\|--story\|--epic ID] [--remote KEY]` | per item: disk truth, `dirty`, unpushed branches, `adoptable` | no |
-| `winch repo prune [--older-than-ms N] [--dry-run] [--force]` | deletes clones nothing points at | no |
+One table for every way to reach the capability, so "can an agent do this?" is
+answered without reading two sections. Declaration and enforcement are the
+shared MCP contract ([capabilities](../../../docs/capabilities.md#declaring-a-need));
+the rows below are what is specific to `repo`.
+
+| surface | call | does | access | network |
+|---|---|---|---|---|
+| CLI | `winch repo remote add --remote URL` | records a repository before any task exists | write | no |
+| CLI | `winch repo remote list` | every clone: `exists`, checkouts, unpushed branches, `adoptable` | read | no |
+| CLI | `winch repo bind --item ID --remote URL\|KEY [--base B] [--branch N]` | writes both rows; never clones | write | no |
+| CLI | `winch repo bind --story\|--epic ID …` | the same for a whole slice | write | no |
+| CLI | `winch repo check --item\|--story\|--epic ID` | resolves the remote and base with `ls-remote` | read | yes |
+| CLI | `winch repo checkout --item\|--story\|--epic ID [--force]` | the only thing that clones | write | yes |
+| CLI | `winch repo show --item ID` | the same read the wake uses | read | no |
+| CLI | `winch repo list [--item\|--story\|--epic ID] [--remote KEY]` | per item: disk truth, `dirty`, unpushed branches, `adoptable` | read | no |
+| CLI | `winch repo prune [--older-than-ms N] [--dry-run] [--force]` | deletes clones nothing points at | write | no |
+| MCP tool | `backlog_capability_read({ name: "repo", itemId })` | this item's data block | read | no |
+| MCP tool | `backlog_capability_list()` | names, `summary`, `satisfiedBy` | read | no |
+| MCP, at plan time | `backlog_plan` / `backlog_append` with `capabilities: ["repo"]` | records the declaration, allocates nothing | write | no |
+| MCP, at assign | `backlog_assign` | refuses `ready` while the declaration is unmet | gate | no |
+| HTTP | `GET /capabilities/repo?item=TASK-…` | the same block as `backlog_capability_read` | read | no |
+| HTTP | `GET /capabilities` | the same list as `backlog_capability_list` | read | no |
+
+Only `checkout` and `check` spend network, and only the CLI can run them:
+nothing on the MCP surface clones or fetches.
 
 `checkout` runs with `GIT_TERMINAL_PROMPT=0`, so a missing credential is a
 failure rather than a hang; it retries twice on the `.git/worktrees` lock two
@@ -160,14 +174,10 @@ one thing this capability cannot reconstruct.
 | `exists` | a `stat` of `<path>/.git` — the only live truth |
 | `error` | the operator sentence behind a `failed` state |
 
-| surface | call |
-|---|---|
-| MCP tool | `backlog_capability_read({ name: "repo", itemId })` |
-| HTTP | `GET /capabilities/repo?item=TASK-…` |
-
-The wake carries the name only; an adapter fetches the read and puts the worktree,
-branch and base into the session context, falling back to the workspace and
-saying why when there is no tree.
+The wake carries the name only; an adapter fetches the read (or
+`GET /capabilities/repo?item=…`) and puts the worktree, branch and base into the
+session context, falling back to the workspace and saying why when there is no
+tree.
 
 ## Failures
 

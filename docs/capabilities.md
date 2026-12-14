@@ -83,16 +83,18 @@ order, so two capabilities can be read side by side:
 | At a glance | which kinds, which tables, what it requires, what satisfies it, whether it touches the network | key/value table |
 | Lifecycle | the states a layer moves through and what moves them | `stateDiagram-v2`, plus a table of moments |
 | Settings | keys, defaults, what is refused | table |
-| Operations | the verbs an operator runs | table carrying a `network` column |
+| Surfaces | every way to reach it — CLI, MCP tool, HTTP — and what each one does | table with `access` and `network` columns |
 | Reading it | the `data` block a receiver gets | JSON, field table, surfaces |
 | Failures | symptom, cause, what to do | table |
 | Boundaries | what the capability does not do | bullets |
 | In the code | which file holds what | table |
 
 Two rules keep the pages comparable: the shared contract — registry, layers,
-declaration, reads — is linked from here rather than restated, and anything
-that is a mapping is a table while anything that is a sequence or a state
-machine is Mermaid. Prose introduces a section; it does not carry the facts.
+declaration, reads — is linked from here rather than explained again, and
+anything that is a mapping is a table while anything that is a sequence or a
+state machine is Mermaid. A capability page lists only the calls it adds or
+specializes; the meaning of a gate or a read lives in one place. Prose
+introduces a section; it does not carry the facts.
 
 ## Layers
 
