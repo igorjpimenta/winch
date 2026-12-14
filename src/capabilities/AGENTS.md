@@ -17,6 +17,7 @@ This file is the build procedure and the invariants behind it.
 | `src/schema.js` | the layer table, plus any shared table the capability keeps |
 | `.migrations/` | one schema change; while unreleased, edit the open file |
 | `test/unit/src/capabilities/<name>/index.test.js` | the capability's own tests |
+| `test/e2e/capabilities/<name>/` | the same capability through real processes: CLI, git, disk |
 
 A module may split when `index.js` stops reading as one layer: `repo` keeps its
 verbs in `index.js` and pushes the subprocess surface to `git.js`, identity to
