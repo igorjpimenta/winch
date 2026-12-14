@@ -210,7 +210,15 @@ tree.
 
 | file | holds |
 |---|---|
-| `src/capabilities/repo/index.js` | the layer: `bind`, `checkout`, `read`, `list`, `prune`, `drop` |
+| `src/capabilities/repo/index.js` | `meta` and the layer assembly |
+| `src/capabilities/repo/actions.js` | one handler per declared verb |
+| `src/capabilities/repo/settings.js` | config, `repoRoot`, clone directory, `validate` |
+| `src/capabilities/repo/scope.js` | task selection (`item`/`story`/`epic`), workspace ownership |
+| `src/capabilities/repo/remotes.js` | remote registration and listing |
+| `src/capabilities/repo/bind.js` | `bind` and its bulk scope |
+| `src/capabilities/repo/checkout.js` | `checkout`, its remote probe, and their bulk scopes |
+| `src/capabilities/repo/reads.js` | `read` and `list` |
+| `src/capabilities/repo/maintenance.js` | `drain`, `promote`, `drop`, close sweep, `prune` |
 | `src/capabilities/repo/remote.js` | canonical key, URL validation, credential stripping |
 | `src/capabilities/repo/git.js` | subprocess calls: clone, fetch, worktree, state, unpushed |
 | `src/capabilities/repo/adoption.js` | the in-place identity rewrite |
