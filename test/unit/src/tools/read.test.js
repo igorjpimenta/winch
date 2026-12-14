@@ -70,6 +70,36 @@ test("an epic read returns the tree a reviewer needs", async () => {
   assert.equal(body.stories[0].tasks.find((t) => t.id === t1.id).result_summary, "ok");
 });
 
+test("a read marks a queued wake unroutable until a dispatch consumer exists", async () => {
+  const { story, task } = h.seedReadyTask();
+  const before = JSON.parse((await h.call("backlog_get", { id: task.id })).content[0].text);
+  assert.equal(before.dispatch.length, 1);
+  assert.equal(before.dispatch[0].state, "unroutable");
+  assert.equal(before.dispatch[0].status, "queued");
+  assert.equal(before.dispatch[0].routable, false);
+  assert.equal(before.dispatch[0].consumers, 0);
+
+  const storyBefore = JSON.parse((await h.call("backlog_get", { id: story.id })).content[0].text);
+  assert.equal(storyBefore.tasks[0].dispatch[0].state, "unroutable");
+
+  h.store.webhook.upsert({
+    topic: "dispatch", id: "ex-test", harness: "test", executorId: "ex-test",
+    url: "http://127.0.0.1:1/wake", bearer: "token",
+  });
+  const after = JSON.parse((await h.call("backlog_get", { id: task.id })).content[0].text);
+  assert.equal(after.dispatch[0].state, "queued");
+  assert.equal(after.dispatch[0].routable, true);
+  assert.equal(after.dispatch[0].consumers, 1);
+});
+
+test("a read with no live admission carries no dispatch entries", async () => {
+  const epic = h.store.epic.create({ title: "E-none", status: "in_progress" });
+  const story = h.store.story.create({ epicId: epic.id, title: "S-none", status: "in_progress" });
+  const task = h.store.task.create({ storyId: story.id, title: "T-none", status: "backlog", executionKind: "manual" });
+  const body = JSON.parse((await h.call("backlog_get", { id: task.id })).content[0].text);
+  assert.equal(body.dispatch, null);
+});
+
 test("unknown and missing ids are refused, and no id at all is a rejection", async () => {
   assert.equal((await h.call("backlog_get", { id: "EPIC-nope" })).details.reason, "not_found");
   assert.equal((await h.call("backlog_get", { id: "STORY-nope" })).details.reason, "not_found");

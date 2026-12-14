@@ -139,7 +139,13 @@ The pump only offers queued admissions to harnesses present in the
 never delivers — the admissions sit `queued` with no attempts while the
 dispatch server looks healthy. `backlog_plan` reports this as
 `warning: { code: "no_route" }` when no subscription is registered at all,
-and `backlog_assign` reports it per harness. Register the receiver first:
+and `backlog_assign` reports it per harness. Reads keep the stall visible
+after that warning scrolls away: `backlog_get` carries a `dispatch` list, and
+a queued admission with zero enabled consumers reads `state: "unroutable"`
+(`routable: false`, `consumers: 0`) instead of ordinary waiting work.
+`backlog_fleet` lists registered executors and known agents so a planner can
+name an owner that actually exists; it never returns webhook URLs or bearers.
+Register the receiver first:
 
 ```sh
 winch webhook bearer   # prints a receiver token, store it for the receiver
@@ -265,7 +271,8 @@ loopback endpoint and starts a claimable session with `opencode run`.
 | `backlog_drop` / `backlog_restore` | disable an epic, story or task that was never claimed, and bring it back; claimed work can only be closed |
 | `backlog_assign` | set an assignee on a task (it claims and delivers) or a story (its owner breaks it into tasks); that row is what wakes the assignee. Null/empty agents are rejected loudly |
 | `backlog_delegate` | split work from a task to another worker (agent or human); each child becomes its own card, the parent parks in `blocked` until all children close, then returns to `ready` for the accountable. `childKey`/`visitSeq` make retries idempotent and start new rounds |
-| `backlog_get` | read an epic, story or task by id - acceptance, results, artifacts, dependencies, readiness |
+| `backlog_get` | read an epic, story or task by id - acceptance, results, artifacts, dependencies, readiness, and `dispatch` admission state (`unroutable` when a queued wake has no enabled consumer) |
+| `backlog_fleet` | read the routing roster: registered dispatch executors (no URL/bearer) and known agents from sessions, usage and assignments; optional `harness` filter |
 | `backlog_claim` | claim one task by id, or the highest-priority ready task when the id is omitted; atomic CAS under a lease |
 | `backlog_update` | heartbeat and append progress, comment or artifact to a claimed task; pass the `leaseEpoch` for wake-owned attempts. `addArtifact` accepts a URI or `{uri, kind?, label?}`; kinds in `hitlArtifactKinds` (default `pr`/`release`/`design`) spawn the human review child |
 | `backlog_accept_wake` | take the single-flight execution lease for a story/append/review wake before planning |
@@ -274,8 +281,9 @@ loopback endpoint and starts a claimable session with `opencode run`.
 
 ## Task lifecycle
 
-A task starts in `backlog`. Assignment moves it to `ready`; clearing the
-assignment returns it to `backlog`, so only an assigned task can be claimed.
+A task starts in `backlog`. Assignment moves it to `ready`, so only an
+assigned task can be claimed. `backlog_assign` requires an agent: `null` and
+`""` are rejected instead of clearing an assignee.
 Delegating creates one or more child tasks for the worker, parks the parent in
 `blocked` on those dependencies, and returns the parent to `ready` when every
 child closes. A second `backlog_delegate` on a dependency-blocked parent adds a

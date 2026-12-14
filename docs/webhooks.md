@@ -151,6 +151,19 @@ succeeds; the warning is the signal to register before expecting progress.
 The reserved `human_in_the_loop` harness never routes, so human assignments
 never warn.
 
+Reads keep the condition visible after the write: `backlog_get` returns a
+`dispatch` array for the task, story, epic or each task in a story tree. A
+live queued admission with zero enabled consumers for its harness reports
+`state: "unroutable"` (`routable: false`, `consumers: 0`, `status: "queued"`);
+registering an enabled subscription turns the same admission back into
+`queued` (or `offered`/`accepted`/`active` as the pump advances), and a
+disabled subscription counts as zero consumers. `backlog_fleet` lists the
+current executors from `webhooks` (harness, executorId, instanceId, state,
+lastSeenAt, leaseUntil, failureCount, lastError — URL and bearer omitted) and
+known agents merged from `work_sessions`, `usage_events` and live
+`item_state` assignments (harness, agentId, lastSeenAt, lastModel, sessions,
+assigned, claimed). Both reads are optional-harness-filtered and read-only.
+
 Manual registration:
 
     winch webhook bearer

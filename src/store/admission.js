@@ -50,6 +50,11 @@ export function createAdmissionApi({ core }) {
       .get(itemId, harness) ?? null;
   }
 
+  function forItem(itemId) {
+    return db.prepare(`SELECT id FROM admission_queue WHERE item_id=? AND ${LIVE} ORDER BY created_at DESC`)
+      .all(itemId).map((row) => rowById(row.id));
+  }
+
   function enqueue({ kind, itemId, harness, agentId, eventId = null, at = now() }) {
     if (!itemId || !harness || !agentId) return null;
     if (eventId != null) {
@@ -301,6 +306,7 @@ export function createAdmissionApi({ core }) {
   return {
     enqueue,
     live,
+    forItem,
     get: rowById,
     queued,
     offers,

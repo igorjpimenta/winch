@@ -1,7 +1,7 @@
 // read.js — one read tool, any level: epic, story or task. The row's `kind`
 // selects the level.
 import { depsResolved } from "../deps.js";
-import { ok, err, collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
+import { ok, err, collectStoryArtifacts, dispatchState, renderReceiverPrompt } from "./shared.js";
 
 export function createReadTools({ store, logger }) {
   const taskView = (t) => ({
@@ -13,6 +13,7 @@ export function createReadTools({ store, logger }) {
     tags: t.tags?.length ? t.tags : null,
     result_summary: t.result_summary ?? null,
     artifacts: store.artifact.listFor(t.id).map((a) => a.uri),
+    dispatch: dispatchState(store, t.id),
   });
 
   return {
@@ -37,6 +38,7 @@ export function createReadTools({ store, logger }) {
               level: "epic",
               epic: { id: epic.id, title: epic.title, description: epic.description, acceptance: epic.acceptance, status: epic.status, priority: epic.priority },
               stories,
+              dispatch: dispatchState(store, epic.id),
               summary: { tasks: all.length, backlog: count("backlog"), ready: count("ready"), in_progress: count("in_progress"), blocked: count("blocked"), review: count("review"), done: count("done"), cancelled: count("cancelled") },
             }),
             { status: "ok", agentId: identity.agent, level: "epic", id: epic.id }
@@ -53,6 +55,7 @@ export function createReadTools({ store, logger }) {
               epic: epic ? { id: epic.id, title: epic.title, acceptance: epic.acceptance, status: epic.status } : null,
               tasks: store.item.tree(story.id).filter((r) => r.kind === "task").map(taskView),
               artifacts: collectStoryArtifacts(store, story.id),
+              dispatch: dispatchState(store, story.id),
             }),
             { status: "ok", agentId: identity.agent, level: "story", id: story.id }
           );
@@ -87,6 +90,7 @@ export function createReadTools({ store, logger }) {
             story: story ? { id: story.id, title: story.title, description: story.description, acceptance: story.acceptance, status: story.status, priority: story.priority } : null,
             epic: epic ? { id: epic.id, title: epic.title, description: epic.description, acceptance: epic.acceptance, status: epic.status, priority: epic.priority } : null,
             artifacts,
+            dispatch: dispatchState(store, task.id),
             dependencies: deps,
             readiness: { ready: blockers.length === 0, blockers, requiresTags: requiredTags, assignedTo: task.assignee_agent ?? null },
             recentEvents: store.event.listFor(task.id).slice(-10).map((e) => ({ id: e.id, kind: e.kind, actor: e.actor, note: e.note, at: e.created_at })).reverse(),

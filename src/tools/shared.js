@@ -50,6 +50,33 @@ export function noRouteWarning(store, harness) {
   };
 }
 
+// Read-time dispatch state for one item. A live admission with zero enabled
+// consumers is unroutable, not merely queued: surfacing that distinction is
+// what keeps a stalled wake from reading as ordinary waiting work.
+export function dispatchState(store, itemId) {
+  const rows = store.admission.forItem(itemId);
+  if (rows.length === 0) return null;
+  return rows.map((row) => {
+    const consumers = consumersFor(store, row.harness).length;
+    const unroutable = row.status === "queued" && consumers === 0;
+    return {
+      admissionId: row.id,
+      kind: row.kind,
+      state: unroutable ? "unroutable" : row.status,
+      status: row.status,
+      harness: row.harness,
+      agent: row.agent_id,
+      routable: consumers > 0,
+      consumers,
+      attempts: row.offers,
+      attemptNo: row.attempt_no,
+      createdAt: row.created_at,
+      offeredAt: row.offered_at,
+      leaseEpoch: row.lease_epoch,
+    };
+  });
+}
+
 // Plan-time variant: nothing is assigned yet, but every wake the plan will
 // produce (assignment, epic-creator fan-out) needs at least one subscription
 // to exist. With zero subscriptions the whole pipeline is inert.
