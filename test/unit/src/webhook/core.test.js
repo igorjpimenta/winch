@@ -996,7 +996,7 @@ test("a settle notification on the server frees the running window", async () =>
 
 // The dispatch loop under load: a burst, a lost child and the lease — the
 // sequencing the live queue is checked against. These need their own store:
-// the shared fixture expires offers in 50 ms, which would fight the clock the
+// the shared fixture's offer TTL is short enough to fight the clock the
 // assertions move.
 const SOAK_LEASE_MS = 300000;
 

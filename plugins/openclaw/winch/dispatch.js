@@ -321,10 +321,9 @@ export function postSettle({ baseUrl, admissionId = null, itemId = null, attempt
   }).catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
 }
 
-// The receiver is registered from plugin register() — before the gateway HTTP
-// server binds; a route attached from this service start never reaches the
-// live listener (observed 404 on /api/winch/dispatch). startDispatch owns only
-// the register/reconcile loop.
+// Registered from plugin register(), before the gateway binds its HTTP server: a
+// route attached from service start never reaches the live listener. This owns
+// only the register/reconcile loop.
 export function startDispatch({ cfg = {}, harness = cfg.winchHarness ?? process.env.WINCH_HARNESS ?? "openclaw", wake, started = new Map(), logger = console }) {
   if (cfg.dispatchEnabled === false) return null;
   const executorId = cfg.winchExecutorId ?? process.env.WINCH_EXECUTOR_ID;

@@ -4,7 +4,7 @@ import * as repo from "./repo/index.js";
 export const CAPABILITIES = { workspace, repo };
 
 // `liveStates` is the rows a capability still wants announced; the default is
-// the workspace vocabulary so a module that predates the field keeps working.
+// the layer vocabulary that predates the field, so a module without it works.
 const DEFAULT_LIVE_STATES = ["active", "draining"];
 const DEFAULT_SATISFIED_STATES = DEFAULT_LIVE_STATES;
 
@@ -24,16 +24,15 @@ function enabledIn(db, name) {
   return row ? !!row.enabled : true;
 }
 
-// A dependency that is off makes the dependent off, not half-on: there is no
-// directory to own a checkout in, and nothing would sweep it.
+// A dependency that is off makes the dependent off, not half-on: a layer whose
+// resource lives inside another's has nothing to hold it.
 export function requiresMet(db, capability) {
   const requires = capability.meta?.requires ?? [];
   return requires.every((name) => enabledIn(db, name));
 }
 
-// How a layer row is found from an item. A workspace is keyed by the item
-// itself; a checkout is keyed to the workspace that holds its directory, so the
-// lookup goes through it. Layers default to the item's own key.
+// How a layer row is found from an item: a column on the layer, or a join
+// through the table that owns the row. Layers default to the item's own key.
 function layerPredicate(capability) {
   const key = capability.meta.itemKey ?? { column: "item_id" };
   return key.via
@@ -76,8 +75,7 @@ export function declaredCapabilities(db, itemId) {
 }
 
 // A row in a state the capability calls satisfied. `liveStates` means "still
-// announced", which is not the same promise: a failed checkout is announced
-// and still has no worktree.
+// announced", a weaker promise: a row can be announced and unusable.
 export function isSatisfied(db, name, itemId) {
   const capability = CAPABILITIES[name];
   if (!capability?.meta.layer) return false;
@@ -135,15 +133,14 @@ export function describeUnmet(missing) {
   }).join("; ");
 }
 
+const mostDependentFirst = (a, b) =>
+  (CAPABILITIES[b].meta?.requires?.length ?? 0) - (CAPABILITIES[a].meta?.requires?.length ?? 0);
+
 // Closing an item is the only deletion path, and it belongs to the capability
 // that owns the resource: the sweep knows the interface, not the tables.
 export function cleanupClosedLayers(store, { limit = 50 } = {}) {
   const removed = [];
-  // Dependents first: a worktree must be unregistered from the shared clone
-  // before the directory that holds it disappears.
-  const ordered = Object.keys(CAPABILITIES).sort(
-    (a, b) => (CAPABILITIES[b].meta?.requires?.length ?? 0) - (CAPABILITIES[a].meta?.requires?.length ?? 0),
-  );
+  const ordered = Object.keys(CAPABILITIES).sort(mostDependentFirst);
   for (const name of ordered) {
     const layer = store[name];
     if (!layer?.closedActive || !layer?.drop) continue;

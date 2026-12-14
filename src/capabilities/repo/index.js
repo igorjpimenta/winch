@@ -115,10 +115,9 @@ export function worktreePathFor(workspacePath, key) {
 export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   const { db, now, appendEvent, jsonIn } = core;
 
-  // The worktree is keyed to the workspace that holds it, so every lookup by
-  // task goes through the directory row. The clone path comes from its own row:
-  // it is written once and then moves only with the repository, never with the
-  // config that happened to be in force at creation time.
+  // The worktree is keyed to the workspace that holds it, so a task lookup goes
+  // through the directory row. `git_dir` comes from the repository's own row and
+  // moves only with it, never with the config in force at creation.
   function get(itemId) {
     return db.prepare(`
       SELECT c.*, w.item_id AS item_id, r.git_dir AS git_dir
@@ -216,7 +215,6 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     }
     return { adopted: true, from: repoId, to: found.key, url: redactRemote(found.url), items: items.length };
   }
-
 
   function enabled(name) {
     const row = db.prepare("SELECT enabled FROM capabilities WHERE name=?").get(name);

@@ -92,8 +92,8 @@ export function createClaimMethods({ core, apis }) {
       let status = existing.status;
       if (pair.agent == null && status === "ready") status = "backlog";
       else if (pair.agent != null && status === "backlog") status = "ready";
-      // Readiness promises the task's declared layers exist; a missing worktree
-      // must fail here, where an operator can still bind it, not inside a
+      // Readiness promises the task's declared layers exist; a missing layer
+      // must fail here, where an operator can still provision it, not inside a
       // session that already started in the fallback directory.
       if (status === "ready") {
         const missing = apis.capability?.unmet?.(id) ?? [];
