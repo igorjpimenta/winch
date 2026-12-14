@@ -1,5 +1,5 @@
 import { mkdirSync, rmSync } from "node:fs";
-import { newWorkspaceId } from "../../ids.js";
+import { newWorkspaceId } from "../../store/ids.js";
 
 export function createWorkspaceLifecycle({ db, now, appendEvent, settings, get }) {
   function makeDir(dir) {

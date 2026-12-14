@@ -1,14 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import { openDatabase } from "../../../src/db.js";
+import { openDatabase } from "../../../../src/store/db.js";
 
-const migrations = path.resolve(import.meta.dirname, "../../../.migrations");
+const repoRoot = path.resolve(import.meta.dirname, "../../../..");
+const migrations = path.join(repoRoot, ".migrations");
 const journalName = "meta/_journal.json";
 
 function beforeRepoWorktrees(t) {
@@ -54,6 +56,41 @@ test("reports an incompatible migration history without changing the store", (t)
   }
 });
 
+test("reports a missing shipped journal without modifying an existing store", async (t) => {
+  const dbPath = beforeRepoWorktrees(t);
+  const before = readFileSync(dbPath);
+  const packageDir = mkdtempSync(path.join(os.tmpdir(), "winch-package-"));
+  t.after(() => rmSync(packageDir, { recursive: true, force: true }));
+
+  const source = path.join(packageDir, "src/store");
+  mkdirSync(source, { recursive: true });
+  writeFileSync(path.join(packageDir, "package.json"), '{"type":"module"}');
+  for (const name of ["db.js", "schema.js"]) {
+    cpSync(path.join(repoRoot, "src/store", name), path.join(source, name));
+  }
+  symlinkSync(path.join(repoRoot, "node_modules"), path.join(packageDir, "node_modules"), "dir");
+
+  const packaged = await import(pathToFileURL(path.join(source, "db.js")).href);
+  assert.throws(
+    () => packaged.openDatabase({ dbPath }),
+    /cannot read shipped migration journal.*_journal\.json/,
+  );
+  assert.deepEqual(readFileSync(dbPath), before);
+});
+
+test("reports the value and type of an incompatible text timestamp", (t) => {
+  const dbPath = beforeRepoWorktrees(t);
+  const old = new Database(dbPath);
+  old.prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+    .run("legacy-fixture", "not-a-timestamp");
+  old.close();
+
+  assert.throws(
+    () => openDatabase({ dbPath }),
+    /incompatible migration history.*"not-a-timestamp" \(string\)/,
+  );
+});
+
 test("upgrades a store with a compatible migration history", (t) => {
   const dbPath = beforeRepoWorktrees(t);
   const { sqlite } = openDatabase({ dbPath });
@@ -65,7 +102,6 @@ test("upgrades a store with a compatible migration history", (t) => {
     sqlite.close();
   }
 });
-
 
 test("reopens an already migrated store with an older journal entry", (t) => {
   const dbPath = beforeRepoWorktrees(t);

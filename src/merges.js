@@ -9,7 +9,7 @@
 // open HITL children close first, the PR attaches as a `pr` artifact, then
 // waiting parents cascade to done once deps resolve.
 
-import { depsResolved } from "./deps.js";
+import { depsResolved } from "./store/deps/policy.js";
 
 export function parseMarkers(body = "") {
   const out = { epicId: null, taskId: null, version: null };

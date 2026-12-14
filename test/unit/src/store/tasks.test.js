@@ -2,7 +2,7 @@
 // only when every child dependency is terminal.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDep } from "../../../../src/deps.js";
+import { addDep } from "../../../../src/store/deps/policy.js";
 import { makeStore } from "./_helpers.js";
 
 function hierarchy(store) {

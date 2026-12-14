@@ -16,7 +16,7 @@ This file is the build procedure and the invariants behind it.
 | `src/capabilities/index.js` | `CAPABILITIES`, the registry, the generic reads |
 | `src/store/capabilities.js` | toggles, settings, `provision` |
 | `src/store/items.js` | the creation hook, inside the item's transaction |
-| `src/schema.js` | the layer table, plus any shared table the capability keeps |
+| `src/store/schema.js` | the layer table, plus any shared table the capability keeps |
 | `.migrations/` | one schema change; while unreleased, edit the open file |
 | `test/unit/src/capabilities/<name>/index.test.js` | the capability's own tests |
 | `test/e2e/capabilities/<name>/` | the same capability through real processes: CLI, git, disk |
@@ -125,7 +125,7 @@ resurrect a capability that is disabled, and a read must never provision.
 ## Adding one
 
 1. Folder with `index.js` and `README.md`.
-2. `meta`, then the layer table in `src/schema.js` and its migration. While the
+2. `meta`, then the layer table in `src/store/schema.js` and its migration. While the
    migration is unreleased, edit the open file and regenerate its snapshot; a
    second file is only for a migration that has shipped.
 3. `CAPABILITIES` entry and the registry wiring in `createCapabilityRegistry`,

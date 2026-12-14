@@ -2,8 +2,8 @@
 // they keep ready/in_progress semantics without pretending to be an agent.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HUMAN_AGENT, HUMAN_HARNESS } from "../../../src/reserved.js";
-import { makeStore } from "./store/_helpers.js";
+import { HUMAN_AGENT, HUMAN_HARNESS } from "../../../../src/identity/reserved.js";
+import { makeStore } from "../store/_helpers.js";
 
 function hierarchy(store) {
   const epic = store.epic.create({ title: "E", status: "in_progress" });

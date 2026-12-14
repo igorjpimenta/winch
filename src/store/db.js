@@ -1,5 +1,5 @@
 // db.js — the better-sqlite3 connection and Drizzle client. Schema changes
-// are generated into .migrations/ from src/schema.js and applied here on open.
+// are generated into .migrations/ from src/store/schema.js and applied here on open.
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -8,7 +8,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import * as schema from "./schema.js";
 
-const MIGRATIONS_FOLDER = path.join(import.meta.dirname, "..", ".migrations");
+const MIGRATIONS_FOLDER = path.join(import.meta.dirname, "..", "..", ".migrations");
 
 function checkMigrationHistory(sqlite) {
   const table = sqlite.prepare(
@@ -16,7 +16,16 @@ function checkMigrationHistory(sqlite) {
   ).get();
   if (!table) return;
 
-  const { entries } = JSON.parse(readFileSync(path.join(MIGRATIONS_FOLDER, "meta/_journal.json"), "utf8"));
+  const journalPath = path.join(MIGRATIONS_FOLDER, "meta/_journal.json");
+  let entries;
+  try {
+    ({ entries } = JSON.parse(readFileSync(journalPath, "utf8")));
+    if (!Array.isArray(entries)) throw new Error("expected an entries array");
+  } catch (error) {
+    throw new Error(`winch: cannot read shipped migration journal ${journalPath}: ${error.message}`, {
+      cause: error,
+    });
+  }
   const applied = new Set(sqlite.prepare("SELECT created_at FROM __drizzle_migrations").pluck().all());
   const firstMissing = entries.find(({ when }) => !applied.has(when));
   // Historical entries are harmless once every migration in this release is recorded.
@@ -25,7 +34,9 @@ function checkMigrationHistory(sqlite) {
   const known = new Set(entries.map(({ when }) => when));
   const foreign = [...applied].find((when) => !known.has(when));
   if (foreign !== undefined) {
-    const timestamp = Number.isSafeInteger(foreign) ? foreign : "invalid";
+    const timestamp = Number.isSafeInteger(foreign)
+      ? foreign
+      : `${JSON.stringify(String(foreign).slice(0, 80))} (${foreign === null ? "null" : typeof foreign})`;
     throw new Error(
       `winch: incompatible migration history: unrecognized applied timestamp ${timestamp}; ` +
       `first unrecorded migration is ${firstMissing.tag}. Back up the database and use the Winch version that last opened it.`,

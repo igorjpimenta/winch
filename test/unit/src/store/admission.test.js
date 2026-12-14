@@ -7,8 +7,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createStore } from "../../../../src/store/index.js";
-import { toEventMessage } from "../../../../src/webhook/envelope.js";
-import { observe } from "../../../../src/webhook/core.js";
+import { toEventMessage } from "../../../../src/dispatch/envelope.js";
+import { observe } from "../../../../src/dispatch/core.js";
 
 let dir, store;
 

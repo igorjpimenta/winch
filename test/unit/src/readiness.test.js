@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readyTasks } from "../../../src/ready-queue.js";
+import { readyTasks } from "../../../src/readiness.js";
 import { makeStore, seedHierarchy } from "./store/_helpers.js";
 
 const ids = (rows) => rows.map((r) => r.task.id);

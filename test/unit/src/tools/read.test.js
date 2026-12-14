@@ -31,7 +31,7 @@ test("a task read explains why it is not ready for this agent", async () => {
   const story = h.store.story.create({ epicId: epic.id, title: "S-get2", status: "in_progress", acceptance: "AC-2" });
   const dep = h.store.task.create({ storyId: story.id, title: "T-dep", status: "ready", executionKind: "manual", assigned: "atlas", assigneeHarness: "test" });
   const task = h.store.task.create({ storyId: story.id, title: "T-blocked", status: "ready", executionKind: "manual", assigned: "atlas", assigneeHarness: "test", tags: ["gpu"] });
-  const { addDep } = await import("../../../../src/deps.js");
+  const { addDep } = await import("../../../../src/store/deps/policy.js");
   assert.ok(addDep(h.store, task.id, dep.id).ok);
   const mine = JSON.parse((await h.call("backlog_get", { id: task.id, capabilities: ["gpu"] })).content[0].text);
   assert.equal(mine.readiness.ready, false);
