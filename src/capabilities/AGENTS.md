@@ -9,7 +9,8 @@ This file is the build procedure and the invariants behind it.
 
 | path | holds |
 |---|---|
-| `src/capabilities/<name>/index.js` | `meta`, `validate`, the layer API, the verbs |
+| `src/capabilities/<name>/index.js` | `meta` and the layer's entry point |
+| `src/capabilities/<name>/<concern>.js` | one concern of the layer behind its own factory |
 | `src/capabilities/<name>/README.md` | the page, in the nine sections below |
 | `src/capabilities/index.js` | `CAPABILITIES`, the registry, the generic reads |
 | `src/store/capabilities.js` | toggles, settings, `provision` |
@@ -19,10 +20,15 @@ This file is the build procedure and the invariants behind it.
 | `test/unit/src/capabilities/<name>/index.test.js` | the capability's own tests |
 | `test/e2e/capabilities/<name>/` | the same capability through real processes: CLI, git, disk |
 
-A module may split when `index.js` stops reading as one layer: `repo` keeps its
-verbs in `index.js` and pushes the subprocess surface to `git.js`, identity to
-`remote.js` and the rewrite to `adoption.js`. The split follows a seam in the
-code, never a line count.
+A module may split when `index.js` stops reading as one layer: `repo` keeps
+`meta` and the wiring in `index.js`, and gives each concern its own factory —
+`settings.js` (config, root, `validate`), `scope.js` (task selection, workspace
+ownership), `remotes.js` (registration and listing), `bind.js`,
+`checkout.js` (checkout and its remote probe), `reads.js`, `maintenance.js`
+(lifecycle, close sweep, prune) — beside the subprocess surface in `git.js`,
+identity in `remote.js` and the rewrite in `adoption.js`. A concern module
+takes what it needs as factory arguments and returns its functions; the split
+follows a seam in the code, never a line count.
 
 ## The module contract
 

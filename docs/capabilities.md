@@ -46,8 +46,9 @@ declares that dependency rather than duplicating the resource.
 
 ## Capabilities are code
 
-Each capability is a folder under `src/capabilities/` — `index.js` for the
-code, `README.md` for its mechanics — and declares:
+Each capability is a folder under `src/capabilities/` — `index.js` as the
+entry point (its `meta`, and the layer split into concern modules when one
+layer stops reading as one), `README.md` for its mechanics — and declares:
 
 - `meta` — its name, the item kinds it applies to, the layer table if it has
   one and how that row is reached from an item (`itemKey`), its `liveStates`
