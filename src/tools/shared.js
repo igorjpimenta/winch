@@ -35,6 +35,8 @@ export function clampNote(s, max = 2000) {
 // same `consumersFor` predicate — so an assignment whose harness matches no
 // subscription can never be woken, however healthy the dispatch server looks.
 // The reserved human harness never routes by design, so it never warns.
+// Callers ask only when the write left the row ready: routesForEvent admits
+// `*assigned` solely from ready, so any other result enqueued no wake.
 export function noRouteWarning(store, harness) {
   if (!harness || harness === HUMAN_HARNESS) return null;
   if (consumersFor(store, harness).length > 0) return null;

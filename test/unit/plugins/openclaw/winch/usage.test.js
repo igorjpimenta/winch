@@ -1,4 +1,3 @@
-// usage.test.js — pure mapping and HTTP shape for the openclaw usage reporter.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { accumulateUsage, carriesItemId, llmOutputUsage, reportReplyUsage, runUsageBody, usageFromReplyEvent, usageBody, postUsage } from "../../../../../plugins/openclaw/winch/usage.js";

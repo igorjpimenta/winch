@@ -2,8 +2,6 @@ import { normalizeRemote, canonicalRemote, redactRemote } from "./remote.js";
 import { cloneExists, unpushedBranches } from "./git.js";
 
 export function createRepoRemotes({ db, now, settings, getRepo, adoptable }) {
-  // `bind --remote` accepts a URL or a key `repo remote add` already recorded,
-  // so a slice can be bound without retyping the transport.
   function resolveRemote(remote) {
     const key = String(remote ?? "").trim();
     const known = key ? getRepo(key) : null;
@@ -12,8 +10,6 @@ export function createRepoRemotes({ db, now, settings, getRepo, adoptable }) {
     return { url, key: canonicalRemote(url) };
   }
 
-  // `state` is what the last clone or fetch did; it is never rewritten when the
-  // bare clone disappears under it, so a read has to stat the directory.
   function remoteAdd({ remote, at = now() } = {}) {
     const { url, key } = resolveRemote(remote);
     const existing = getRepo(key);
@@ -29,6 +25,8 @@ export function createRepoRemotes({ db, now, settings, getRepo, adoptable }) {
     return { ...getRepo(key), url: redactRemote(url), exists: cloneExists(settings.gitDirFor(key)) };
   }
 
+  // `state` is what the last clone or fetch did; it is never rewritten when the
+  // bare clone disappears under it, so a read has to stat the directory.
   function remoteList() {
     return db.prepare(`
       SELECT r.*, (SELECT COUNT(*) FROM repo_checkouts c WHERE c.repo_id = r.id) AS checkouts

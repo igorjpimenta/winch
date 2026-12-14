@@ -1,5 +1,3 @@
-// Human assignments use the reserved `human` / `human_in_the_loop` pair so
-// they keep ready/in_progress semantics without pretending to be an agent.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "../../../src/reserved.js";

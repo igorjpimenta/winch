@@ -1,5 +1,3 @@
-// Epic facade: a small vocabulary over the recursive item API.
-
 export function createEpicApi({ core, apis }) {
   const { db } = core;
 

@@ -1,4 +1,3 @@
-// index.test.js — index.js: assembly, identity refusal, dispatch and config.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { makeHarness, ATLAS, WORKER } from "./_harness.js";

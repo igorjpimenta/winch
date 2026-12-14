@@ -1,6 +1,3 @@
-// The capability registry: a toggle and its settings per capability, with a
-// known capability's missing row reading as on.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeStore, seedHierarchy } from "./_helpers.js";

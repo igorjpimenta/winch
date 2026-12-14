@@ -1,12 +1,7 @@
-// schema.js — one recursive item tree with lifecycle,
-// attempts, sessions, artifacts and an append-only ledger.
-//
-// Drizzle owns the table/column types, constraints, indexes, generated
-// columns and relations; drizzle-kit generates the SQL in .migrations/ from
-// this file. The src/store modules query these tables directly.
-//
-// The tree is `parent_id`: a task can split into subtasks without a schema
-// change. `id` is opaque — nothing may parse it; `kind` is the discriminator.
+// schema.js — Drizzle owns the table/column types, constraints, indexes and
+// relations; drizzle-kit generates the SQL in .migrations/ from this file
+// (the src/store modules query these tables directly). `id` is opaque —
+// nothing may parse it; `kind` is the discriminator.
 
 import { sql } from "drizzle-orm";
 import {
@@ -35,6 +30,12 @@ export const EDGE_KINDS = ["depends_on"];
 export const DELIVERY_STATUSES = ["pending", "delivering", "delivered", "dead", "cancelled"];
 export const WEBHOOK_STATES = ["active", "suspect", "disabled"];
 export const USAGE_SOURCES = ["api"];
+// Checkout vocabulary. `bound` is a registered remote and branch with no
+// directory yet, `failed` the attempt that did not finish; only `ready` is a
+// working tree. meta.liveStates announces a row, meta.satisfiedStates makes
+// it usable — satisfied ⊂ live, so a row can be announced without being usable.
+export const CHECKOUT_STATES = ["bound", "ready", "failed"];
+export const SATISFIED_STATES = ["ready"];
 
 const inList = (values) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 
@@ -92,7 +93,7 @@ export const repos = sqliteTable("repos", {
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
   uniqueIndex("uq_repos_git_dir").on(table.gitDir),
-  check("repos_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
+  check("repos_state", sql`${table.state} IN (${inList(CHECKOUT_STATES)})`),
 ]);
 
 // The worktree belongs to the workspace that holds the directory, not to the
@@ -114,7 +115,7 @@ export const repoCheckouts = sqliteTable("repo_checkouts", {
   uniqueIndex("uq_repo_checkouts_workspace").on(table.workspaceId),
   uniqueIndex("uq_repo_checkouts_path").on(table.path),
   index("idx_repo_checkouts_repo").on(table.repoId),
-  check("repo_checkouts_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
+  check("repo_checkouts_state", sql`${table.state} IN (${inList(CHECKOUT_STATES)})`),
 ]);
 
 export const itemState = sqliteTable("item_state", {

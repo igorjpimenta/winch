@@ -1,5 +1,3 @@
-// read.js — one read tool, any level: epic, story or task. The row's `kind`
-// selects the level.
 import { depsResolved } from "../deps.js";
 import { ok, err, collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
 

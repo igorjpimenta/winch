@@ -1,5 +1,3 @@
-// merges.test.js — marker parsing, merge/close outcomes, idempotence,
-// tag command contract.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

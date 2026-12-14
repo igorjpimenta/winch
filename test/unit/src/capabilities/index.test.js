@@ -1,6 +1,3 @@
-// The item's capability list: enabled names that apply to its kind, plus any
-// layer that is live for it.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeStore, seedHierarchy } from "../store/_helpers.js";

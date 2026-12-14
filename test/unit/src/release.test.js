@@ -1,5 +1,3 @@
-// release.test.js — notes rendering from the store + the git/gh
-// command contract (via injected exec; real gh is the post-merge smoke).
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

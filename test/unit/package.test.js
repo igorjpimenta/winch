@@ -1,6 +1,3 @@
-// package.test.js — the repo root is an MCP server package, not an
-// openclaw extension. A clone under a harness's extension directory must not
-// be auto-discovered as a second winch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";

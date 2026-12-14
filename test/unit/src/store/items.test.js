@@ -1,5 +1,3 @@
-// The mechanics the recursive model exists for: nested items, attempt
-// history, generated columns, and ids that carry no kind.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

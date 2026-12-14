@@ -50,8 +50,7 @@ function dispatchAuthHeaders() {
   return headers;
 }
 
-// Best-effort by design: any failure returns null and the session starts
-// without a workspace, because a missed read must not lose the wake.
+// Best-effort by contract (plugins/README.md): a missed read must not lose the wake.
 export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = console, timeoutMs = 3000 }) {
   if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("workspace")) return null;
   try {
@@ -59,8 +58,7 @@ export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = con
     const res = await fetch(url, { headers: dispatchAuthHeaders(), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return null;
     const data = (await res.json())?.data;
-    // A row can outlive its directory (manual delete, unmounted volume); using
-    // that path as the session cwd would fail the spawn and drop the wake.
+    // A row can outlive its directory; a stale path must not drop the wake (plugins/README.md).
     if (typeof data?.path !== "string" || data.path === "" || data.exists === false) return null;
     return data.path;
   } catch (err) {
@@ -69,9 +67,7 @@ export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = con
   }
 }
 
-// Same contract as workspaceCwd: a missed read must not lose the wake. The
-// repo is preferred only when a checkout exists; a bound but uncloned task
-// still starts in its workspace.
+// Same best-effort contract as workspaceCwd (plugins/README.md): repo only when a checkout exists.
 export async function repoContext({ baseUrl, itemId, capabilities, logger = console, timeoutMs = 3000 }) {
   if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("repo")) return null;
   try {
@@ -100,9 +96,7 @@ export async function repoCwd(opts) {
   return repo?.exists ? repo.path : null;
 }
 
-// The wake is the only moment the agent can be told, for free, where it is.
-// A bound task without a tree says so in the prompt instead of quietly
-// starting in the workspace.
+// The wake is the agent's only free chance to learn where the task is (plugins/README.md).
 export async function sessionContext(opts) {
   const repo = await repoContext(opts);
   const logger = opts.logger ?? console;

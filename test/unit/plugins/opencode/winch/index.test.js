@@ -1,5 +1,3 @@
-// index.test.js — the opencode adapter stamps a whole identity pair on winch
-// calls, from the session's agent, and never trusts a model-supplied pair.
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

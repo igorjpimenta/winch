@@ -1,5 +1,3 @@
-// meta.test.js — pure-function tests for the openclaw companion hook; runs
-// under `node --test test/unit/plugins/` (part of `npm test`) with no gateway runtime.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isWinchTool, buildWinchMeta } from "../../../../../plugins/openclaw/winch/meta.js";

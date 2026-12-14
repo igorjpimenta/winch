@@ -6,10 +6,8 @@ import { createRepoBind } from "./bind.js";
 import { createRepoCheckout } from "./checkout.js";
 import { createRepoReads } from "./reads.js";
 import { createRepoMaintenance } from "./maintenance.js";
+import { CHECKOUT_STATES, SATISFIED_STATES } from "../../schema.js";
 
-// `state` is what the last checkout winch ran did, not what the disk says:
-// an agent that creates the worktree itself never writes here, so `exists` is
-// the live truth and this column only needs to explain a failure.
 export const meta = {
   name: "repo",
   kinds: ["task"],
@@ -18,11 +16,8 @@ export const meta = {
   // the directory that contains it.
   itemKey: { column: "workspace_id", via: "workspaces" },
   requires: ["workspace"],
-  liveStates: ["bound", "ready", "failed"],
-  // A worktree exists only after checkout succeeded; `bound` is a registered
-  // remote and branch with no directory yet, and `failed` is the attempt that
-  // did not finish.
-  satisfiedStates: ["ready"],
+  liveStates: CHECKOUT_STATES,
+  satisfiedStates: SATISFIED_STATES,
   lazy: true,
   summary: "a git worktree of a shared remote, on a branch of its own",
   satisfiedBy: "backlog_capability_bind bind, then backlog_capability_prepare checkout",

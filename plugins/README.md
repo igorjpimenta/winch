@@ -37,6 +37,31 @@ last step's token snapshot). Both post fire-and-forget with `WINCH_DISPATCH_URL`
 and `WINCH_DISPATCH_TOKEN`; a failed post never affects the host turn, and the
 server dedups on the turn id.
 
+## Contracts shared by both adapters
+
+opencode and openclaw implement the same blocks of behavior; the canonical
+text lives here so a fix lands once. Each block's code carries a one-line
+pointer back to this section.
+
+**Best-effort context reads.** `workspaceCwd` and `repoContext` return null
+on any failure and the session starts without a workspace: a missed read
+must not lose the wake. A row can outlive its directory (manual delete,
+unmounted volume), so the path from the row is only used when it still
+exists — session-cwd into a missing directory would fail the spawn and drop
+the wake. The repo is preferred only when a checkout exists; a bound but
+uncloned task still starts in its workspace.
+
+**Prompt placement.** The wake is the only moment the agent can be told, for
+free, where it is: a bound task without a tree says so in the prompt instead
+of quietly starting in the workspace.
+
+**Session binding.** The server binds a session to an item only for a call
+carrying an item id (`backlog_claim`, `get`, `update`, `append`, ...).
+`accept_wake` carries an admissionId, so it alone does not bind; reporting is
+armed on the first call that can actually attribute the row.
+
+**Session key.** The winch server keys sessions by `<harness>:<agent>:<external session>`.
+
 ## openclaw
 
 Setup verified against the existing extension wiring: every loaded extension

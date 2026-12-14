@@ -82,8 +82,6 @@ export function createRepoCheckout({ db, now, settings, scope, get, getRepo, ado
     return { results, count: results.length, failed: results.filter((r) => !r.ok).length };
   }
 
-  // The pre-flight the wake cannot do: resolve the remote and the base without
-  // cloning anything. Network, so it is an operator verb, never a read.
   function probe({ itemId, timeoutMs = 30_000 } = {}) {
     const row = get(itemId);
     if (!row) throw new Error(`repo: nothing bound for ${itemId} — bind first`);

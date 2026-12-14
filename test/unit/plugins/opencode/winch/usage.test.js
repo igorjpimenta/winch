@@ -1,4 +1,3 @@
-// usage.test.js — pure mapping and HTTP shape for the opencode usage reporter.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { carriesItemId, isFinalAssistant, usageFromAssistantMessage, usageBody, postUsage, remember } from "../../../../../plugins/opencode/winch/usage.js";

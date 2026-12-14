@@ -1,5 +1,3 @@
-// backlog_delegate: the parent stays with the accountable; the child carries
-// the worker. Closing the child returns the parent to ready.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "../../../../src/reserved.js";

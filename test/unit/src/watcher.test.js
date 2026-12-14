@@ -1,4 +1,3 @@
-// watcher.test.js — tick manifest: sweep, routing split, blocked list.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

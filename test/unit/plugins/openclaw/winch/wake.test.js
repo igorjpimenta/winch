@@ -1,7 +1,3 @@
-// A wake with a workspace must reach the agent turn from inside that
-// workspace. The spawned process cwd alone is not enough: OpenClaw resolves the
-// run cwd from the session entry, so the wake session is created with the
-// workspace before the CLI starts the turn on that key.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";

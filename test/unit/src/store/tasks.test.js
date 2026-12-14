@@ -1,5 +1,3 @@
-// Dependency waits: a delegated parent parks in blocked and returns to ready
-// only when every child dependency is terminal.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addDep } from "../../../../src/deps.js";

@@ -1,5 +1,3 @@
-// cli.test.js — serve --mcp stdio takes no identity flags: the harness is
-// env-only and agent/session arrive per call via the companion plugin.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";

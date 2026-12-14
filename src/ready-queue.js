@@ -1,22 +1,8 @@
 // ready-queue.js — compute "what's ready to work on" for a given agent.
-//
-// A task is *ready* iff:
-//   - status = 'ready' (which the store only permits for an assigned pair)
-//   - all of its outgoing deps resolve to status in {done, cancelled}
-//   - nearest story status in {ready, in_progress}
-//   - (when agentId is supplied) assigned to the same harness:agent pair
-//   - (when capabilities supplied) intersection with task/story tags is non-empty
-//
-// The reserved `human` / `human_in_the_loop` pair is ready for a person, never
-// for an agent: dispatchers must keep it out of agent wake lists.
-//
-// Ordering: priority DESC (cascading story/epic priority on tie),
-//           then created_at ASC.
 
 import { depsResolved } from "./deps.js";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "./reserved.js";
 
-// Items carry `tags`; `capabilities` is what the agent offers.
 function effectiveTags(task, story) {
   if (Array.isArray(task.tags) && task.tags.length > 0) return task.tags;
   if (Array.isArray(story?.tags) && story.tags.length > 0) return story.tags;

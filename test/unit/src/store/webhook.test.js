@@ -1,5 +1,3 @@
-// webhook.test.js — subscriptions are keyed by topic and id, so one id can
-// carry independent endpoints for different purposes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeStore } from "./_helpers.js";

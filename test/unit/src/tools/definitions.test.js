@@ -1,4 +1,3 @@
-// definitions.test.js — definitions.js: the contract a harness reads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TOOL_DEFS } from "../../../../src/tools/definitions.js";

@@ -1,15 +1,8 @@
 // identity.js — harness declared, agent and session stamped per call.
 //
-// One thing is declared, two things arrive with the work. The server is
-// CONSTRUCTED with the harness it serves (each MCP entry names its own
-// consumer); the agent and session of each call
-// are the calling harness's job to stamp — via the before_tool_call
-// companion plugin — exactly the way lineage attributes per-call cost to an
-// agent and a session instead of a configured default.
-//
+// One thing is declared, two things arrive with the work.
 // Nothing here defaults, ever: an unnamed harness refuses construction, and
-// an unstamped call refuses execution. A key that cannot say which harness
-// and which of its calls it belongs to would poison claims.
+// an unstamped call refuses execution.
 
 import { isReservedLayer } from "./reserved.js";
 
@@ -60,7 +53,6 @@ export function assertDeclaration(base) {
   return { harness: h };
 }
 
-/** Build a declaration from environment variables (the CLI path). */
 export function declaredFromEnv(env = process.env) {
   return assertDeclaration({ harness: env.WINCH_HARNESS });
 }

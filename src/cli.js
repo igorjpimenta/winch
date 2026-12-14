@@ -1,6 +1,4 @@
-// cli.js — winch subcommands over the shared store. Every subcommand that
-// needs the DB resolves it through paths.js: WINCH_DB, else
-// ~/.winch/store.sqlite.
+// cli.js — winch subcommands over the shared store.
 
 import { readFileSync } from "node:fs";
 import crypto from "node:crypto";
@@ -20,7 +18,6 @@ import { CAPABILITIES } from "./capabilities/index.js";
 
 export { resolveDbPath };
 
-// stdout is the data channel for every subcommand; diagnostics go to stderr.
 function openStore(explicitConfig) {
   return createStore({ dbPath: resolveDbPath(), config: explicitConfig, notifyDispatch: true });
 }

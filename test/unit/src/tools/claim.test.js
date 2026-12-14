@@ -1,4 +1,3 @@
-// claim.test.js — claim.js: by id, or the next ready task; caps, dryRun, races.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { makeHarness, ATLAS, WORKER } from "./_harness.js";

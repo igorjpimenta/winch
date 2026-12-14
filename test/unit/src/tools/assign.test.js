@@ -1,6 +1,3 @@
-// assign.test.js — backlog_assign behaves like any other tool: the caller is
-// attributed by identity, and the only refusals are task-level (missing task,
-// or a live claim that belongs to someone else).
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

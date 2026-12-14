@@ -1,4 +1,3 @@
-// report.test.js — report.js: update, done (with the epic marker), block, resume.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { makeHarness, ATLAS, WORKER } from "./_harness.js";
