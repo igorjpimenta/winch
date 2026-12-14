@@ -356,7 +356,10 @@ test("the capability route reads the layer without provisioning it", async () =>
   assert.deepEqual(await res.json(), {
     name: "workspace",
     itemId: task.id,
+    declared: false,
+    applies: true,
     enabled: true,
+    satisfied: false,
     data: { state: null, path: null, since: null, exists: false },
   });
   assert.equal(store.workspace.get(task.id), null, "the route creates no row");
@@ -372,7 +375,7 @@ test("the capability route reads the layer without provisioning it", async () =>
 
   const list = await fetch(`${base}/capabilities`);
   assert.equal(list.status, 200);
-  assert.deepEqual(await list.json(), [{ name: "workspace", enabled: true }], "names and toggles only");
+  assert.deepEqual(await list.json(), [{ name: "repo", enabled: true }, { name: "workspace", enabled: true }], "names and toggles only");
 });
 
 test("recover endpoint offers queued work", async () => {
@@ -993,7 +996,7 @@ test("a settle notification on the server frees the running window", async () =>
 
 // The dispatch loop under load: a burst, a lost child and the lease — the
 // sequencing the live queue is checked against. These need their own store:
-// the shared fixture expires offers in 50 ms, which would fight the clock the
+// the shared fixture's offer TTL is short enough to fight the clock the
 // assertions move.
 const SOAK_LEASE_MS = 300000;
 

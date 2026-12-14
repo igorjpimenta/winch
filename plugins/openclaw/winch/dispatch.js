@@ -86,10 +86,11 @@ export function registerReceiver({ api, bearer, wake, started, baseUrl = process
       started?.set(key, now);
       Promise.resolve()
         .then(async () => {
-          const cwd = await workspaceCwd({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
+          const { cwd, note } = await sessionContext({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
+          const prompt = wakeMessage(body);
           return wake({
             agent: body.agent,
-            message: wakeMessage(body),
+            message: note ? `${prompt}\n\n${note}` : prompt,
             sessionKey: body.itemId,
             kind: body.kind,
             admissionId: body.admissionId,
@@ -134,6 +135,59 @@ export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = con
   }
 }
 
+// Same contract as workspaceCwd: a missed read must not lose the wake. The
+// repo is preferred only when a checkout exists; a bound but uncloned task
+// still starts in its workspace.
+export async function repoContext({ baseUrl, itemId, capabilities, logger = console, timeoutMs = 3000 }) {
+  if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("repo")) return null;
+  try {
+    const url = `${String(baseUrl).replace(/\/+$/, "")}/capabilities/repo?item=${encodeURIComponent(itemId)}`;
+    const res = await fetch(url, { headers: dispatchAuthHeaders(), signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const data = (await res.json())?.data;
+    if (typeof data?.path !== "string" || data.path === "") return null;
+    return {
+      path: data.path,
+      key: data.key ?? null,
+      branch: data.branch ?? null,
+      base: data.base ?? null,
+      state: data.state ?? null,
+      exists: data.exists === true,
+      error: data.error ?? null,
+    };
+  } catch (err) {
+    logger?.warn?.(`winch: repo for ${itemId} unavailable: ${err?.message ?? err}`);
+    return null;
+  }
+}
+
+export async function repoCwd(opts) {
+  const repo = await repoContext(opts);
+  return repo?.exists ? repo.path : null;
+}
+
+// The wake is the only moment the agent can be told, for free, where it is.
+// A bound task without a tree says so in the prompt instead of quietly
+// starting in the workspace.
+export async function sessionContext(opts) {
+  const repo = await repoContext(opts);
+  const logger = opts.logger ?? console;
+  if (!repo) return { cwd: await workspaceCwd(opts), note: null };
+  if (repo.exists) {
+    return { cwd: repo.path, note: `Worktree: ${repo.key} on ${repo.branch} (base ${repo.base}) at ${repo.path}.` };
+  }
+  const why = repo.error ? `: ${repo.error}` : "";
+  logger?.warn?.(`winch: ${opts.itemId} is bound to ${repo.key} but has no worktree (state ${repo.state}${why})`);
+  return {
+    cwd: await workspaceCwd(opts),
+    note: `Note: this task is bound to ${repo.key} but has no worktree (state ${repo.state}${why}). You are in the workspace, not the checkout.`,
+  };
+}
+
+export async function sessionCwd(opts) {
+  return (await sessionContext(opts)).cwd;
+}
+
 function wakeMessage({ itemId, kind, admissionId, attemptNo, leaseEpoch }) {
   if (kind === "story" || kind === "append" || kind === "review") {
     return `Call backlog_accept_wake with admissionId "${admissionId}", attemptNo ${attemptNo}, and leaseEpoch ${leaseEpoch ?? 0} before working on ${itemId}.`;
@@ -173,10 +227,11 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
     started.set(key, now);
     Promise.resolve()
       .then(async () => {
-        const cwd = await workspaceCwd({ baseUrl, itemId: row.task.id, capabilities: row.capabilities, logger });
+        const { cwd, note } = await sessionContext({ baseUrl, itemId: row.task.id, capabilities: row.capabilities, logger });
+        const prompt = resumePrompt(row);
         return wake({
           agent: row.task.assignee_agent,
-          message: resumePrompt(row),
+          message: note ? `${prompt}\n\n${note}` : prompt,
           sessionKey: row.task.id,
           kind: "resume",
           itemId: row.task.id,
@@ -197,10 +252,11 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
     started.set(key, now);
     Promise.resolve()
       .then(async () => {
-        const cwd = await workspaceCwd({ baseUrl, itemId: row.itemId, capabilities: row.capabilities, logger });
+        const { cwd, note } = await sessionContext({ baseUrl, itemId: row.itemId, capabilities: row.capabilities, logger });
+        const prompt = wakeMessage(row);
         return wake({
           agent: row.agent,
-          message: wakeMessage(row),
+          message: note ? `${prompt}\n\n${note}` : prompt,
           sessionKey: row.itemId,
           kind: row.kind,
           admissionId: row.admissionId,
@@ -265,10 +321,9 @@ export function postSettle({ baseUrl, admissionId = null, itemId = null, attempt
   }).catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
 }
 
-// The receiver is registered from plugin register() — before the gateway HTTP
-// server binds; a route attached from this service start never reaches the
-// live listener (observed 404 on /api/winch/dispatch). startDispatch owns only
-// the register/reconcile loop.
+// Registered from plugin register(), before the gateway binds its HTTP server: a
+// route attached from service start never reaches the live listener. This owns
+// only the register/reconcile loop.
 export function startDispatch({ cfg = {}, harness = cfg.winchHarness ?? process.env.WINCH_HARNESS ?? "openclaw", wake, started = new Map(), logger = console }) {
   if (cfg.dispatchEnabled === false) return null;
   const executorId = cfg.winchExecutorId ?? process.env.WINCH_EXECUTOR_ID;

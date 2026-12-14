@@ -22,8 +22,8 @@ test("the seed row is workspace, enabled, with empty config", (t) => {
   assert.equal(row.enabled, true);
   assert.equal(row.known, true);
   assert.deepEqual(row.config, {});
-  assert.deepEqual(store.capability.names(), ["workspace"]);
-  assert.deepEqual(store.capability.list().map((r) => r.name), ["workspace"]);
+  assert.deepEqual(store.capability.names(), ["repo", "workspace"]);
+  assert.deepEqual(store.capability.list().map((r) => r.name), ["repo", "workspace"]);
 });
 
 test("set persists the toggle and the settings", (t) => {
@@ -54,7 +54,7 @@ test("a stale row for an unimplemented name is hidden instead of honored", (t) =
   const store = makeStore(t);
   store.db.prepare("INSERT INTO capabilities(name, enabled, config_json, updated_at) VALUES ('ghost', 1, '{}', 1)").run();
 
-  assert.deepEqual(store.capability.names(), ["workspace"], "names() only lists what this build implements");
+  assert.deepEqual(store.capability.names(), ["repo", "workspace"], "names() only lists what this build implements");
   assert.equal(store.capability.enabled("ghost"), false);
   assert.equal(store.capability.list().find((r) => r.name === "ghost").known, false, "the operator can still see it");
 });
@@ -79,7 +79,10 @@ test("read reports the toggle and a layerless item without provisioning it", (t)
   assert.deepEqual(store.capability.read("workspace", task.id), {
     name: "workspace",
     itemId: task.id,
+    declared: false,
+    applies: true,
     enabled: true,
+    satisfied: false,
     data: { state: null, path: null, since: null, exists: false },
   });
   assert.equal(store.workspace.get(task.id), null, "a read creates no row");
@@ -100,7 +103,10 @@ test("read applies the capability's kinds: a story is never offered workspace", 
   assert.deepEqual(store.capability.read("workspace", story.id), {
     name: "workspace",
     itemId: story.id,
+    declared: false,
+    applies: false,
     enabled: false,
+    satisfied: false,
     data: {},
   });
 });

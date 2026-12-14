@@ -181,6 +181,40 @@ test("an assignment that does not enqueue (in_progress no-op) does not warn", as
   assert.equal(r.details.warning, undefined);
 });
 
+test("assign refuses a task whose declared capability is not set up", async () => {
+  const epic = store.epic.create({ title: "E-cap", status: "in_progress" });
+  const story = store.story.create({ epicId: epic.id, title: "S-cap", status: "in_progress" });
+  const task = store.task.create({ storyId: story.id, title: "T-cap", capabilities: ["repo"] });
+
+  const r = await handle("backlog_assign", { id: task.id, agent: "tester" }, PLANNER);
+  assert.equal(r.details.reason, "rejected");
+  assert.match(r.content[0].text, /repo/);
+  assert.match(r.content[0].text, /winch repo checkout/);
+  assert.equal(store.task.get(task.id).status, "backlog");
+  assert.equal(store.task.get(task.id).assigned, null);
+});
+
+test("assign proceeds when every declared capability has a live layer", async () => {
+  const epic = store.epic.create({ title: "E-cap2", status: "in_progress" });
+  const story = store.story.create({ epicId: epic.id, title: "S-cap2", status: "in_progress" });
+  const task = store.task.create({ storyId: story.id, title: "T-cap2", capabilities: ["workspace"] });
+
+  const r = await handle("backlog_assign", { id: task.id, agent: "tester" }, PLANNER);
+  assert.equal(r.details.status, "ok");
+  assert.equal(store.task.get(task.id).status, "ready");
+});
+
+test("the item view separates declared capabilities from missing ones", () => {
+  const epic = store.epic.create({ title: "E-view", status: "in_progress" });
+  const story = store.story.create({ epicId: epic.id, title: "S-view", status: "in_progress" });
+  const task = store.task.create({ storyId: story.id, title: "T-view", capabilities: ["workspace", "repo"] });
+
+  const view = store.item.get(task.id);
+  assert.deepEqual(view.capabilities_declared, ["repo", "workspace"]);
+  assert.deepEqual(view.capabilities, ["workspace"]);
+  assert.deepEqual(view.capabilities_missing, [{ name: "repo", reason: "unbound" }]);
+});
+
 test("story assignment warns no_route only when it moves the story to ready", async () => {
   const epic = store.epic.create({ title: "E-route", status: "in_progress" });
   const backlog = store.story.create({ epicId: epic.id, title: "S-route", status: "backlog" });

@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { createWakeGuard, postSettle, recoverOnce, registerReceiver, resumePrompt, workspaceCwd } from "../../../../../plugins/openclaw/winch/dispatch.js";
+import { createWakeGuard, postSettle, recoverOnce, registerReceiver, resumePrompt, sessionContext, sessionCwd, workspaceCwd } from "../../../../../plugins/openclaw/winch/dispatch.js";
 
 test("recoverOnce wakes resume and start rows once", async () => {
   const calls = [];
@@ -173,6 +173,42 @@ test("a workspace the layer reports missing is not used as the session cwd", asy
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
     assert.equal(await workspaceCwd({ baseUrl, itemId: "TASK-missing", capabilities: ["workspace"], logger: null }), null);
     assert.equal(await workspaceCwd({ baseUrl, itemId: "TASK-live", capabilities: ["workspace"], logger: null }), "/tmp/ws/TASK-live");
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("the session starts in the checkout and falls back to the workspace", async () => {
+  const server = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url.startsWith("/capabilities/repo")) {
+      const uncloned = req.url.includes("item=TASK-uncloned");
+      return res.end(JSON.stringify({
+        name: "repo",
+        enabled: true,
+        data: uncloned
+          ? { state: "bound", path: "/tmp/repo/TASK-uncloned", exists: false, key: "github.com/acme/site", branch: "winch/TASK-uncloned", base: "main" }
+          : { state: "ready", path: "/tmp/repo/TASK-live", exists: true, key: "github.com/acme/site", branch: "winch/TASK-live", base: "main" },
+      }));
+    }
+    res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-live", exists: true } }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const capabilities = ["repo", "workspace"];
+    assert.equal(await sessionCwd({ baseUrl, itemId: "TASK-live", capabilities, logger: null }), "/tmp/repo/TASK-live");
+    assert.equal(await sessionCwd({ baseUrl, itemId: "TASK-uncloned", capabilities, logger: null }), "/tmp/ws/TASK-live", "a bound but uncloned task keeps the workspace cwd");
+    assert.equal(await sessionCwd({ baseUrl, itemId: "TASK-live", capabilities: ["workspace"], logger: null }), "/tmp/ws/TASK-live", "a wake that does not name repo never reads it");
+
+    const live = await sessionContext({ baseUrl, itemId: "TASK-live", capabilities, logger: null });
+    assert.match(live.note, /github\.com\/acme\/site on winch\/TASK-live \(base main\)/, "the wake names the tree, the branch and the base");
+
+    const warns = [];
+    const missing = await sessionContext({ baseUrl, itemId: "TASK-uncloned", capabilities, logger: { warn: (m) => warns.push(m) } });
+    assert.equal(missing.cwd, "/tmp/ws/TASK-live", "a bound but uncloned task still wakes");
+    assert.match(missing.note, /no worktree \(state bound\)/, "and the prompt says so");
+    assert.equal(warns.length, 1, "and the log says so");
   } finally {
     await new Promise((r) => server.close(r));
   }

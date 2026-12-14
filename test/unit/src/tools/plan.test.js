@@ -46,6 +46,59 @@ test("plan records who created the epic, and append reopens a closed one", async
   assert.equal(h.store.epic.get(body.epic.id).status, "in_progress");
 });
 
+test("story capabilities default onto its tasks and are reported back", async () => {
+  const res = await h.call("backlog_plan", {
+    epic: { title: "Worktree work" },
+    stories: [{
+      title: "Edit the repo",
+      capabilities: ["workspace"],
+      tasks: [{ title: "first" }, { title: "second", capabilities: [] }],
+    }],
+  });
+  assert.equal(res.details.status, "ok");
+  const body = JSON.parse(res.content[0].text);
+  const [first, second] = body.stories[0].tasks;
+  assert.deepEqual(first.capabilities, ["workspace"]);
+  assert.deepEqual(second.capabilities, [], "an explicit empty list overrides the story default");
+  assert.deepEqual(h.store.task.get(first.id).capabilities_declared, ["workspace"]);
+  assert.deepEqual(h.store.story.get(body.stories[0].id).capabilities_declared, ["workspace"]);
+});
+
+test("a declaration the deployment cannot serve warns instead of failing the plan", async () => {
+  h.store.capability.set("repo", { enabled: false });
+  const res = await h.call("backlog_plan", {
+    epic: { title: "Needs a worktree" },
+    stories: [{ title: "S", tasks: [{ title: "edit", capabilities: ["repo"] }] }],
+  });
+  assert.equal(res.details.status, "ok");
+  const body = JSON.parse(res.content[0].text);
+  const warnings = body.warnings ?? [body.warning];
+  assert.ok(warnings.some((w) => w.code === "capability_unmet" && w.capabilities.includes("repo")));
+});
+
+test("an unknown capability rejects the plan before anything is written", async () => {
+  const before = h.store.db.prepare("SELECT COUNT(*) AS n FROM items").get().n;
+  const res = await h.call("backlog_plan", {
+    epic: { title: "nope" },
+    stories: [{ title: "S", tasks: [{ title: "t", capabilities: ["git-magic"] }] }],
+  });
+  assert.equal(res.details.reason, "rejected");
+  assert.match(res.content[0].text, /unknown capability: git-magic/);
+  assert.equal(h.store.db.prepare("SELECT COUNT(*) AS n FROM items").get().n, before);
+  assert.equal(h.store.db.prepare("SELECT COUNT(*) AS n FROM item_capabilities").get().n, 0);
+});
+
+test("an appended task inherits its story's declarations", async () => {
+  const planned = await h.call("backlog_plan", {
+    epic: { title: "E" },
+    stories: [{ title: "S", capabilities: ["workspace"], tasks: [{ title: "t" }] }],
+  });
+  const { stories } = JSON.parse(planned.content[0].text);
+  const res = await h.call("backlog_append", { storyId: stories[0].id, tasks: [{ title: "late" }] });
+  const body = JSON.parse(res.content[0].text);
+  assert.deepEqual(body.tasks[0].capabilities, ["workspace"]);
+});
+
 test("plan rejects a bad plan without leaving partial records", async () => {
   const before = h.store.db.prepare("SELECT COUNT(*) AS n FROM items WHERE kind='epic'").get().n;
   const dup = await h.call("backlog_plan", {

@@ -1,6 +1,7 @@
 // plan.js — create and reshape the plan: plan, append, drop, restore.
 import { addDep } from "../deps.js";
-import { ok, err, noSubscriptionWarning } from "./shared.js";
+import { validateDeclarations } from "../capabilities/index.js";
+import { ok, err, noSubscriptionWarning, capabilityWarning, warningFields } from "./shared.js";
 
 export function createPlanTools({ store, logger }) {
   return {
@@ -9,6 +10,17 @@ export function createPlanTools({ store, logger }) {
       const storiesIn = args?.stories;
       if (!epicIn?.title || !Array.isArray(storiesIn) || storiesIn.length === 0) {
         return err("backlog_plan: epic.title and at least one story are required", "rejected");
+      }
+      // A declaration is checked before the first row: an unknown name would
+      // leave a task that can never be assigned. Stories declare for their
+      // tasks, so the kind that must accept the capability is `task`.
+      try {
+        for (const s of storiesIn) {
+          validateDeclarations("task", s?.capabilities);
+          for (const t of s?.tasks ?? []) validateDeclarations("task", t?.capabilities);
+        }
+      } catch (e) {
+        return err(`backlog_plan: ${e?.message}`, "rejected");
       }
       // Validate keys and dependency direction before writing anything:
       // backward-only edges make the plan acyclic without a graph search,
@@ -54,6 +66,7 @@ export function createPlanTools({ store, logger }) {
             status: "backlog",
             priority: s.priority ?? epic.priority,
             tags: s.tags,
+            capabilities: s.capabilities,
           });
           createdIds.push(story.id);
           const tasks = (s.tasks ?? []).map((t, ti) => {
@@ -66,10 +79,11 @@ export function createPlanTools({ store, logger }) {
               executionKind: t.executionKind ?? "manual",
               executionArgs: t.executionArgs,
               tags: t.tags ?? s.tags,
+              capabilities: t.capabilities ?? s.capabilities,
             });
             createdIds.push(task.id);
             idByKey.set(key, task.id);
-            return { id: task.id, key, title: task.title };
+            return { id: task.id, key, title: task.title, capabilities: task.capabilities_declared };
           });
           return { id: story.id, title: story.title, acceptance: story.acceptance ?? null, tasks };
         });
@@ -82,11 +96,25 @@ export function createPlanTools({ store, logger }) {
           }
         }
         logger?.info?.(`backlog: ${identity.harness}:${identity.agent} planned ${epic.id} (${flat.length} tasks)`);
-        const warning = noSubscriptionWarning(store);
-        if (warning) logger?.warn?.(`backlog: ${warning.message}`);
+        const unmet = [];
+        const seen = new Set();
+        for (const id of stories.flatMap((s) => s.tasks.map((t) => t.id))) {
+          for (const m of store.capability.unmet(id)) {
+            const key = `${m.name}:${m.reason}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            // Unbound is the expected state between plan and the operator's
+            // bind; only a declaration that can never be met is a warning.
+            if (m.reason !== "unbound") unmet.push(m);
+          }
+        }
+        const warnings = warningFields([noSubscriptionWarning(store), capabilityWarning(unmet)]);
+        for (const w of warnings.warnings ?? (warnings.warning ? [warnings.warning] : [])) {
+          logger?.warn?.(`backlog: ${w.message}`);
+        }
         return ok(
-          JSON.stringify({ epic: { id: epic.id, title: epic.title }, stories, dependencies, ...(warning ? { warning } : {}) }),
-          { status: "ok", agentId: identity.agent, epicId: epic.id, tasks: flat.length, ...(warning ? { warning } : {}) }
+          JSON.stringify({ epic: { id: epic.id, title: epic.title }, stories, dependencies, ...warnings }),
+          { status: "ok", agentId: identity.agent, epicId: epic.id, tasks: flat.length, ...warnings }
         );
       } catch (e) {
         // The epic is the root; deleting it cascades everything written under it.
@@ -113,6 +141,15 @@ export function createPlanTools({ store, logger }) {
       if (!args?.stories?.length && !args?.tasks?.length) {
         return err("backlog_append: pass stories[] or tasks[]", "rejected");
       }
+      try {
+        for (const st of args.stories ?? []) {
+          validateDeclarations("task", st?.capabilities);
+          for (const t of st?.tasks ?? []) validateDeclarations("task", t?.capabilities);
+        }
+        for (const t of args.tasks ?? []) validateDeclarations("task", t?.capabilities);
+      } catch (e) {
+        return err(`backlog_append: ${e?.message}`, "rejected");
+      }
       // Appending after a close is a review finding: reopen the containers so
       // the new work can actually be claimed.
       if (epic && (epic.status === "done" || epic.status === "cancelled")) {
@@ -135,6 +172,7 @@ export function createPlanTools({ store, logger }) {
             status: "backlog",
             priority: st.priority ?? epic.priority,
             tags: st.tags,
+            capabilities: st.capabilities,
           });
           created.stories.push({ id: row.id, title: row.title });
           (st.tasks ?? []).forEach((t, ti) => {
@@ -163,11 +201,15 @@ export function createPlanTools({ store, logger }) {
             executionKind: t.executionKind ?? "manual",
             executionArgs: t.executionArgs,
             tags: t.tags ?? parent?.tags,
+            capabilities: t.capabilities ?? parent?.capabilities_declared,
             assigned: t.assigned ?? null,
             assigneeHarness: t.assigned ? identity.harness : null,
           });
           entry.task = row;
-          created.tasks.push({ id: row.id, key, title: row.title, storyId, status: row.status, assigned: row.assignee_agent });
+          created.tasks.push({
+            id: row.id, key, title: row.title, storyId, status: row.status,
+            assigned: row.assignee_agent, capabilities: row.capabilities_declared,
+          });
         }
         for (const [key, entry] of idByKey) {
           for (const dep of entry.deferred.t.dependsOn ?? []) {
@@ -185,9 +227,23 @@ export function createPlanTools({ store, logger }) {
             actor, note: t.title.slice(0, 120),
           });
         }
+        const unmet = [];
+        const seen = new Set();
+        for (const t of created.tasks) {
+          for (const m of store.capability.unmet(t.id)) {
+            const key = `${m.name}:${m.reason}`;
+            if (seen.has(key) || m.reason === "unbound") continue;
+            seen.add(key);
+            unmet.push(m);
+          }
+        }
+        const warnings = warningFields([capabilityWarning(unmet)]);
+        for (const w of warnings.warnings ?? (warnings.warning ? [warnings.warning] : [])) {
+          logger?.warn?.(`backlog: ${w.message}`);
+        }
         return ok(
-          JSON.stringify({ ok: true, epicId: epic?.id ?? null, stories: created.stories, tasks: created.tasks }),
-          { status: "ok", agentId: identity.agent, stories: created.stories.length, tasks: created.tasks.length }
+          JSON.stringify({ ok: true, epicId: epic?.id ?? null, stories: created.stories, tasks: created.tasks, ...warnings }),
+          { status: "ok", agentId: identity.agent, stories: created.stories.length, tasks: created.tasks.length, ...warnings }
         );
       } catch (e) {
         for (const t of created.tasks) {

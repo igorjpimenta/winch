@@ -1,0 +1,147 @@
+# Capabilities
+
+A capability is one toggle in the `capabilities` table plus the per-item data it
+owns in its own table. The shared contract — registry, layer lifecycle,
+declaration, reads — lives in [`docs/capabilities.md`](../../docs/capabilities.md).
+This file is the build procedure and the invariants behind it.
+
+## Layout
+
+| path | holds |
+|---|---|
+| `src/capabilities/<name>/index.js` | `meta`, `validate`, the layer API, the verbs |
+| `src/capabilities/<name>/README.md` | the page, in the nine sections below |
+| `src/capabilities/index.js` | `CAPABILITIES`, the registry, the generic reads |
+| `src/store/capabilities.js` | toggles, settings, `provision` |
+| `src/store/items.js` | the creation hook, inside the item's transaction |
+| `src/schema.js` | the layer table, plus any shared table the capability keeps |
+| `.migrations/` | one schema change; while unreleased, edit the open file |
+| `test/unit/src/capabilities/<name>/index.test.js` | the capability's own tests |
+
+A module may split when `index.js` stops reading as one layer: `repo` keeps its
+verbs in `index.js` and pushes the subprocess surface to `git.js`, identity to
+`remote.js` and the rewrite to `adoption.js`. The split follows a seam in the
+code, never a line count.
+
+## The module contract
+
+| export | required | what reads it |
+|---|---|---|
+| `meta` | yes | the registry, every read, the plan validator, `capability_list` |
+| `validate(config)` | when it has settings | `store.capability.set`, before the row is written |
+| `drain({ at })`, `promote({ at })` | yes | the toggle, inside its transaction |
+| `read(itemId)` | yes, even without a layer | `capability_read`; return `{}` if there is nothing to report |
+| `provision(itemId)` | optional | `capability provision`; omit it and the verb refuses with "no provision step" |
+| `closedActive(limit)`, `drop(itemId)` | when it has a layer | the close sweep |
+
+`meta` fields:
+
+| field | meaning |
+|---|---|
+| `name` | must equal the folder and the `CAPABILITIES` key |
+| `kinds` | the item kinds that accept it (`["task"]`); anything else refuses the declaration |
+| `layer` | the table holding one row per item, absent for a capability with no per-item data |
+| `itemKey` | how the row is reached from an item: `{ column }` when the layer has the key, `{ column, via }` when it hangs off a table that does |
+| `requires` | capability names that must be on for this one to mean anything |
+| `liveStates` | states still announced on the item (default `active`, `draining`) |
+| `satisfiedStates` | states that count as usable; defaults to `liveStates` |
+| `lazy` | the layer is created by its own verb, so the name is not announced before a row exists |
+| `summary`, `satisfiedBy` | the two sentences a planner reads from `capability_list` |
+
+`itemKey.via` names a table with its own `item_id`; the generic read resolves
+`<column> IN (SELECT id FROM <via> WHERE item_id = ?)`. A layer that hangs off
+the workspace sets `{ column: "workspace_id", via: "workspaces" }`.
+
+## The layer table
+
+- Its own `id` text primary key. A composite key belongs on a join table like
+  `item_capabilities`, not on a layer.
+- `state` — `NOT NULL`, with a `CHECK` listing exactly the states `meta`
+  declares. The generic read filters `state IN (…)`, so a layer without it is
+  invisible to satisfaction and to the close sweep.
+- One row per owner: `unique(item_id)` for an item-owned layer,
+  `unique(workspace_id)` when the resource belongs to the directory.
+- A foreign key to whatever owns the row, `onDelete: "cascade"`. A shared table
+  the layer points at is `restrict` on delete and `cascade` on update, so an
+  identity can move under a live worktree.
+- One row per resource: a unique index on `path`, and on any other column two
+  rows must not share.
+
+## States are not a boolean
+
+Three separate facts, in this order:
+
+| fact | source | answer when false |
+|---|---|---|
+| the deployment wants it | the toggle | `unmet: "off"` |
+| the item can still use it | `liveStates` | the name disappears from the item |
+| the item can use it now | `satisfiedStates` | `unmet: "unbound"` — the verb has not run |
+
+A row can be announced and unusable; that is what `satisfiedStates` is for. A
+`lazy` layer is not announced at all until its own verb writes a row.
+
+## Every write path
+
+A layer must exist before its name is announced. Register the hook wherever that
+can happen:
+
+| place | call |
+|---|---|
+| item create | `apis.<name>.create` inside the insert transaction, so a rollback leaves no directory |
+| claim | `ensure` before the CAS, so a claimed task is never missing what it was told it has |
+| wake delivery | `ensure` before the HTTP post, so the receiver is not sent to a directory that is not there |
+| recover | `ensure` before rows are handed back to a consumer |
+
+`ensure` is idempotent, recreates a resource the row already names, never changes
+`state`, and reports nothing when the capability is off — a wake must not
+resurrect a capability that is disabled, and a read must never provision.
+
+## Toggles and dependencies
+
+- A missing `capabilities` row means on. Insert a row only to ship the
+  capability off or to carry settings.
+- `requires` is enforced in three places: enabling a dependent whose dependency
+  is off is refused, disabling a dependency that still has dependent rows is
+  refused, and `enabled()` reports the dependent as off whenever the dependency
+  is.
+- Disabling drains every live row and enabling promotes them back in the
+  toggle's own transaction. Neither deletes anything.
+- The close sweep sorts capabilities by `requires.length` so dependents run
+  first, then calls `closedActive(limit)` and `drop(itemId)`. `closedActive`
+  must return rows whose `id` is the **item** id — the sweep knows the
+  interface, not the table.
+
+## Adding one
+
+1. Folder with `index.js` and `README.md`.
+2. `meta`, then the layer table in `src/schema.js` and its migration. While the
+   migration is unreleased, edit the open file and regenerate its snapshot; a
+   second file is only for a migration that has shipped.
+3. `CAPABILITIES` entry and the registry wiring in `createCapabilityRegistry`,
+   constructing the module with its `requires` layer.
+4. The creation hooks above, wherever the layer must exist before announcement.
+5. Declarations need no new code: `validateDeclarations` and the assign gate
+   read `meta.kinds` and `meta.layer`.
+6. A row in the "Available capabilities" table of `docs/capabilities.md`.
+7. A README in the nine sections, linking the shared contract instead of
+   restating it.
+8. Tests: the layer's own behaviour, the toggle, the close sweep, and the read
+   contract — with the real resource where there is one (`repo` runs actual bare
+   repositories, not stubs).
+
+## The page
+
+`README.md` answers, in this order: promise · At a glance · Lifecycle ·
+Settings · Surfaces · Reading it · Failures · Boundaries · In the code.
+`docs/capabilities.md#the-capability-page` states what each slot holds. Keep a
+mapping in a table and a sequence or state machine in Mermaid; prose introduces,
+it does not carry the facts.
+
+## Repo rules that apply here
+
+- Comments state what the code cannot: an invariant a future edit could break, a
+  hazard, an on-disk or on-wire shape. Inventory of exports, file purpose and
+  history belong in the commit message or this file.
+- Every table gets its own `id`; `item_capabilities` is the composite-key
+  exception, because it *is* the pair.
+- Commit messages carry the why, the PR body the shape. No attribution trailers.

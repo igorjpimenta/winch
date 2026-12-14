@@ -4,11 +4,11 @@ export function createStoryApi({ core, apis }) {
   const { db } = core;
 
   return {
-    create({ epicId, title, description, acceptance, status, size, priority, assigned, tags, assigneeHarness, id }) {
+    create({ epicId, title, description, acceptance, status, size, priority, assigned, tags, capabilities, assigneeHarness, id }) {
       if (!apis.epic.get(epicId)) throw new Error(`epic not found: ${epicId}`);
       return apis.item.create({
         id, kind: "story", parentId: epicId, title, description, acceptance,
-        status, size, priority, tags,
+        status, size, priority, tags, capabilities,
         assigneeAgent: assigned ?? null,
         assigneeHarness: assigned ? assigneeHarness : null,
         emit: false,

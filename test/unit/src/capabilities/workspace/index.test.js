@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
-import { cleanupClosedWorkspaces, ensureWorkspace } from "../../../../../src/capabilities/workspace/index.js";
+import { ensureWorkspace } from "../../../../../src/capabilities/workspace/index.js";
+import { cleanupClosedLayers } from "../../../../../src/capabilities/index.js";
 import { makeStore, seedHierarchy } from "../../store/_helpers.js";
 
 test("a task is born with its directory while the capability is on", (t) => {
@@ -55,7 +56,7 @@ test("cleanup drops the row and directory of a closed task", (t) => {
   const dir = store.workspace.get(task.id).path;
 
   store.task.update(task.id, { status: "done", actor: "test" });
-  assert.deepEqual(cleanupClosedWorkspaces(store), [task.id]);
+  assert.deepEqual(cleanupClosedLayers(store).map((r) => r.itemId), [task.id]);
   assert.equal(store.workspace.get(task.id), null);
   assert.equal(existsSync(dir), false);
 
@@ -72,11 +73,11 @@ test("a retention window keeps a closed task's directory until it expires", (t) 
   store.capability.set("workspace", { config: { retentionMs: 60000 } });
   store.task.update(task.id, { status: "done", actor: "test" });
 
-  assert.deepEqual(cleanupClosedWorkspaces(store), [], "still inside the window");
+  assert.deepEqual(cleanupClosedLayers(store), [], "still inside the window");
   assert.ok(existsSync(dir));
 
   store.db.prepare("UPDATE item_state SET closed_at=? WHERE item_id=?").run(Date.now() - 61000, task.id);
-  assert.deepEqual(cleanupClosedWorkspaces(store), [task.id]);
+  assert.deepEqual(cleanupClosedLayers(store).map((r) => r.itemId), [task.id]);
   assert.equal(existsSync(dir), false);
 });
 

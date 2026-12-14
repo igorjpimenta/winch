@@ -65,15 +65,56 @@ export const items = sqliteTable("items", {
 ]);
 
 export const workspaces = sqliteTable("workspaces", {
-  itemId: text("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
+  id: text("id").primaryKey(),
+  itemId: text("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
   path: text("path").notNull(),
   state: text("state").notNull().default("active"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
+  uniqueIndex("uq_workspaces_item").on(table.itemId),
   uniqueIndex("uq_workspaces_path").on(table.path),
   check("workspaces_state", sql`${table.state} IN ('active', 'draining')`),
   index("idx_workspaces_state").on(table.state),
+]);
+
+// A repository is shared: one bare clone per canonical key, reused by every
+// task bound to it, and every checkout names the row it came from. Its lifetime
+// is the repository's, not the task's.
+export const repos = sqliteTable("repos", {
+  id: text("id").primaryKey(),
+  url: text("url").notNull(),
+  gitDir: text("git_dir").notNull(),
+  state: text("state").notNull().default("bound"),
+  error: text("error"),
+  lastFetchAt: integer("last_fetch_at"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("uq_repos_git_dir").on(table.gitDir),
+  check("repos_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
+]);
+
+// The worktree belongs to the workspace that holds the directory, not to the
+// item: one row per workspace, cascading with it. `state` describes the last
+// checkout winch ran; `exists` in the read is the only live truth, so an agent
+// that creates the worktree itself needs no write here.
+export const repoCheckouts = sqliteTable("repo_checkouts", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  repoId: text("repo_id").notNull().references(() => repos.id, { onDelete: "restrict", onUpdate: "cascade" }),
+  path: text("path").notNull(),
+  branch: text("branch").notNull(),
+  base: text("base").notNull(),
+  state: text("state").notNull().default("bound"),
+  error: text("error"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("uq_repo_checkouts_workspace").on(table.workspaceId),
+  uniqueIndex("uq_repo_checkouts_path").on(table.path),
+  index("idx_repo_checkouts_repo").on(table.repoId),
+  check("repo_checkouts_state", sql`${table.state} IN ('bound', 'ready', 'failed')`),
 ]);
 
 export const itemState = sqliteTable("item_state", {
@@ -106,6 +147,20 @@ export const itemTags = sqliteTable("item_tags", {
 }, (table) => [
   primaryKey({ columns: [table.itemId, table.tag] }),
   index("idx_tags_tag").on(table.tag),
+]);
+
+// A requirement the record declares, not an allocation: the row exists from
+// plan time, and whether the deployment can satisfy it is a separate fact
+// (`capabilities_missing` on the item view). Nothing here creates a directory
+// or a worktree.
+export const itemCapabilities = sqliteTable("item_capabilities", {
+  itemId: text("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  source: text("source"),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.itemId, table.name] }),
+  index("idx_item_capabilities_name").on(table.name),
 ]);
 
 export const capabilities = sqliteTable("capabilities", {
