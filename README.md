@@ -341,6 +341,7 @@ directory. [Capabilities](docs/capabilities.md).
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Capability registry, layers, capability read | [Capabilities](docs/capabilities.md) |
+| See every table, column and key | [Schema](docs/schema.md) — Mermaid diagrams and column tables, readable on GitHub; [interactive version](https://igorjpimenta.github.io/winch/schema.html) to click a table and filter by domain. `node scripts/er-diagram.mjs` regenerates both |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 

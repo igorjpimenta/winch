@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>winch — the whole schema, as an ER diagram</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --soft:#21262d; --text:#e6edf3; --muted:#8b949e; --dim:#6e7681; --blue:#58a6ff; --green:#3fb950; --amber:#d29922; --red:#f85149; --purple:#bc8cff; }
+  * { box-sizing: border-box; }
+  html { overflow-x: hidden; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; font-size:15px; line-height:1.55; -webkit-font-smoothing:antialiased; overflow-x:hidden; }
+  .wrap { max-width:1120px; margin:0 auto; padding:0 28px 72px; }
+  code, .mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  code { font-size:.86em; background:#1f2630; border:1px solid var(--soft); border-radius:4px; padding:1px 5px; color:#c9d2dc; }
+  h1 { font-size:29px; line-height:1.2; letter-spacing:-.02em; margin:0 0 10px; font-weight:650; }
+  h2 { font-size:19px; margin:46px 0 6px; letter-spacing:-.01em; }
+  h3 { font-size:14px; margin:26px 0 8px; color:#c9d2dc; display:flex; align-items:center; gap:8px; }
+  h3 .muted { font-weight:400; font-size:12px; }
+  p { margin:8px 0 12px; color:#c9d2dc; }
+  a { color:var(--blue); text-decoration:none; }
+  header { padding:34px 0 4px; border-bottom:1px solid var(--soft); }
+  .kicker { font-family:ui-monospace,Menlo,monospace; font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); margin-bottom:14px; }
+  .verdict { border-left:3px solid var(--blue); background:linear-gradient(90deg,rgba(88,166,255,.09),transparent 70%); padding:14px 18px; margin:18px 0 6px; border-radius:0 8px 8px 0; font-size:17.5px; line-height:1.45; color:#eaf1f8; }
+  .verdict b { color:#fff; }
+  .sub { color:var(--muted); font-size:13.5px; margin:10px 0 22px; }
+  .cards { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; margin:22px 0 4px; }
+  .card { background:var(--panel); border:1px solid var(--soft); border-radius:9px; padding:12px 13px 11px; }
+  .card .n { font-family:ui-monospace,Menlo,monospace; font-size:22px; line-height:1.05; letter-spacing:-.02em; color:var(--blue); }
+  .card .lbl { font-size:11.5px; color:var(--muted); margin-top:6px; }
+  .card .ctx { font-size:10.5px; color:var(--dim); margin-top:3px; font-family:ui-monospace,Menlo,monospace; }
+  .graph { background:var(--panel); border:1px solid var(--soft); border-radius:10px; padding:6px 4px 2px; margin:14px 0 6px; overflow-x:auto; }
+  .graph svg { display:block; width:100%; height:auto; min-width:1000px; }
+  .tn { font-family:ui-monospace,Menlo,monospace; font-size:12px; fill:#e6edf3; }
+  .ts { font-family:ui-monospace,Menlo,monospace; font-size:9.5px; fill:#6e7681; }
+  .gcn { font-family:ui-monospace,Menlo,monospace; font-size:10.2px; fill:#9aa6b2; }
+  .gcn.pk { fill:#e6edf3; font-weight:600; }
+  .gct { font-family:ui-monospace,Menlo,monospace; font-size:9px; fill:#4d5866; text-anchor:end; }
+  .gfx { fill:#58a6ff; }
+  .gnul { fill:#6e7681; }
+  .edge { fill:none; stroke-width:1.35; opacity:.55; transition:stroke .12s, opacity .12s, stroke-width .12s; }
+  .edge.d-tree { stroke:#4d7fb8; }
+  .edge.d-exec { stroke:#3f8f55; }
+  .edge.d-cap { stroke:#8b6fb8; }
+  .edge.d-dispatch { stroke:#a3812c; }
+  .edge.d-hook { stroke:#2f9aa2; }
+  .edge.back { stroke-dasharray:3 3; opacity:.32; }
+  .edge.self { stroke:#5a6472; }
+  .edge.on { stroke:#58a6ff; opacity:1; stroke-width:2.1; stroke-dasharray:none; }
+  .edge.on.in { stroke:#d29922; }
+  .node { cursor:pointer; }
+  .node rect { transition:stroke .12s; }
+  .node:hover rect { stroke:#58a6ff; }
+  .node.sel > rect:first-child { stroke:#58a6ff; stroke-width:1.7; }
+  .node.dim { opacity:.28; }
+  .gcn.hl-fk { fill:#58a6ff; font-weight:600; }
+  .gcn.hl-pk { fill:#d29922; font-weight:600; }
+  .gcn.hl-both { fill:#e3b341; font-weight:600; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; padding:6px 12px 10px; font-size:11.5px; color:var(--muted); }
+  .legend span { display:inline-flex; align-items:center; gap:6px; }
+  .lg { display:inline-flex; align-items:center; gap:6px; font:inherit; color:inherit; background:none; border:0; padding:3px 8px; margin:0; border-radius:20px; cursor:pointer; }
+  .lg:hover { background:#1c2128; color:#e6edf3; }
+  .lg.on { background:#1c2128; color:#e6edf3; box-shadow:inset 0 0 0 1px #30363d; }
+  .edge.off { opacity:.07; }
+  .lhint { color:#4d5866; }
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .dot.dia { border-radius:2px; transform:rotate(45deg) scale(.9); }
+  .swatch { width:9px; height:9px; border-radius:2px; display:inline-block; }
+  .tgrid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:8px 0 4px; }
+  .tcard { background:var(--panel); border:1px solid var(--soft); border-radius:9px; padding:10px 12px 8px; overflow-x:auto; }
+  .thead { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
+  .tname { font-family:ui-monospace,Menlo,monospace; font-size:13px; color:#e6edf3; }
+  .tcount { font-family:ui-monospace,Menlo,monospace; font-size:10px; color:var(--dim); }
+  table.cols { width:100%; border-collapse:collapse; }
+  table.cols td { padding:2.5px 4px; vertical-align:top; border-bottom:1px solid #1b2129; font-size:11.8px; }
+  table.cols tr:last-child td { border-bottom:none; }
+  .cn { font-family:ui-monospace,Menlo,monospace; color:#dbe4ed; white-space:nowrap; }
+  .ct { font-family:ui-monospace,Menlo,monospace; color:#6e7681; font-size:10.8px; white-space:nowrap; }
+  .cb { text-align:right; white-space:nowrap; }
+  .nul { color:#4a5560; margin-left:3px; }
+  .dft { color:#4a5560; }
+  .b { display:inline-block; font-family:ui-monospace,Menlo,monospace; font-size:9px; letter-spacing:.05em; padding:0 5px; border-radius:999px; border:1px solid; vertical-align:1px; }
+  .b-pk { color:var(--amber); border-color:rgba(210,153,34,.4); background:rgba(210,153,34,.08); }
+  .b-fk { color:var(--blue); border-color:rgba(88,166,255,.35); background:rgba(88,166,255,.07); }
+  .b-uq { color:var(--green); border-color:rgba(63,185,80,.35); background:rgba(63,185,80,.07); }
+  .checks { margin-top:6px; font-size:10.5px; color:var(--dim); }
+  .checks code { font-size:10px; padding:0 4px; }
+  .fkgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px 20px; margin:10px 0 4px; padding:0 4px; }
+  .journey { background:var(--panel); border:1px solid var(--soft); border-radius:10px; padding:8px 6px 2px; margin:14px 0 6px; overflow-x:auto; }
+  .journey svg { display:block; width:100%; height:auto; min-width:720px; }
+  .jstep { font-family:ui-monospace,Menlo,monospace; font-size:10.6px; fill:#c9d2dc; }
+  .jnote { font-family:ui-monospace,Menlo,monospace; font-size:8.8px; fill:#6e7681; }
+  .jname { font-family:ui-monospace,Menlo,monospace; font-size:12px; fill:#e6edf3; }
+  .jrole { font-family:ui-monospace,Menlo,monospace; font-size:9px; fill:#8b949e; }
+  .jrole2 { font-family:ui-monospace,Menlo,monospace; font-size:8.4px; fill:#6e7681; }
+  .jmono { font-family:ui-monospace,Menlo,monospace; font-size:8.8px; fill:#9aa6b2; }
+  .ftitle { font-family:ui-monospace,Menlo,monospace; font-size:10.2px; fill:#e6edf3; }
+  .fnote { font-family:ui-monospace,Menlo,monospace; font-size:8.5px; fill:#7d8590; }
+  .fcap { font-family:ui-monospace,Menlo,monospace; font-size:9.6px; fill:#8b949e; }
+  .fedge { fill:none; stroke:#4a5560; stroke-width:1.2; }
+  .flowcards { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:12px 0 4px; }
+  .flowcard { background:var(--panel); border:1px solid var(--soft); border-radius:9px; padding:11px 14px 3px; }
+  .flowcard.bad { border-color:rgba(248,81,73,.35); }
+  .flowhead { font-family:ui-monospace,Menlo,monospace; font-size:11.4px; color:#e6edf3; margin-bottom:5px; }
+  .flowcard p { font-size:12.2px; margin:4px 0 8px; }
+  .flowcard code { font-size:11.2px; }
+  .tick { font-family:ui-monospace,Menlo,monospace; font-size:8.8px; color:#3fb950; border:1px solid rgba(63,185,80,.4); border-radius:20px; padding:1px 7px; margin-left:6px; vertical-align:1px; }
+  .tick.no { color:#7d8590; border-color:#30363d; }
+  @media (max-width:900px) { .flowcards { grid-template-columns:1fr; } }
+  .pairgrid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:10px 0 2px; }
+  .pair { background:var(--panel); border:1px solid var(--soft); border-radius:9px; padding:11px 14px 4px; }
+  .pairhead { font-size:12px; color:#e6edf3; margin-bottom:4px; }
+  .pair p { font-size:12.4px; margin:4px 0 8px; }
+  .pair code { font-size:11.4px; }
+  @media (max-width:900px) { .fkgrid { grid-template-columns:repeat(2,1fr); } .pairgrid { grid-template-columns:1fr; } }
+  .fkgroup { font-size:11.5px; }
+  .fkhead { font-family:ui-monospace,Menlo,monospace; font-size:11.5px; color:#c9d2dc; margin-bottom:2px; }
+  .fkrow { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 5px; font-family:ui-monospace,Menlo,monospace; font-size:10.8px; color:var(--dim); margin:2px 0 2px 8px; }
+  .fkrow code { font-size:10.2px; background:none; border:none; padding:0; color:#9aa6b2; white-space:nowrap; }
+  .fkrow .arrow { color:#4a5560; }
+  .fkdel { color:var(--amber); font-size:9.3px; white-space:nowrap; }
+  @media (max-width:900px) { .fkgrid { grid-template-columns:repeat(2,1fr); } }
+  .callout { border:1px solid var(--line); border-left-width:3px; border-radius:0 8px 8px 0; padding:12px 16px; margin:18px 0; font-size:13.6px; color:#c9d2dc; background:#12171e; }
+  .callout .head { font-family:ui-monospace,Menlo,monospace; font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; margin-bottom:5px; color:var(--blue); }
+  .callout.warn { border-left-color:var(--amber); } .callout.warn .head { color:var(--amber); }
+  ul { color:#c9d2dc; }
+  .method { margin-top:44px; border-top:1px solid var(--soft); padding-top:14px; font-size:12.6px; color:var(--muted); }
+  .method b { color:#c9d2dc; }
+  .foot { margin-top:24px; font-size:11.5px; color:var(--dim); font-family:ui-monospace,Menlo,monospace; }
+  @media (max-width:900px) { .cards { grid-template-columns:repeat(2,1fr); } .tgrid { grid-template-columns:1fr; } }
+  @media (max-width:560px) { .wrap { padding:0 16px 52px; } h1 { font-size:23px; } .verdict { font-size:15.5px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="kicker">winch · schema · 18 tables · applied from .migrations · 2026-12-14</div>
+  <h1>One tree, one hub, three chains</h1>
+  <div class="verdict">
+    <b>Everything hangs off <code>items</code>.</b> Delivery hangs off <code>admission_queue</code>; a worktree hangs off the workspace directory that holds it; webhooks hang off a subscription. No table stores a capability twice.
+  </div>
+  <p class="sub">Read from the schema the migrations actually produce — every table, column, foreign key, index and check constraint in the SQLite file, not from a hand-drawn model.</p>
+</header>
+
+<div class="cards">
+  <div class="card"><div class="n">18</div><div class="lbl">tables</div><div class="ctx">one tree, one ledger</div></div>
+  <div class="card"><div class="n">25</div><div class="lbl">foreign keys</div><div class="ctx">including 1 self-reference</div></div>
+  <div class="card"><div class="n">45</div><div class="lbl">indexes</div><div class="ctx">12 unique · 5 partial</div></div>
+  <div class="card"><div class="n">5</div><div class="lbl">domains</div><div class="ctx">tree · execution · capabilities · dispatch · hooks</div></div>
+  <div class="card"><div class="n">2</div><div class="lbl">capability layers</div><div class="ctx">workspaces, repo_checkouts</div></div>
+</div>
+
+<h2>1 · The graph</h2>
+<p class="sub">Every table with every column, in SQLite's order. Arrows point from the row that holds the foreign key to the row it names; a <span style="color:#58a6ff">→</span> marks the column holding it, bold is the primary key, <span class="nul">?</span> is nullable, and the word on the right is the type. Solid = forward reference, dashed = a back-reference (a ledger row naming its item or attempt). <b>Click a table</b> to pin it: the keys it holds light blue, the keys pointing at it amber, and every column involved is marked; <code>Escape</code> releases it. Hover isolates without pinning.</p>
+<div class="graph">
+<svg viewBox="0 0 1084 1218" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Entity-relationship diagram of the winch schema">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#4a5560"/>
+    </marker>
+  </defs>
+  <g><path class="edge d-dispatch back" data-from="admission_attempts" data-to="admission_queue" data-fk="admission_attempts.admission_id" data-pk="admission_queue.id" d="M 562 604.6 C 507 604.6, 575 920.8000000000001, 520 920.8000000000001" marker-end="url(#ar)"><title>admission_attempts.admission_id → admission_queue.id (back-reference)</title></path>
+<path class="edge d-dispatch back" data-from="admission_queue" data-to="items" data-fk="admission_queue.item_id" data-pk="items.id" d="M 288 920.8000000000001 C 233 920.8000000000001, 301 198, 246 198" marker-end="url(#ar)"><title>admission_queue.item_id → items.id (back-reference)</title></path>
+<path class="edge d-exec back" data-from="artifacts" data-to="attempts" data-fk="artifacts.attempt_id" data-pk="attempts.id" d="M 836 158.4 C 781 158.4, 849 198, 794 198" marker-end="url(#ar)"><title>artifacts.attempt_id → attempts.id (back-reference)</title></path>
+<path class="edge d-exec back" data-from="artifacts" data-to="items" data-fk="artifacts.item_id" data-pk="items.id" d="M 836 158.4 C 781 158.4, 301 198, 246 198" marker-end="url(#ar)"><title>artifacts.item_id → items.id (back-reference)</title></path>
+<path class="edge d-exec back" data-from="attempts" data-to="work_sessions" data-fk="attempts.session_id" data-pk="work_sessions.id" d="M 562 198 C 507 198, 575 593.4000000000001, 520 593.4000000000001" marker-end="url(#ar)"><title>attempts.session_id → work_sessions.id (back-reference)</title></path>
+<path class="edge d-exec back" data-from="attempts" data-to="items" data-fk="attempts.item_id" data-pk="items.id" d="M 562 198 C 507 198, 301 198, 246 198" marker-end="url(#ar)"><title>attempts.item_id → items.id (back-reference)</title></path>
+<path class="edge d-dispatch back" data-from="dispatch_events" data-to="items" data-fk="dispatch_events.item_id" data-pk="items.id" d="M 562 417.8 C 507 417.8, 301 198, 246 198" marker-end="url(#ar)"><title>dispatch_events.item_id → items.id (back-reference)</title></path>
+<path class="edge d-dispatch back" data-from="dispatch_events" data-to="admission_queue" data-fk="dispatch_events.admission_id" data-pk="admission_queue.id" d="M 562 417.8 C 507 417.8, 575 920.8000000000001, 520 920.8000000000001" marker-end="url(#ar)"><title>dispatch_events.admission_id → admission_queue.id (back-reference)</title></path>
+<path class="edge d-tree back" data-from="item_edges" data-to="items" data-fk="item_edges.to_item_id" data-pk="items.id" d="M 288 125.4 C 233 125.4, 301 198, 246 198" marker-end="url(#ar)"><title>item_edges.to_item_id → items.id (back-reference)</title></path>
+<path class="edge d-tree back" data-from="item_edges" data-to="items" data-fk="item_edges.from_item_id" data-pk="items.id" d="M 288 125.4 C 233 125.4, 301 198, 246 198" marker-end="url(#ar)"><title>item_edges.from_item_id → items.id (back-reference)</title></path>
+<path class="edge d-tree back" data-from="item_events" data-to="work_sessions" data-fk="item_events.session_id" data-pk="work_sessions.id" d="M 836 358.4 C 781 358.4, 575 593.4000000000001, 520 593.4000000000001" marker-end="url(#ar)"><title>item_events.session_id → work_sessions.id (back-reference)</title></path>
+<path class="edge d-tree back" data-from="item_events" data-to="attempts" data-fk="item_events.attempt_id" data-pk="attempts.id" d="M 836 358.4 C 781 358.4, 849 198, 794 198" marker-end="url(#ar)"><title>item_events.attempt_id → attempts.id (back-reference)</title></path>
+<path class="edge d-tree back" data-from="item_events" data-to="items" data-fk="item_events.item_id" data-pk="items.id" d="M 836 358.4 C 781 358.4, 301 198, 246 198" marker-end="url(#ar)"><title>item_events.item_id → items.id (back-reference)</title></path>
+<path class="edge d-tree back" data-from="item_state" data-to="items" data-fk="item_state.item_id" data-pk="items.id" d="M 288 279.20000000000005 C 233 279.20000000000005, 301 198, 246 198" marker-end="url(#ar)"><title>item_state.item_id → items.id (back-reference)</title></path>
+<path class="edge d-tree back" data-from="item_tags" data-to="items" data-fk="item_tags.item_id" data-pk="items.id" d="M 288 433 C 233 433, 301 198, 246 198" marker-end="url(#ar)"><title>item_tags.item_id → items.id (back-reference)</title></path>
+<path class="edge self" data-from="items" data-to="items" data-fk="items.parent_id" data-pk="items.id" d="M 116 74 C 116 48, 144 48, 144 74" marker-end="url(#ar)"><title>items.parent_id → items.id (self)</title></path>
+<path class="edge d-dispatch back" data-from="resume_deliveries" data-to="items" data-fk="resume_deliveries.item_id" data-pk="items.id" d="M 288 1107.6000000000001 C 233 1107.6000000000001, 301 198, 246 198" marker-end="url(#ar)"><title>resume_deliveries.item_id → items.id (back-reference)</title></path>
+<path class="edge d-exec back" data-from="usage_events" data-to="attempts" data-fk="usage_events.attempt_id" data-pk="attempts.id" d="M 836 604.6 C 781 604.6, 849 198, 794 198" marker-end="url(#ar)"><title>usage_events.attempt_id → attempts.id (back-reference)</title></path>
+<path class="edge d-exec back" data-from="usage_events" data-to="work_sessions" data-fk="usage_events.session_id" data-pk="work_sessions.id" d="M 836 604.6 C 781 604.6, 575 593.4000000000001, 520 593.4000000000001" marker-end="url(#ar)"><title>usage_events.session_id → work_sessions.id (back-reference)</title></path>
+<path class="edge d-exec back" data-from="usage_events" data-to="items" data-fk="usage_events.item_id" data-pk="items.id" d="M 836 604.6 C 781 604.6, 301 198, 246 198" marker-end="url(#ar)"><title>usage_events.item_id → items.id (back-reference)</title></path>
+<path class="edge d-hook back" data-from="webhook_deliveries" data-to="admission_queue" data-fk="webhook_deliveries.admission_id" data-pk="admission_queue.id" d="M 562 837.6 C 507 837.6, 575 920.8000000000001, 520 920.8000000000001" marker-end="url(#ar)"><title>webhook_deliveries.admission_id → admission_queue.id (back-reference)</title></path>
+<path class="edge d-hook back" data-from="webhook_delivery_attempts" data-to="webhook_deliveries" data-fk="webhook_delivery_attempts.delivery_id" data-pk="webhook_deliveries.id" d="M 836 824.4000000000001 C 781 824.4000000000001, 849 837.6, 794 837.6" marker-end="url(#ar)"><title>webhook_delivery_attempts.delivery_id → webhook_deliveries.id (back-reference)</title></path>
+<path class="edge self" data-from="work_sessions" data-to="work_sessions" data-fk="work_sessions.parent_session_id" data-pk="work_sessions.id" d="M 390 502.40000000000003 C 390 476.40000000000003, 418 476.40000000000003, 418 502.40000000000003" marker-end="url(#ar)"><title>work_sessions.parent_session_id → work_sessions.id (self)</title></path>
+<path class="edge d-exec back" data-from="work_sessions" data-to="items" data-fk="work_sessions.item_id" data-pk="items.id" d="M 288 593.4000000000001 C 233 593.4000000000001, 301 198, 246 198" marker-end="url(#ar)"><title>work_sessions.item_id → items.id (back-reference)</title></path>
+<path class="edge d-cap back" data-from="workspaces" data-to="items" data-fk="workspaces.item_id" data-pk="items.id" d="M 288 760.4000000000001 C 233 760.4000000000001, 301 198, 246 198" marker-end="url(#ar)"><title>workspaces.item_id → items.id (back-reference)</title></path></g>
+  <g><g class="node" data-id="admission_attempts">
+    <rect x="562" y="513.6" width="232" height="182" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="562" y="513.6" width="4" height="182" rx="2" fill="#d29922"/>
+    <text x="576" y="531.6" class="tn">admission_attempts</text>
+    <text x="576" y="544.6" class="ts">1 fk</text>
+    <line x1="563" y1="550.6" x2="793" y2="550.6" stroke="#21262d"/>
+    <text x="574" y="565.2" class="gcn pk" data-k="admission_attempts.admission_id"><tspan class="gfx">→ </tspan>admission_id</text><text x="782" y="565.2" class="gct">text</text><text x="574" y="578.4000000000001" class="gcn pk" data-k="admission_attempts.attempt_no">attempt_no</text><text x="782" y="578.4000000000001" class="gct">int</text><text x="574" y="591.6" class="gcn" data-k="admission_attempts.executor_id">executor_id</text><text x="782" y="591.6" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="604.8000000000001" class="gcn" data-k="admission_attempts.offered_at">offered_at</text><text x="782" y="604.8000000000001" class="gct">int</text><text x="574" y="618" class="gcn" data-k="admission_attempts.accepted_at">accepted_at</text><text x="782" y="618" class="gct">int<tspan class="gnul">?</tspan></text><text x="574" y="631.2" class="gcn" data-k="admission_attempts.ended_at">ended_at</text><text x="782" y="631.2" class="gct">int<tspan class="gnul">?</tspan></text><text x="574" y="644.4000000000001" class="gcn" data-k="admission_attempts.consumer_id">consumer_id</text><text x="782" y="644.4000000000001" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="657.6" class="gcn" data-k="admission_attempts.active_consumer_id">active_consumer_id</text><text x="782" y="657.6" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="670.8000000000001" class="gcn" data-k="admission_attempts.lease_epoch">lease_epoch</text><text x="782" y="670.8000000000001" class="gct">int</text><text x="574" y="684" class="gcn" data-k="admission_attempts.lease_until">lease_until</text><text x="782" y="684" class="gct">int<tspan class="gnul">?</tspan></text>
+  </g>
+<g class="node" data-id="admission_queue">
+    <rect x="288" y="836.4000000000001" width="232" height="168.8" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="288" y="836.4000000000001" width="4" height="168.8" rx="2" fill="#d29922"/>
+    <text x="302" y="854.4000000000001" class="tn">admission_queue</text>
+    <text x="302" y="867.4000000000001" class="ts">1 fk</text>
+    <line x1="289" y1="873.4000000000001" x2="519" y2="873.4000000000001" stroke="#21262d"/>
+    <text x="300" y="888.0000000000001" class="gcn pk" data-k="admission_queue.id">id</text><text x="508" y="888.0000000000001" class="gct">text</text><text x="300" y="901.2000000000002" class="gcn" data-k="admission_queue.kind">kind</text><text x="508" y="901.2000000000002" class="gct">text</text><text x="300" y="914.4000000000001" class="gcn" data-k="admission_queue.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="508" y="914.4000000000001" class="gct">text</text><text x="300" y="927.6000000000001" class="gcn" data-k="admission_queue.harness">harness</text><text x="508" y="927.6000000000001" class="gct">text</text><text x="300" y="940.8000000000001" class="gcn" data-k="admission_queue.agent_id">agent_id</text><text x="508" y="940.8000000000001" class="gct">text</text><text x="300" y="954.0000000000001" class="gcn" data-k="admission_queue.status">status</text><text x="508" y="954.0000000000001" class="gct">text</text><text x="300" y="967.2" class="gcn" data-k="admission_queue.event_id">event_id</text><text x="508" y="967.2" class="gct">int<tspan class="gnul">?</tspan></text><text x="300" y="980.4000000000001" class="gcn" data-k="admission_queue.created_at">created_at</text><text x="508" y="980.4000000000001" class="gct">int</text><text x="300" y="993.6000000000001" class="gcn" data-k="admission_queue.ended_at">ended_at</text><text x="508" y="993.6000000000001" class="gct">int<tspan class="gnul">?</tspan></text>
+  </g>
+<g class="node" data-id="artifacts">
+    <rect x="836" y="74" width="232" height="168.8" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="836" y="74" width="4" height="168.8" rx="2" fill="#3fb950"/>
+    <text x="850" y="92" class="tn">artifacts</text>
+    <text x="850" y="105" class="ts">2 fks</text>
+    <line x1="837" y1="111" x2="1067" y2="111" stroke="#21262d"/>
+    <text x="848" y="125.6" class="gcn pk" data-k="artifacts.id">id</text><text x="1056" y="125.6" class="gct">text</text><text x="848" y="138.79999999999998" class="gcn" data-k="artifacts.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="1056" y="138.79999999999998" class="gct">text</text><text x="848" y="152" class="gcn" data-k="artifacts.attempt_id"><tspan class="gfx">→ </tspan>attempt_id</text><text x="1056" y="152" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="165.2" class="gcn" data-k="artifacts.kind">kind</text><text x="1056" y="165.2" class="gct">text</text><text x="848" y="178.39999999999998" class="gcn" data-k="artifacts.uri">uri</text><text x="1056" y="178.39999999999998" class="gct">text</text><text x="848" y="191.6" class="gcn" data-k="artifacts.sha256">sha256</text><text x="1056" y="191.6" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="204.79999999999998" class="gcn" data-k="artifacts.label">label</text><text x="1056" y="204.79999999999998" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="218" class="gcn" data-k="artifacts.created_at">created_at</text><text x="1056" y="218" class="gct">int</text><text x="848" y="231.2" class="gcn" data-k="artifacts.deleted_at">deleted_at</text><text x="1056" y="231.2" class="gct">int<tspan class="gnul">?</tspan></text>
+  </g>
+<g class="node" data-id="attempts">
+    <rect x="562" y="74" width="232" height="248" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="562" y="74" width="4" height="248" rx="2" fill="#3fb950"/>
+    <text x="576" y="92" class="tn">attempts</text>
+    <text x="576" y="105" class="ts">2 fks</text>
+    <line x1="563" y1="111" x2="793" y2="111" stroke="#21262d"/>
+    <text x="574" y="125.6" class="gcn pk" data-k="attempts.id">id</text><text x="782" y="125.6" class="gct">text</text><text x="574" y="138.79999999999998" class="gcn" data-k="attempts.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="782" y="138.79999999999998" class="gct">text</text><text x="574" y="152" class="gcn" data-k="attempts.attempt_no">attempt_no</text><text x="782" y="152" class="gct">int</text><text x="574" y="165.2" class="gcn" data-k="attempts.session_id"><tspan class="gfx">→ </tspan>session_id</text><text x="782" y="165.2" class="gct">text</text><text x="574" y="178.39999999999998" class="gcn" data-k="attempts.status">status</text><text x="782" y="178.39999999999998" class="gct">text</text><text x="574" y="191.6" class="gcn" data-k="attempts.claimed_at">claimed_at</text><text x="782" y="191.6" class="gct">int</text><text x="574" y="204.79999999999998" class="gcn" data-k="attempts.heartbeat_at">heartbeat_at</text><text x="782" y="204.79999999999998" class="gct">int<tspan class="gnul">?</tspan></text><text x="574" y="218" class="gcn" data-k="attempts.lease_seconds">lease_seconds</text><text x="782" y="218" class="gct">int</text><text x="574" y="231.2" class="gcn" data-k="attempts.ended_at">ended_at</text><text x="782" y="231.2" class="gct">int<tspan class="gnul">?</tspan></text><text x="574" y="244.39999999999998" class="gcn" data-k="attempts.result_json">result_json</text><text x="782" y="244.39999999999998" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="257.6" class="gcn" data-k="attempts.error_type">error_type</text><text x="782" y="257.6" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="270.79999999999995" class="gcn" data-k="attempts.gate_record_json">gate_record_json</text><text x="782" y="270.79999999999995" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="284" class="gcn" data-k="attempts.consumer_id">consumer_id</text><text x="782" y="284" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="297.2" class="gcn" data-k="attempts.owner_instance">owner_instance</text><text x="782" y="297.2" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="310.4" class="gcn" data-k="attempts.lease_epoch">lease_epoch</text><text x="782" y="310.4" class="gct">int</text>
+  </g>
+<g class="node" data-id="capabilities">
+    <rect x="14" y="340" width="232" height="102.8" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="14" y="340" width="4" height="102.8" rx="2" fill="#bc8cff"/>
+    <text x="28" y="358" class="tn">capabilities</text>
+    <text x="28" y="371" class="ts">0 fks</text>
+    <line x1="15" y1="377" x2="245" y2="377" stroke="#21262d"/>
+    <text x="26" y="391.6" class="gcn pk" data-k="capabilities.name">name</text><text x="234" y="391.6" class="gct">text</text><text x="26" y="404.8" class="gcn" data-k="capabilities.enabled">enabled</text><text x="234" y="404.8" class="gct">int</text><text x="26" y="418" class="gcn" data-k="capabilities.config_json">config_json</text><text x="234" y="418" class="gct">text</text><text x="26" y="431.20000000000005" class="gcn" data-k="capabilities.updated_at">updated_at</text><text x="234" y="431.20000000000005" class="gct">int</text>
+  </g>
+<g class="node" data-id="dispatch_events">
+    <rect x="562" y="340" width="232" height="155.6" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="562" y="340" width="4" height="155.6" rx="2" fill="#d29922"/>
+    <text x="576" y="358" class="tn">dispatch_events</text>
+    <text x="576" y="371" class="ts">2 fks</text>
+    <line x1="563" y1="377" x2="793" y2="377" stroke="#21262d"/>
+    <text x="574" y="391.6" class="gcn pk" data-k="dispatch_events.id">id</text><text x="782" y="391.6" class="gct">text</text><text x="574" y="404.8" class="gcn" data-k="dispatch_events.admission_id"><tspan class="gfx">→ </tspan>admission_id</text><text x="782" y="404.8" class="gct">text</text><text x="574" y="418" class="gcn" data-k="dispatch_events.attempt_no">attempt_no</text><text x="782" y="418" class="gct">int</text><text x="574" y="431.20000000000005" class="gcn" data-k="dispatch_events.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="782" y="431.20000000000005" class="gct">text</text><text x="574" y="444.40000000000003" class="gcn" data-k="dispatch_events.source_event_id">source_event_id</text><text x="782" y="444.40000000000003" class="gct">int<tspan class="gnul">?</tspan></text><text x="574" y="457.6" class="gcn" data-k="dispatch_events.payload_json">payload_json</text><text x="782" y="457.6" class="gct">text</text><text x="574" y="470.8" class="gcn" data-k="dispatch_events.created_at">created_at</text><text x="782" y="470.8" class="gct">int</text><text x="574" y="484" class="gcn" data-k="dispatch_events.published_at">published_at</text><text x="782" y="484" class="gct">int<tspan class="gnul">?</tspan></text>
+  </g>
+<g class="node" data-id="item_edges">
+    <rect x="288" y="74" width="232" height="102.8" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="288" y="74" width="4" height="102.8" rx="2" fill="#58a6ff"/>
+    <text x="302" y="92" class="tn">item_edges</text>
+    <text x="302" y="105" class="ts">2 fks</text>
+    <line x1="289" y1="111" x2="519" y2="111" stroke="#21262d"/>
+    <text x="300" y="125.6" class="gcn pk" data-k="item_edges.from_item_id"><tspan class="gfx">→ </tspan>from_item_id</text><text x="508" y="125.6" class="gct">text</text><text x="300" y="138.79999999999998" class="gcn pk" data-k="item_edges.to_item_id"><tspan class="gfx">→ </tspan>to_item_id</text><text x="508" y="138.79999999999998" class="gct">text</text><text x="300" y="152" class="gcn pk" data-k="item_edges.kind">kind</text><text x="508" y="152" class="gct">text</text><text x="300" y="165.2" class="gcn" data-k="item_edges.created_at">created_at</text><text x="508" y="165.2" class="gct">int</text>
+  </g>
+<g class="node" data-id="item_events">
+    <rect x="836" y="260.8" width="232" height="195.2" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="836" y="260.8" width="4" height="195.2" rx="2" fill="#58a6ff"/>
+    <text x="850" y="278.8" class="tn">item_events</text>
+    <text x="850" y="291.8" class="ts">3 fks</text>
+    <line x1="837" y1="297.8" x2="1067" y2="297.8" stroke="#21262d"/>
+    <text x="848" y="312.40000000000003" class="gcn pk" data-k="item_events.id">id</text><text x="1056" y="312.40000000000003" class="gct">int</text><text x="848" y="325.6" class="gcn" data-k="item_events.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="1056" y="325.6" class="gct">text</text><text x="848" y="338.8" class="gcn" data-k="item_events.attempt_id"><tspan class="gfx">→ </tspan>attempt_id</text><text x="1056" y="338.8" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="352" class="gcn" data-k="item_events.session_id"><tspan class="gfx">→ </tspan>session_id</text><text x="1056" y="352" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="365.20000000000005" class="gcn" data-k="item_events.from_status">from_status</text><text x="1056" y="365.20000000000005" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="378.40000000000003" class="gcn" data-k="item_events.to_status">to_status</text><text x="1056" y="378.40000000000003" class="gct">text</text><text x="848" y="391.6" class="gcn" data-k="item_events.kind">kind</text><text x="1056" y="391.6" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="404.8" class="gcn" data-k="item_events.actor">actor</text><text x="1056" y="404.8" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="418" class="gcn" data-k="item_events.note">note</text><text x="1056" y="418" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="431.20000000000005" class="gcn" data-k="item_events.payload_json">payload_json</text><text x="1056" y="431.20000000000005" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="444.40000000000003" class="gcn" data-k="item_events.created_at">created_at</text><text x="1056" y="444.40000000000003" class="gct">int</text>
+  </g>
+<g class="node" data-id="item_state">
+    <rect x="288" y="194.8" width="232" height="168.8" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="288" y="194.8" width="4" height="168.8" rx="2" fill="#58a6ff"/>
+    <text x="302" y="212.8" class="tn">item_state</text>
+    <text x="302" y="225.8" class="ts">1 fk</text>
+    <line x1="289" y1="231.8" x2="519" y2="231.8" stroke="#21262d"/>
+    <text x="300" y="246.4" class="gcn pk" data-k="item_state.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="508" y="246.4" class="gct">text</text><text x="300" y="259.6" class="gcn" data-k="item_state.revision">revision</text><text x="508" y="259.6" class="gct">int</text><text x="300" y="272.8" class="gcn" data-k="item_state.status">status</text><text x="508" y="272.8" class="gct">text</text><text x="300" y="286" class="gcn" data-k="item_state.state_json">state_json</text><text x="508" y="286" class="gct">text</text><text x="300" y="299.2" class="gcn" data-k="item_state.assignee_harness">assignee_harness</text><text x="508" y="299.2" class="gct">text<tspan class="gnul">?</tspan></text><text x="300" y="312.4" class="gcn" data-k="item_state.assignee_agent">assignee_agent</text><text x="508" y="312.4" class="gct">text<tspan class="gnul">?</tspan></text><text x="300" y="325.6" class="gcn" data-k="item_state.updated_at">updated_at</text><text x="508" y="325.6" class="gct">int</text><text x="300" y="338.8" class="gcn" data-k="item_state.closed_at">closed_at</text><text x="508" y="338.8" class="gct">int<tspan class="gnul">?</tspan></text><text x="300" y="352" class="gcn" data-k="item_state.deleted_at">deleted_at</text><text x="508" y="352" class="gct">int<tspan class="gnul">?</tspan></text>
+  </g>
+<g class="node" data-id="item_tags">
+    <rect x="288" y="381.6" width="232" height="102.8" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="288" y="381.6" width="4" height="102.8" rx="2" fill="#58a6ff"/>
+    <text x="302" y="399.6" class="tn">item_tags</text>
+    <text x="302" y="412.6" class="ts">1 fk</text>
+    <line x1="289" y1="418.6" x2="519" y2="418.6" stroke="#21262d"/>
+    <text x="300" y="433.20000000000005" class="gcn pk" data-k="item_tags.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="508" y="433.20000000000005" class="gct">text</text><text x="300" y="446.40000000000003" class="gcn pk" data-k="item_tags.tag">tag</text><text x="508" y="446.40000000000003" class="gct">text</text><text x="300" y="459.6" class="gcn" data-k="item_tags.source">source</text><text x="508" y="459.6" class="gct">text<tspan class="gnul">?</tspan></text><text x="300" y="472.80000000000007" class="gcn" data-k="item_tags.created_at">created_at</text><text x="508" y="472.80000000000007" class="gct">int</text>
+  </g>
+<g class="node" data-id="items">
+    <rect x="14" y="74" width="232" height="248" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="14" y="74" width="4" height="248" rx="2" fill="#58a6ff"/>
+    <text x="28" y="92" class="tn">items</text>
+    <text x="28" y="105" class="ts">1 fk</text>
+    <line x1="15" y1="111" x2="245" y2="111" stroke="#21262d"/>
+    <text x="26" y="125.6" class="gcn pk" data-k="items.id">id</text><text x="234" y="125.6" class="gct">text</text><text x="26" y="138.79999999999998" class="gcn" data-k="items.kind">kind</text><text x="234" y="138.79999999999998" class="gct">text</text><text x="26" y="152" class="gcn" data-k="items.parent_id"><tspan class="gfx">→ </tspan>parent_id</text><text x="234" y="152" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="165.2" class="gcn" data-k="items.title">title</text><text x="234" y="165.2" class="gct">text</text><text x="26" y="178.39999999999998" class="gcn" data-k="items.description">description</text><text x="234" y="178.39999999999998" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="191.6" class="gcn" data-k="items.acceptance">acceptance</text><text x="234" y="191.6" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="204.79999999999998" class="gcn" data-k="items.priority">priority</text><text x="234" y="204.79999999999998" class="gct">int</text><text x="26" y="218" class="gcn" data-k="items.size">size</text><text x="234" y="218" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="231.2" class="gcn" data-k="items.owner_team">owner_team</text><text x="234" y="231.2" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="244.39999999999998" class="gcn" data-k="items.created_by">created_by</text><text x="234" y="244.39999999999998" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="257.6" class="gcn" data-k="items.execution_kind">execution_kind</text><text x="234" y="257.6" class="gct">text</text><text x="26" y="270.79999999999995" class="gcn" data-k="items.execution_args">execution_args</text><text x="234" y="270.79999999999995" class="gct">text</text><text x="26" y="284" class="gcn" data-k="items.created_at">created_at</text><text x="234" y="284" class="gct">int</text><text x="26" y="297.2" class="gcn" data-k="items.child_key">child_key</text><text x="234" y="297.2" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="310.4" class="gcn" data-k="items.visit_seq">visit_seq</text><text x="234" y="310.4" class="gct">int</text>
+  </g>
+<g class="node" data-id="resume_deliveries">
+    <rect x="288" y="1023.2" width="232" height="168.8" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="288" y="1023.2" width="4" height="168.8" rx="2" fill="#d29922"/>
+    <text x="302" y="1041.2" class="tn">resume_deliveries</text>
+    <text x="302" y="1054.2" class="ts">1 fk</text>
+    <line x1="289" y1="1060.2" x2="519" y2="1060.2" stroke="#21262d"/>
+    <text x="300" y="1074.8" class="gcn pk" data-k="resume_deliveries.id">id</text><text x="508" y="1074.8" class="gct">int</text><text x="300" y="1088" class="gcn" data-k="resume_deliveries.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="508" y="1088" class="gct">text</text><text x="300" y="1101.2" class="gcn" data-k="resume_deliveries.attempt_no">attempt_no</text><text x="508" y="1101.2" class="gct">int<tspan class="gnul">?</tspan></text><text x="300" y="1114.3999999999999" class="gcn" data-k="resume_deliveries.attempt_key">attempt_key</text><text x="508" y="1114.3999999999999" class="gct">text</text><text x="300" y="1127.6" class="gcn" data-k="resume_deliveries.consumer_id">consumer_id</text><text x="508" y="1127.6" class="gct">text</text><text x="300" y="1140.8" class="gcn" data-k="resume_deliveries.handed_at">handed_at</text><text x="508" y="1140.8" class="gct">int</text><text x="300" y="1154" class="gcn" data-k="resume_deliveries.settled_at">settled_at</text><text x="508" y="1154" class="gct">int<tspan class="gnul">?</tspan></text><text x="300" y="1167.2" class="gcn" data-k="resume_deliveries.created_at">created_at</text><text x="508" y="1167.2" class="gct">int</text><text x="300" y="1180.3999999999999" class="gcn" data-k="resume_deliveries.updated_at">updated_at</text><text x="508" y="1180.3999999999999" class="gct">int</text>
+  </g>
+<g class="node" data-id="usage_events">
+    <rect x="836" y="474" width="232" height="261.2" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="836" y="474" width="4" height="261.2" rx="2" fill="#3fb950"/>
+    <text x="850" y="492" class="tn">usage_events</text>
+    <text x="850" y="505" class="ts">3 fks</text>
+    <line x1="837" y1="511" x2="1067" y2="511" stroke="#21262d"/>
+    <text x="848" y="525.6" class="gcn pk" data-k="usage_events.id">id</text><text x="1056" y="525.6" class="gct">int</text><text x="848" y="538.8000000000001" class="gcn" data-k="usage_events.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="1056" y="538.8000000000001" class="gct">text</text><text x="848" y="552" class="gcn" data-k="usage_events.session_id"><tspan class="gfx">→ </tspan>session_id</text><text x="1056" y="552" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="565.2" class="gcn" data-k="usage_events.attempt_id"><tspan class="gfx">→ </tspan>attempt_id</text><text x="1056" y="565.2" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="578.4" class="gcn" data-k="usage_events.harness">harness</text><text x="1056" y="578.4" class="gct">text</text><text x="848" y="591.6" class="gcn" data-k="usage_events.agent_id">agent_id</text><text x="1056" y="591.6" class="gct">text</text><text x="848" y="604.8" class="gcn" data-k="usage_events.external_session_id">external_session_id</text><text x="1056" y="604.8" class="gct">text</text><text x="848" y="618" class="gcn" data-k="usage_events.model">model</text><text x="1056" y="618" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="631.2" class="gcn" data-k="usage_events.tokens_in">tokens_in</text><text x="1056" y="631.2" class="gct">int<tspan class="gnul">?</tspan></text><text x="848" y="644.4" class="gcn" data-k="usage_events.tokens_out">tokens_out</text><text x="1056" y="644.4" class="gct">int<tspan class="gnul">?</tspan></text><text x="848" y="657.6" class="gcn" data-k="usage_events.cache_read">cache_read</text><text x="1056" y="657.6" class="gct">int<tspan class="gnul">?</tspan></text><text x="848" y="670.8" class="gcn" data-k="usage_events.cost_usd">cost_usd</text><text x="1056" y="670.8" class="gct">real<tspan class="gnul">?</tspan></text><text x="848" y="684" class="gcn" data-k="usage_events.tool_calls">tool_calls</text><text x="1056" y="684" class="gct">int<tspan class="gnul">?</tspan></text><text x="848" y="697.2" class="gcn" data-k="usage_events.source">source</text><text x="1056" y="697.2" class="gct">text</text><text x="848" y="710.4" class="gcn" data-k="usage_events.turn_ref">turn_ref</text><text x="1056" y="710.4" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="723.6" class="gcn" data-k="usage_events.created_at">created_at</text><text x="1056" y="723.6" class="gct">int</text>
+  </g>
+<g class="node" data-id="webhook_deliveries">
+    <rect x="562" y="713.6" width="232" height="248" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="562" y="713.6" width="4" height="248" rx="2" fill="#39c5cf"/>
+    <text x="576" y="731.6" class="tn">webhook_deliveries</text>
+    <text x="576" y="744.6" class="ts">1 fk</text>
+    <line x1="563" y1="750.6" x2="793" y2="750.6" stroke="#21262d"/>
+    <text x="574" y="765.2" class="gcn pk" data-k="webhook_deliveries.id">id</text><text x="782" y="765.2" class="gct">int</text><text x="574" y="778.4000000000001" class="gcn" data-k="webhook_deliveries.admission_id"><tspan class="gfx">→ </tspan>admission_id</text><text x="782" y="778.4000000000001" class="gct">text</text><text x="574" y="791.6" class="gcn" data-k="webhook_deliveries.attempt_no">attempt_no</text><text x="782" y="791.6" class="gct">int</text><text x="574" y="804.8000000000001" class="gcn" data-k="webhook_deliveries.consumer_id">consumer_id</text><text x="782" y="804.8000000000001" class="gct">text</text><text x="574" y="818" class="gcn" data-k="webhook_deliveries.status">status</text><text x="782" y="818" class="gct">text</text><text x="574" y="831.2" class="gcn" data-k="webhook_deliveries.attempts">attempts</text><text x="782" y="831.2" class="gct">int</text><text x="574" y="844.4000000000001" class="gcn" data-k="webhook_deliveries.next_at">next_at</text><text x="782" y="844.4000000000001" class="gct">int</text><text x="574" y="857.6" class="gcn" data-k="webhook_deliveries.last_status">last_status</text><text x="782" y="857.6" class="gct">int<tspan class="gnul">?</tspan></text><text x="574" y="870.8000000000001" class="gcn" data-k="webhook_deliveries.last_error">last_error</text><text x="782" y="870.8000000000001" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="884" class="gcn" data-k="webhook_deliveries.delivered_at">delivered_at</text><text x="782" y="884" class="gct">int<tspan class="gnul">?</tspan></text><text x="574" y="897.2" class="gcn" data-k="webhook_deliveries.dead_at">dead_at</text><text x="782" y="897.2" class="gct">int<tspan class="gnul">?</tspan></text><text x="574" y="910.4000000000001" class="gcn" data-k="webhook_deliveries.created_at">created_at</text><text x="782" y="910.4000000000001" class="gct">int</text><text x="574" y="923.6" class="gcn" data-k="webhook_deliveries.updated_at">updated_at</text><text x="782" y="923.6" class="gct">int</text><text x="574" y="936.8000000000001" class="gcn" data-k="webhook_deliveries.event_id">event_id</text><text x="782" y="936.8000000000001" class="gct">text<tspan class="gnul">?</tspan></text><text x="574" y="950" class="gcn" data-k="webhook_deliveries.settled_at">settled_at</text><text x="782" y="950" class="gct">int<tspan class="gnul">?</tspan></text>
+  </g>
+<g class="node" data-id="webhook_delivery_attempts">
+    <rect x="836" y="753.2" width="232" height="142.39999999999998" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="836" y="753.2" width="4" height="142.39999999999998" rx="2" fill="#39c5cf"/>
+    <text x="850" y="771.2" class="tn">webhook_delivery_attempts</text>
+    <text x="850" y="784.2" class="ts">1 fk</text>
+    <line x1="837" y1="790.2" x2="1067" y2="790.2" stroke="#21262d"/>
+    <text x="848" y="804.8000000000001" class="gcn pk" data-k="webhook_delivery_attempts.id">id</text><text x="1056" y="804.8000000000001" class="gct">int</text><text x="848" y="818.0000000000001" class="gcn" data-k="webhook_delivery_attempts.delivery_id"><tspan class="gfx">→ </tspan>delivery_id</text><text x="1056" y="818.0000000000001" class="gct">int</text><text x="848" y="831.2" class="gcn" data-k="webhook_delivery_attempts.attempt_no">attempt_no</text><text x="1056" y="831.2" class="gct">int</text><text x="848" y="844.4000000000001" class="gcn" data-k="webhook_delivery_attempts.status">status</text><text x="1056" y="844.4000000000001" class="gct">text</text><text x="848" y="857.6" class="gcn" data-k="webhook_delivery_attempts.response_status">response_status</text><text x="1056" y="857.6" class="gct">int<tspan class="gnul">?</tspan></text><text x="848" y="870.8000000000001" class="gcn" data-k="webhook_delivery_attempts.error">error</text><text x="1056" y="870.8000000000001" class="gct">text<tspan class="gnul">?</tspan></text><text x="848" y="884" class="gcn" data-k="webhook_delivery_attempts.created_at">created_at</text><text x="1056" y="884" class="gct">int</text>
+  </g>
+<g class="node" data-id="webhooks">
+    <rect x="14" y="460.8" width="232" height="287.6" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="14" y="460.8" width="4" height="287.6" rx="2" fill="#39c5cf"/>
+    <text x="28" y="478.8" class="tn">webhooks</text>
+    <text x="28" y="491.8" class="ts">0 fks</text>
+    <line x1="15" y1="497.8" x2="245" y2="497.8" stroke="#21262d"/>
+    <text x="26" y="512.4" class="gcn pk" data-k="webhooks.topic">topic</text><text x="234" y="512.4" class="gct">text</text><text x="26" y="525.6" class="gcn pk" data-k="webhooks.id">id</text><text x="234" y="525.6" class="gct">text</text><text x="26" y="538.8" class="gcn" data-k="webhooks.harness">harness</text><text x="234" y="538.8" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="552" class="gcn" data-k="webhooks.executor_id">executor_id</text><text x="234" y="552" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="565.1999999999999" class="gcn" data-k="webhooks.url">url</text><text x="234" y="565.1999999999999" class="gct">text</text><text x="26" y="578.4" class="gcn" data-k="webhooks.bearer">bearer</text><text x="234" y="578.4" class="gct">text</text><text x="26" y="591.5999999999999" class="gcn" data-k="webhooks.timeout_ms">timeout_ms</text><text x="234" y="591.5999999999999" class="gct">int<tspan class="gnul">?</tspan></text><text x="26" y="604.8" class="gcn" data-k="webhooks.created_at">created_at</text><text x="234" y="604.8" class="gct">int</text><text x="26" y="618" class="gcn" data-k="webhooks.updated_at">updated_at</text><text x="234" y="618" class="gct">int</text><text x="26" y="631.1999999999999" class="gcn" data-k="webhooks.last_seen_at">last_seen_at</text><text x="234" y="631.1999999999999" class="gct">int</text><text x="26" y="644.4" class="gcn" data-k="webhooks.instance_id">instance_id</text><text x="234" y="644.4" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="657.5999999999999" class="gcn" data-k="webhooks.generation">generation</text><text x="234" y="657.5999999999999" class="gct">int</text><text x="26" y="670.8" class="gcn" data-k="webhooks.state">state</text><text x="234" y="670.8" class="gct">text</text><text x="26" y="684" class="gcn" data-k="webhooks.failure_count">failure_count</text><text x="234" y="684" class="gct">int</text><text x="26" y="697.1999999999999" class="gcn" data-k="webhooks.last_error">last_error</text><text x="234" y="697.1999999999999" class="gct">text<tspan class="gnul">?</tspan></text><text x="26" y="710.4" class="gcn" data-k="webhooks.disabled_at">disabled_at</text><text x="234" y="710.4" class="gct">int<tspan class="gnul">?</tspan></text><text x="26" y="723.5999999999999" class="gcn" data-k="webhooks.lease_until">lease_until</text><text x="234" y="723.5999999999999" class="gct">int<tspan class="gnul">?</tspan></text><text x="26" y="736.8" class="gcn" data-k="webhooks.managed">managed</text><text x="234" y="736.8" class="gct">int</text>
+  </g>
+<g class="node" data-id="work_sessions">
+    <rect x="288" y="502.40000000000003" width="232" height="182" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="288" y="502.40000000000003" width="4" height="182" rx="2" fill="#3fb950"/>
+    <text x="302" y="520.4000000000001" class="tn">work_sessions</text>
+    <text x="302" y="533.4000000000001" class="ts">2 fks</text>
+    <line x1="289" y1="539.4000000000001" x2="519" y2="539.4000000000001" stroke="#21262d"/>
+    <text x="300" y="554.0000000000001" class="gcn pk" data-k="work_sessions.id">id</text><text x="508" y="554.0000000000001" class="gct">text</text><text x="300" y="567.2000000000002" class="gcn" data-k="work_sessions.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="508" y="567.2000000000002" class="gct">text</text><text x="300" y="580.4000000000001" class="gcn" data-k="work_sessions.harness">harness</text><text x="508" y="580.4000000000001" class="gct">text</text><text x="300" y="593.6000000000001" class="gcn" data-k="work_sessions.agent_id">agent_id</text><text x="508" y="593.6000000000001" class="gct">text</text><text x="300" y="606.8000000000001" class="gcn" data-k="work_sessions.external_session_id">external_session_id</text><text x="508" y="606.8000000000001" class="gct">text</text><text x="300" y="620.0000000000001" class="gcn" data-k="work_sessions.kind">kind</text><text x="508" y="620.0000000000001" class="gct">text</text><text x="300" y="633.2" class="gcn" data-k="work_sessions.parent_session_id"><tspan class="gfx">→ </tspan>parent_session_id</text><text x="508" y="633.2" class="gct">text<tspan class="gnul">?</tspan></text><text x="300" y="646.4000000000001" class="gcn" data-k="work_sessions.created_at">created_at</text><text x="508" y="646.4000000000001" class="gct">int</text><text x="300" y="659.6000000000001" class="gcn" data-k="work_sessions.ended_at">ended_at</text><text x="508" y="659.6000000000001" class="gct">int<tspan class="gnul">?</tspan></text><text x="300" y="672.8000000000001" class="gcn" data-k="work_sessions.deleted_at">deleted_at</text><text x="508" y="672.8000000000001" class="gct">int<tspan class="gnul">?</tspan></text>
+  </g>
+<g class="node" data-id="workspaces">
+    <rect x="288" y="702.4000000000001" width="232" height="116" rx="7" fill="#161b22" stroke="#30363d"/>
+    <rect x="288" y="702.4000000000001" width="4" height="116" rx="2" fill="#bc8cff"/>
+    <text x="302" y="720.4000000000001" class="tn">workspaces</text>
+    <text x="302" y="733.4000000000001" class="ts">1 fk</text>
+    <line x1="289" y1="739.4000000000001" x2="519" y2="739.4000000000001" stroke="#21262d"/>
+    <text x="300" y="754.0000000000001" class="gcn pk" data-k="workspaces.item_id"><tspan class="gfx">→ </tspan>item_id</text><text x="508" y="754.0000000000001" class="gct">text</text><text x="300" y="767.2000000000002" class="gcn" data-k="workspaces.path">path</text><text x="508" y="767.2000000000002" class="gct">text</text><text x="300" y="780.4000000000001" class="gcn" data-k="workspaces.state">state</text><text x="508" y="780.4000000000001" class="gct">text</text><text x="300" y="793.6000000000001" class="gcn" data-k="workspaces.created_at">created_at</text><text x="508" y="793.6000000000001" class="gct">int</text><text x="300" y="806.8000000000001" class="gcn" data-k="workspaces.updated_at">updated_at</text><text x="508" y="806.8000000000001" class="gct">int</text>
+  </g></g>
+</svg>
+<div class="legend"><button type="button" class="lg" data-domain="tree"><i class="dot" style="background:#58a6ff"></i>Backlog tree</button><button type="button" class="lg" data-domain="exec"><i class="dot" style="background:#3fb950"></i>Execution</button><button type="button" class="lg" data-domain="cap"><i class="dot" style="background:#bc8cff"></i>Capabilities</button><button type="button" class="lg" data-domain="dispatch"><i class="dot" style="background:#d29922"></i>Dispatch</button><button type="button" class="lg" data-domain="hook"><i class="dot" style="background:#39c5cf"></i>Webhooks</button><span><i class="dot" style="background:#4d7fb8"></i>forward</span><span><i class="dot" style="background:#5a6472"></i>dashed = back-reference</span><span><i class="dot" style="background:#58a6ff"></i>selected: fk it holds</span><span><i class="dot" style="background:#d29922"></i>selected: key pointing at it</span><span class="lhint">click a domain to filter it · click a table to pin its keys</span></div>
+</div>
+
+<div class="fkgrid">
+  <div class="fkgroup"><div class="fkhead">admission_attempts</div><div class="fkrow"><code>admission_id</code><span class="arrow">→</span><code>admission_queue.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">admission_queue</div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">artifacts</div><div class="fkrow"><code>attempt_id</code><span class="arrow">→</span><code>attempts.id</code><span class="fkdel">SET NULL</span></div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">attempts</div><div class="fkrow"><code>session_id</code><span class="arrow">→</span><code>work_sessions.id</code><span class="fkdel">RESTRICT</span></div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">dispatch_events</div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div><div class="fkrow"><code>admission_id</code><span class="arrow">→</span><code>admission_queue.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">item_edges</div><div class="fkrow"><code>to_item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div><div class="fkrow"><code>from_item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">item_events</div><div class="fkrow"><code>session_id</code><span class="arrow">→</span><code>work_sessions.id</code><span class="fkdel">SET NULL</span></div><div class="fkrow"><code>attempt_id</code><span class="arrow">→</span><code>attempts.id</code><span class="fkdel">SET NULL</span></div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">RESTRICT</span></div></div>
+  <div class="fkgroup"><div class="fkhead">item_state</div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">item_tags</div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">items</div><div class="fkrow"><code>parent_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">resume_deliveries</div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">usage_events</div><div class="fkrow"><code>attempt_id</code><span class="arrow">→</span><code>attempts.id</code><span class="fkdel">SET NULL</span></div><div class="fkrow"><code>session_id</code><span class="arrow">→</span><code>work_sessions.id</code><span class="fkdel">SET NULL</span></div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">RESTRICT</span></div></div>
+  <div class="fkgroup"><div class="fkhead">webhook_deliveries</div><div class="fkrow"><code>admission_id</code><span class="arrow">→</span><code>admission_queue.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">webhook_delivery_attempts</div><div class="fkrow"><code>delivery_id</code><span class="arrow">→</span><code>webhook_deliveries.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">work_sessions</div><div class="fkrow"><code>parent_session_id</code><span class="arrow">→</span><code>work_sessions.id</code><span class="fkdel">SET NULL</span></div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div>
+  <div class="fkgroup"><div class="fkhead">workspaces</div><div class="fkrow"><code>item_id</code><span class="arrow">→</span><code>items.id</code><span class="fkdel">CASCADE</span></div></div></div>
+
+<h2>2 · The repo pair, by journey</h2>
+<p class="sub">Two tables serve one capability. One row is the repository; the other is its assignment to a task's directory — and the verbs are what tells them apart.</p>
+<div class="journey">
+<svg viewBox="0 0 1090 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Which repo table each journey verb reads, writes or deletes">
+  <defs><marker id="ja" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#4a5560"/></marker></defs>
+  <text x="224" y="26" class="jstep">repo remote add</text><text x="224" y="42" class="jnote">before any task exists</text><text x="410" y="26" class="jstep">repo bind</text><text x="410" y="42" class="jnote">no network</text><text x="596" y="26" class="jstep">repo checkout</text><text x="596" y="42" class="jnote">clone, fetch, worktree add</text><text x="782" y="26" class="jstep">wake · repo show</text><text x="782" y="42" class="jnote">where the code is</text><text x="968" y="26" class="jstep">close sweep · prune</text><text x="968" y="42" class="jnote">the one asymmetry</text>
+  <line x1="196" y1="112" x2="1050" y2="112" stroke="#30363d" stroke-width="1.2" marker-end="url(#ja)"/>
+  <line x1="196" y1="216" x2="1050" y2="216" stroke="#30363d" stroke-width="1.2" marker-end="url(#ja)"/>
+  <text x="16" y="106" class="jname">repos</text><text x="16" y="121" class="jrole">shared clone</text><text x="16" y="134" class="jrole2">one per repository · outlives tasks</text>
+  <text x="16" y="210" class="jname">repo_checkouts</text><text x="16" y="225" class="jrole">one worktree</text><text x="16" y="238" class="jrole2">one per workspace · dies with it</text>
+  <circle cx="224" cy="112" r="6" fill="#3fb950"/><circle cx="402" cy="112" r="5" fill="none" stroke="#58a6ff" stroke-width="1.6"/><circle cx="418" cy="112" r="6" fill="#3fb950"/><circle cx="410" cy="216" r="6" fill="#3fb950"/><circle cx="588" cy="112" r="5" fill="none" stroke="#58a6ff" stroke-width="1.6"/><circle cx="604" cy="112" r="6" fill="#3fb950"/><circle cx="588" cy="216" r="5" fill="none" stroke="#58a6ff" stroke-width="1.6"/><circle cx="604" cy="216" r="6" fill="#3fb950"/><circle cx="782" cy="112" r="5.6" fill="none" stroke="#58a6ff" stroke-width="1.8"/><circle cx="782" cy="216" r="5.6" fill="none" stroke="#58a6ff" stroke-width="1.8"/><rect x="962.4" y="106.4" width="11.2" height="11.2" transform="rotate(45 968 112)" fill="#f85149" opacity=".35"/><rect x="962.4" y="210.4" width="11.2" height="11.2" transform="rotate(45 968 216)" fill="#f85149"/>
+</svg>
+<div class="legend">
+  <span><i class="dot" style="background:#3fb950"></i>row written</span>
+  <span><i class="dot" style="background:transparent;border:1.6px solid #58a6ff"></i>row read</span>
+  <span><i class="dot dia" style="background:#f85149"></i>row deleted</span>
+  <span><i class="dot dia" style="background:rgba(248,81,73,.35)"></i>only when <code>prune</code> runs</span>
+</div>
+</div>
+<div class="pairgrid">
+  <div class="pair">
+    <div class="pairhead"><span class="mono">repos</span> · the object</div>
+    <p>Canonical key, raw URL, bare clone on disk, sync state. Created before any task (<code>remote add</code>), reused by every task bound to the same repository, fetched by each checkout, and removed only by <code>prune</code> — after refusing while a checkout references it or a branch is unpushed.</p>
+  </div>
+  <div class="pair">
+    <div class="pairhead"><span class="mono">repo_checkouts</span> · the assignment</div>
+    <p>Workspace, repository, path, branch, base, checkout state. Written by <code>bind</code> with no network, made real by <code>checkout</code>, read by the wake and by <code>show</code>, and removed by the close sweep together with the workspace — which is why it needs no prune.</p>
+  </div>
+</div>
+<p class="sub">The asymmetry is the design: a task's worktree disappears when the task closes, but the clone it came from survives every task and is deleted only on purpose. The foreign key says the same thing — <code>repo_checkouts.workspace_id</code> cascades, <code>repo_checkouts.repo_id</code> restricts.</p>
+
+<h2>3 · Adopting a path that learned a remote</h2>
+<p class="sub">Same start, same end — the clone and every worktree stay where they are, only the row's identity moves. The three triggers differ in <em>who</em> is allowed to write.</p>
+<div class="journey">
+<svg viewBox="0 0 1090 356" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Three triggers that adopt a path remote into the network remote its source now points at">
+  <defs><marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#4a5560"/></marker></defs>
+  <rect x="8" y="92" width="152" height="248" rx="9" fill="#12171d" stroke="#30363d"/>
+  <text x="20" y="114" class="jname">path-bound</text>
+  <text x="20" y="132" class="jrole2">repos.id</text><text x="20" y="145" class="jmono">/Users/me/proj</text>
+  <text x="20" y="167" class="jrole2">clone</text><text x="20" y="180" class="jmono">…/proj.git</text>
+  <text x="20" y="202" class="jrole2">worktree</text><text x="20" y="215" class="jmono">&lt;ws&gt;/repos/proj</text>
+  <text x="20" y="237" class="jrole2">meanwhile</text><text x="20" y="250" class="jmono">source gains</text><text x="20" y="263" class="jmono">an origin</text>
+  <text x="20" y="285" class="jmono" fill="#58a6ff">github.com/…</text>
+  <rect x="941" y="92" width="141" height="248" rx="9" fill="#12171d" stroke="#3fb950"/>
+  <text x="953" y="114" class="jname">adopted</text>
+  <text x="953" y="136" class="jrole2">same clone</text><text x="953" y="149" class="jmono">same worktree</text>
+  <text x="953" y="171" class="jrole2">branch kept</text><text x="953" y="184" class="jmono">winch/&lt;item&gt;</text>
+  <text x="953" y="206" class="jrole2">no rebind</text><text x="953" y="219" class="jmono">no re-clone</text>
+  <text x="953" y="241" class="jrole2">nothing lost</text>
+  <text x="184" y="98" class="fcap">1 · on checkout — shipped</text><g><rect x="184" y="109" width="166" height="46" rx="7" fill="#12171d" stroke="#30363d" stroke-width="1.1"/><text x="195" y="127" class="ftitle">repo checkout</text><text x="195" y="142" class="fnote">operator, already network</text></g><g><rect x="375" y="109" width="166" height="46" rx="7" fill="#12171d" stroke="#58a6ff" stroke-width="1.1"/><text x="386" y="127" class="ftitle">read the source origin</text><text x="386" y="142" class="fnote">git -C &lt;path&gt; remote get-url</text></g><g><rect x="566" y="109" width="166" height="46" rx="7" fill="#12171d" stroke="#3fb950" stroke-width="1.1"/><text x="577" y="127" class="ftitle">rewrite repos.id</text><text x="577" y="142" class="fnote">url, state, cascaded</text></g><g><rect x="757" y="109" width="166" height="46" rx="7" fill="#12171d" stroke="#3fb950" stroke-width="1.1"/><text x="768" y="127" class="ftitle">git remote set-url</text><text x="768" y="142" class="fnote">clone keeps its objects</text></g><path class="fedge" d="M 352 132 L 372 132" marker-end="url(#fa)"/><path class="fedge" d="M 543 132 L 563 132" marker-end="url(#fa)"/><path class="fedge" d="M 734 132 L 754 132" marker-end="url(#fa)"/><path class="fedge" d="M 162 132 L 181 132" marker-end="url(#fa)"/><path class="fedge" d="M 925 132 L 939 132" marker-end="url(#fa)"/><text x="184" y="180" class="fcap">2 · on read — a write where a read was</text><g><rect x="184" y="191" width="166" height="46" rx="7" fill="#12171d" stroke="#30363d" stroke-width="1.1"/><text x="195" y="209" class="ftitle">wake · repo show</text><text x="195" y="224" class="fnote">called on every session</text></g><g><rect x="375" y="191" width="166" height="46" rx="7" fill="#12171d" stroke="#58a6ff" stroke-width="1.1"/><text x="386" y="209" class="ftitle">read the source origin</text><text x="386" y="224" class="fnote">a git subprocess per read</text></g><g><rect x="566" y="191" width="166" height="46" rx="7" fill="#12171d" stroke="#f85149" stroke-width="1.6"/><text x="577" y="209" class="ftitle">rewrite repos.id</text><text x="577" y="224" class="fnote">a write inside a read</text></g><g><rect x="757" y="191" width="166" height="46" rx="7" fill="#12171d" stroke="#f85149" stroke-width="1.6"/><text x="768" y="209" class="ftitle">git fetch</text><text x="768" y="224" class="fnote">read is now a network call</text></g><path class="fedge" d="M 352 214 L 372 214" marker-end="url(#fa)"/><path class="fedge" d="M 543 214 L 563 214" marker-end="url(#fa)"/><path class="fedge" d="M 734 214 L 754 214" marker-end="url(#fa)"/><path class="fedge" d="M 162 214 L 181 214" marker-end="url(#fa)"/><path class="fedge" d="M 925 214 L 939 214" marker-end="url(#fa)"/><text x="184" y="262" class="fcap">3 · on demand — detect first, adopt on purpose</text><g><rect x="184" y="273" width="166" height="46" rx="7" fill="#12171d" stroke="#58a6ff" stroke-width="1.1"/><text x="195" y="291" class="ftitle">repo list</text><text x="195" y="306" class="fnote">read only</text></g><g><rect x="375" y="273" width="166" height="46" rx="7" fill="#12171d" stroke="#58a6ff" stroke-width="1.1"/><text x="386" y="291" class="ftitle">adoptable: github.com/…</text><text x="386" y="306" class="fnote">nothing changes yet</text></g><g><rect x="566" y="273" width="166" height="46" rx="7" fill="#12171d" stroke="#30363d" stroke-width="1.1"/><text x="577" y="291" class="ftitle">repo adopt</text><text x="577" y="306" class="fnote">operator says yes</text></g><g><rect x="757" y="273" width="166" height="46" rx="7" fill="#12171d" stroke="#3fb950" stroke-width="1.1"/><text x="768" y="291" class="ftitle">rewrite repos.id</text><text x="768" y="306" class="fnote">same cascade</text></g><path class="fedge" d="M 352 296 L 372 296" marker-end="url(#fa)"/><path class="fedge" d="M 543 296 L 563 296" marker-end="url(#fa)"/><path class="fedge" d="M 734 296 L 754 296" marker-end="url(#fa)"/><path class="fedge" d="M 162 296 L 181 296" marker-end="url(#fa)"/><path class="fedge" d="M 925 296 L 939 296" marker-end="url(#fa)"/>
+</svg>
+<div class="legend">
+  <span><i class="dot" style="background:transparent;border:1.6px solid #58a6ff"></i>reads</span>
+  <span><i class="dot" style="background:#3fb950"></i>writes</span>
+  <span><i class="dot" style="background:#f85149"></i>would write inside a read</span>
+</div>
+</div>
+<div class="flowcards">
+  <div class="flowcard">
+    <div class="flowhead">on checkout <span class="tick">shipped</span></div>
+    <p><b>Cost</b> a cascading primary-key update, the <code>git_dir</code> refactor and refusing when the source has more than one candidate remote.</p>
+    <p><b>Buy</b> zero new commands: the identity moves on a verb that already writes, and only when the source really learned a remote.</p>
+  </div>
+  <div class="flowcard bad">
+    <div class="flowhead">on read <span class="tick no">not taken</span></div>
+    <p><b>Cost</b> a git subprocess in every wake, and a write where the code promises none — <code>ensure()</code> and <code>drain()</code> both say a read never provisions.</p>
+    <p><b>Buy</b> total invisibility: not even a <code>repo show</code> has to be re-run.</p>
+  </div>
+  <div class="flowcard">
+    <div class="flowhead">on demand <span class="tick no">not taken</span></div>
+    <p><b>Cost</b> one command, and the row says <code>adoptable</code> until someone runs it.</p>
+    <p><b>Buy</b> the fork question stays human: <code>origin</code> and <code>upstream</code> are not the same repository, and a rename is never a surprise.</p>
+  </div>
+</div>
+<p class="sub">The rewrite is in place, which is why nothing is destroyed — a rebind cannot promise that. <code>repos.git_dir</code> is now the stored truth instead of being recomputed from the key, and <code>repo_checkouts.repo_id</code> cascades on update, so the key can move under the worktree. <code>repo list</code> reports <code>adoptable</code> / <code>adopt_to</code> before the move; after it, the ledger carries a <code>repo.adopted</code> event.</p>
+
+<h2>4 · The tables</h2>
+<p class="sub">Every column, in the order SQLite holds it. <span class="b b-pk">pk</span> primary key · <span class="b b-fk">table.col</span> foreign key · <span class="b b-uq">uq</span> unique index on that column · <span class="nul">?</span> nullable.</p>
+
+  <h3><span class="swatch" style="background:#58a6ff"></span>Backlog tree <span class="muted">· 5 tables</span></h3>
+  <div class="tgrid"><div class="tcard">
+    <div class="thead"><span class="tname">items</span><span class="tcount">15 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">kind</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">parent_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"><span class="b b-fk">items.id</span></td></tr><tr><td class="cn">title</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">description</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">acceptance</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">priority</td><td class="ct">integer <span class="dft">50</span></td><td class="cb"></td></tr><tr><td class="cn">size</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">owner_team</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_by</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">execution_kind</td><td class="ct">text <span class="dft">manual</span></td><td class="cb"></td></tr><tr><td class="cn">execution_args</td><td class="ct">text <span class="dft">{}</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">child_key</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">visit_seq</td><td class="ct">integer <span class="dft">0</span></td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>items_kind</code> <code>items_execution_kind</code> <code>items_root</code></div>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">item_state</span><span class="tcount">9 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span> <span class="b b-fk">items.id</span></td></tr><tr><td class="cn">revision</td><td class="ct">integer <span class="dft">0</span></td><td class="cb"></td></tr><tr><td class="cn">status</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">state_json</td><td class="ct">text <span class="dft">{}</span></td><td class="cb"></td></tr><tr><td class="cn">assignee_harness</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">assignee_agent</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">updated_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">closed_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">deleted_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>item_state_status</code> <code>item_state_assignment_pair</code> <code>item_state_human_pair</code> <code>item_state_ready_assigned</code></div>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">item_tags</span><span class="tcount">4 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span> <span class="b b-fk">items.id</span></td></tr><tr><td class="cn">tag <span class="b b-pk">pk2</span></td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">source</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr></tbody></table>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">item_edges</span><span class="tcount">4 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">from_item_id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span> <span class="b b-fk">items.id</span></td></tr><tr><td class="cn">to_item_id <span class="b b-pk">pk2</span></td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span> <span class="b b-fk">items.id</span></td></tr><tr><td class="cn">kind <span class="b b-pk">pk3</span></td><td class="ct">text <span class="dft">depends_on</span></td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>item_edges_kind</code></div>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">item_events</span><span class="tcount">11 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">integer</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">items.id</span></td></tr><tr><td class="cn">attempt_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"><span class="b b-fk">attempts.id</span></td></tr><tr><td class="cn">session_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"><span class="b b-fk">work_sessions.id</span></td></tr><tr><td class="cn">from_status</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">to_status</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">kind</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">actor</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">note</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">payload_json</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr></tbody></table>
+  </div></div>
+  <h3><span class="swatch" style="background:#3fb950"></span>Execution <span class="muted">· 4 tables</span></h3>
+  <div class="tgrid"><div class="tcard">
+    <div class="thead"><span class="tname">work_sessions</span><span class="tcount">10 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">items.id</span></td></tr><tr><td class="cn">harness</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">agent_id</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">external_session_id</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">kind</td><td class="ct">text <span class="dft">claim</span></td><td class="cb"></td></tr><tr><td class="cn">parent_session_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"><span class="b b-fk">work_sessions.id</span></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">ended_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">deleted_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>work_sessions_kind</code></div>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">attempts</span><span class="tcount">15 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">items.id</span> <span class="b b-uq">uq</span></td></tr><tr><td class="cn">attempt_no</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">session_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">work_sessions.id</span></td></tr><tr><td class="cn">status</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">claimed_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">heartbeat_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">lease_seconds</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">ended_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">result_json</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">error_type</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">gate_record_json</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">consumer_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">owner_instance</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">lease_epoch</td><td class="ct">integer <span class="dft">0</span></td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>attempts_status</code></div>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">artifacts</span><span class="tcount">9 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">items.id</span></td></tr><tr><td class="cn">attempt_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"><span class="b b-fk">attempts.id</span></td></tr><tr><td class="cn">kind</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">uri</td><td class="ct">text</td><td class="cb"><span class="b b-uq">uq</span></td></tr><tr><td class="cn">sha256</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">label</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">deleted_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr></tbody></table>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">usage_events</span><span class="tcount">16 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">integer</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">items.id</span></td></tr><tr><td class="cn">session_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"><span class="b b-fk">work_sessions.id</span></td></tr><tr><td class="cn">attempt_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"><span class="b b-fk">attempts.id</span></td></tr><tr><td class="cn">harness</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">agent_id</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">external_session_id</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">model</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">tokens_in</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">tokens_out</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">cache_read</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">cost_usd</td><td class="ct">real<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">tool_calls</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">source</td><td class="ct">text <span class="dft">api</span></td><td class="cb"></td></tr><tr><td class="cn">turn_ref</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>usage_source</code> <code>usage_nonneg</code></div>
+  </div></div>
+  <h3><span class="swatch" style="background:#bc8cff"></span>Capabilities <span class="muted">· 2 tables</span></h3>
+  <div class="tgrid"><div class="tcard">
+    <div class="thead"><span class="tname">capabilities</span><span class="tcount">4 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">name</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">enabled</td><td class="ct">integer <span class="dft">1</span></td><td class="cb"></td></tr><tr><td class="cn">config_json</td><td class="ct">text <span class="dft">{}</span></td><td class="cb"></td></tr><tr><td class="cn">updated_at</td><td class="ct">integer</td><td class="cb"></td></tr></tbody></table>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">workspaces</span><span class="tcount">5 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span> <span class="b b-fk">items.id</span></td></tr><tr><td class="cn">path</td><td class="ct">text</td><td class="cb"><span class="b b-uq">uq</span></td></tr><tr><td class="cn">state</td><td class="ct">text <span class="dft">active</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">updated_at</td><td class="ct">integer</td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>workspaces_state</code></div>
+  </div></div>
+  <h3><span class="swatch" style="background:#d29922"></span>Dispatch <span class="muted">· 4 tables</span></h3>
+  <div class="tgrid"><div class="tcard">
+    <div class="thead"><span class="tname">admission_queue</span><span class="tcount">9 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">kind</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">items.id</span></td></tr><tr><td class="cn">harness</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">agent_id</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">status</td><td class="ct">text <span class="dft">queued</span></td><td class="cb"></td></tr><tr><td class="cn">event_id</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">ended_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>admission_kind</code> <code>admission_status</code></div>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">admission_attempts</span><span class="tcount">10 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">admission_id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span> <span class="b b-fk">admission_queue.id</span> <span class="b b-uq">uq</span></td></tr><tr><td class="cn">attempt_no <span class="b b-pk">pk2</span></td><td class="ct">integer</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">executor_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">offered_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">accepted_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">ended_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">consumer_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">active_consumer_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">lease_epoch</td><td class="ct">integer <span class="dft">0</span></td><td class="cb"></td></tr><tr><td class="cn">lease_until</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr></tbody></table>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">dispatch_events</span><span class="tcount">8 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">admission_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">admission_queue.id</span></td></tr><tr><td class="cn">attempt_no</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">items.id</span></td></tr><tr><td class="cn">source_event_id</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">payload_json</td><td class="ct">text <span class="dft">{}</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">published_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr></tbody></table>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">resume_deliveries</span><span class="tcount">9 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">integer</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">item_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">items.id</span></td></tr><tr><td class="cn">attempt_no</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">attempt_key</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">consumer_id</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">handed_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">settled_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">updated_at</td><td class="ct">integer</td><td class="cb"></td></tr></tbody></table>
+  </div></div>
+  <h3><span class="swatch" style="background:#39c5cf"></span>Webhooks <span class="muted">· 3 tables</span></h3>
+  <div class="tgrid"><div class="tcard">
+    <div class="thead"><span class="tname">webhooks</span><span class="tcount">18 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">topic</td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">id <span class="b b-pk">pk2</span></td><td class="ct">text</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">harness</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">executor_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">url</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">bearer</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">timeout_ms</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">updated_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">last_seen_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">instance_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">generation</td><td class="ct">integer <span class="dft">0</span></td><td class="cb"></td></tr><tr><td class="cn">state</td><td class="ct">text <span class="dft">active</span></td><td class="cb"></td></tr><tr><td class="cn">failure_count</td><td class="ct">integer <span class="dft">0</span></td><td class="cb"></td></tr><tr><td class="cn">last_error</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">disabled_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">lease_until</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">managed</td><td class="ct">integer <span class="dft">0</span></td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>webhooks_state</code></div>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">webhook_deliveries</span><span class="tcount">15 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">integer</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">admission_id</td><td class="ct">text</td><td class="cb"><span class="b b-fk">admission_queue.id</span></td></tr><tr><td class="cn">attempt_no</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">consumer_id</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">status</td><td class="ct">text <span class="dft">pending</span></td><td class="cb"></td></tr><tr><td class="cn">attempts</td><td class="ct">integer <span class="dft">0</span></td><td class="cb"></td></tr><tr><td class="cn">next_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">last_status</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">last_error</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">delivered_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">dead_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">updated_at</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">event_id</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">settled_at</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr></tbody></table><div class="checks">checks: <code>delivery_status</code></div>
+  </div><div class="tcard">
+    <div class="thead"><span class="tname">webhook_delivery_attempts</span><span class="tcount">7 cols</span></div>
+    <table class="cols"><tbody><tr><td class="cn">id</td><td class="ct">integer</td><td class="cb"><span class="b b-pk">pk</span></td></tr><tr><td class="cn">delivery_id</td><td class="ct">integer</td><td class="cb"><span class="b b-fk">webhook_deliveries.id</span></td></tr><tr><td class="cn">attempt_no</td><td class="ct">integer</td><td class="cb"></td></tr><tr><td class="cn">status</td><td class="ct">text</td><td class="cb"></td></tr><tr><td class="cn">response_status</td><td class="ct">integer<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">error</td><td class="ct">text<span class="nul">?</span></td><td class="cb"></td></tr><tr><td class="cn">created_at</td><td class="ct">integer</td><td class="cb"></td></tr></tbody></table>
+  </div></div>
+
+<h2>5 · What the constraints enforce</h2>
+<div class="callout">
+  <div class="head">the checks that carry behavior</div>
+  <ul>
+    <li><code>items_root</code> — an epic has no parent; every story and task has one. The tree is one table, not three.</li>
+    <li><code>item_state_ready_assigned</code> — a <code>ready</code> row must name a harness and an agent; <code>item_state_assignment_pair</code> keeps the two halves together.</li>
+    <li><code>item_state_human_pair</code> — <code>human</code> only ever pairs with the reserved <code>human_in_the_loop</code> harness.</li>
+    <li><code>uq_attempt_live</code> — at most one open attempt per item (partial index on <code>ended_at IS NULL</code>).</li>
+    <li><code>uq_admission_live</code> — at most one open admission per item and harness.</li>
+    <li><code>uq_items_child</code> — <code>(parent_id, child_key, visit_seq)</code> unique where a child key exists: a re-planned child replaces rather than duplicates.</li>
+    <li><code>uq_workspaces_item</code> — one directory per item; <code>uq_workspaces_path</code> — one item per directory.</li>
+    <li><code>uq_repo_checkouts_workspace</code> — one worktree per workspace; <code>uq_repo_checkouts_path</code> — one path per worktree.</li>
+    <li><code>repo_checkouts.workspace_id</code> cascades from <code>workspaces</code>; <code>repo_checkouts.repo_id</code> is <code>restrict</code> — a clone cannot vanish under a worktree — but cascades on update, so an adopted identity moves under the worktree instead of orphaning it.</li>
+    <li><code>uq_dispatch_event_attempt</code> and <code>uq_delivery_grain</code> — one dispatch event and one delivery row per admission attempt and consumer: retries update, they do not duplicate.</li>
+    <li><code>uq_usage_turn</code> — usage is idempotent per harness, agent, session and turn.</li>
+  </ul>
+</div>
+
+<h2>6 · Method</h2>
+<div class="method">
+  <b>Read from the database, not from the model.</b> A temporary store was opened, which applies every migration, and the diagram was generated from <code>PRAGMA table_info</code>, <code>PRAGMA foreign_key_list</code>, <code>PRAGMA index_list</code> and the <code>sqlite_master</code> SQL text. Layer assignment is the longest path over the foreign-key graph; row order within a layer is a barycenter pass to shorten edges. <b>Not shown:</b> row counts (the database is empty), and the generated columns <code>wait_kind</code> / <code>current_child_key</code> are drawn as ordinary columns. <b>Not enforced by the database:</b> the capability registry's <code>requires</code> chain and the “declared capability must be satisfied before ready” rule — both live in code, on top of these rows.
+</div>
+
+<div class="foot">winch · schema applied from .migrations (0017_workspace_capability head) · 2026-12-14</div>
+</div>
+<script type="application/json" id="er-data">{"domainOf":{"admission_attempts":"dispatch","admission_queue":"dispatch","artifacts":"exec","attempts":"exec","capabilities":"cap","dispatch_events":"dispatch","item_edges":"tree","item_events":"tree","item_state":"tree","item_tags":"tree","items":"tree","resume_deliveries":"dispatch","usage_events":"exec","webhook_deliveries":"hook","webhook_delivery_attempts":"hook","webhooks":"hook","work_sessions":"exec","workspaces":"cap"},"colorOf":{"tree":"#58a6ff","exec":"#3fb950","cap":"#bc8cff","dispatch":"#d29922","hook":"#39c5cf"}}</script>
+<script>
+  const DATA = JSON.parse(document.getElementById("er-data").textContent);
+  const DOMAIN_OF = DATA.domainOf;
+  const COLOR_OF = DATA.colorOf;
+  const nodes = [...document.querySelectorAll("g.node")];
+  const edges = [...document.querySelectorAll("path.edge")];
+  const cols = [...document.querySelectorAll("g.node text[data-k]")];
+  const chips = [...document.querySelectorAll(".lg")];
+  const svg = document.querySelector(".graph svg");
+  let pinned = null;
+  let domain = null;
+
+  function clear() {
+    for (const e of edges) {
+      e.classList.remove("on", "out", "in", "off");
+      e.style.stroke = "";
+    }
+    for (const n of nodes) n.classList.remove("sel", "dim");
+    for (const c of cols) c.classList.remove("hl-fk", "hl-pk", "hl-both");
+    for (const c of chips) c.classList.remove("on");
+  }
+
+  function paintDomain(key) {
+    clear();
+    if (!key) return;
+    const color = COLOR_OF[key];
+    for (const n of nodes) n.classList.toggle("dim", DOMAIN_OF[n.dataset.id] !== key);
+    for (const e of edges) {
+      const inside = DOMAIN_OF[e.dataset.from] === key && DOMAIN_OF[e.dataset.to] === key;
+      e.classList.toggle("off", !inside);
+      if (inside) e.style.stroke = color;
+    }
+    for (const c of chips) c.classList.toggle("on", c.dataset.domain === key);
+  }
+
+  function paint(id) {
+    clear();
+    if (!id) return;
+    const linked = new Set([id]);
+    const fk = new Set();
+    const pk = new Set();
+    for (const e of edges) {
+      const out = e.dataset.from === id;
+      const inc = e.dataset.to === id;
+      e.classList.toggle("on", out || inc);
+      e.classList.toggle("out", out);
+      e.classList.toggle("in", inc);
+      if (out || inc) {
+        linked.add(e.dataset.from);
+        linked.add(e.dataset.to);
+        fk.add(e.dataset.fk);
+        pk.add(e.dataset.pk);
+      }
+    }
+    for (const n of nodes) {
+      n.classList.toggle("sel", n.dataset.id === id);
+      n.classList.toggle("dim", !linked.has(n.dataset.id));
+    }
+    for (const c of cols) {
+      const k = c.dataset.k;
+      const isFk = fk.has(k);
+      const isPk = pk.has(k);
+      c.classList.toggle("hl-fk", isFk && !isPk);
+      c.classList.toggle("hl-pk", isPk && !isFk);
+      c.classList.toggle("hl-both", isFk && isPk);
+    }
+  }
+
+  for (const n of nodes) {
+    n.addEventListener("mouseenter", () => { if (!pinned && !domain) paint(n.dataset.id); });
+    n.addEventListener("mouseleave", () => { if (!pinned && !domain) paint(null); });
+    n.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      domain = null;
+      pinned = pinned === n.dataset.id ? null : n.dataset.id;
+      paint(pinned);
+    });
+  }
+  for (const chip of chips) {
+    chip.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      pinned = null;
+      domain = domain === chip.dataset.domain ? null : chip.dataset.domain;
+      paintDomain(domain);
+    });
+  }
+  svg.addEventListener("click", () => { pinned = null; paint(null); });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") { pinned = null; domain = null; clear(); }
+  });
+</script>
+</body>
+</html>
