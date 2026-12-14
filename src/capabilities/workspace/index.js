@@ -21,6 +21,7 @@ export const meta = {
 };
 
 export { workspacePathFor };
+export { actions } from "./actions.js";
 
 export function createWorkspaceLayer({ core, defaultRoot }) {
   const { db, now, appendEvent, jsonIn } = core;

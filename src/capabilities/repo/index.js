@@ -118,6 +118,8 @@ export const meta = {
   },
 };
 
+export { actions } from "./actions.js";
+
 export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   const { db, now, appendEvent, jsonIn } = core;
 

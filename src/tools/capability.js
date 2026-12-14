@@ -111,86 +111,20 @@ async function runVerb({ store, name, verb, itemId, args, toolClass, identity, t
   if (checked.error) return err(checked.error, "rejected", { capability: name, verb });
   const a = checked.args;
 
-  try {
-    if (name === "repo") {
-      if (verb === "read") {
-        const read = store.capability.read("repo", itemId);
-        if (!read) return err(`repo: not found: ${itemId}`, "not_found", { itemId });
-        return ok(JSON.stringify(read), { status: "ok", agentId: identity.agent, capability: name, itemId });
-      }
-      if (verb === "list") {
-        const rows = store.repo.list({
-          itemId: a.itemId ?? itemId ?? undefined,
-          storyId: a.storyId,
-          epicId: a.epicId,
-        });
-        return ok(JSON.stringify(rows), { status: "ok", agentId: identity.agent, capability: name, count: rows.length });
-      }
-      if (verb === "bind") {
-        const key = String(a.remote ?? "").trim();
-        if (toolClass !== "admin" && !store.repo.getRepo(key)) {
-          return err(
-            `repo: ${a.remote} is not a registered remote — ask an operator to add it`,
-            "rejected",
-            { capability: name, verb, remote: a.remote },
-          );
-        }
-        const row = store.repo.bind({
-          itemId,
-          remote: a.remote,
-          base: a.base,
-          branch: a.branch,
-          force: a.force ?? false,
-        });
-        return ok(JSON.stringify({
-          itemId,
-          state: row.state,
-          branch: row.branch,
-          base: row.base,
-          path: row.path,
-          error: row.error ?? null,
-        }), { status: "ok", agentId: identity.agent, capability: name, itemId, verb });
-      }
-      if (verb === "check") {
-        const result = store.repo.probe({ itemId, timeoutMs: a.timeoutMs ?? 30_000 });
-        return ok(JSON.stringify(result), { status: "ok", agentId: identity.agent, capability: name, itemId, verb, ok: result.ok });
-      }
-      if (verb === "checkout") {
-        const row = await store.repo.checkout({
-          itemId,
-          force: a.force ?? false,
-          timeoutMs: a.timeoutMs ?? 180_000,
-        });
-        return ok(JSON.stringify({
-          itemId,
-          state: row.state,
-          branch: row.branch,
-          base: row.base,
-          path: row.path,
-          error: row.error ?? null,
-        }), { status: "ok", agentId: identity.agent, capability: name, itemId, verb, state: row.state });
-      }
-      if (verb === "prune") {
-        const out = store.repo.prune({
-          olderThanMs: a.olderThanMs ?? 0,
-          dryRun: a.dryRun ?? false,
-          force: a.force ?? false,
-        });
-        return ok(JSON.stringify(out), { status: "ok", agentId: identity.agent, capability: name, verb });
-      }
-      if (verb === "remote_add") {
-        const out = store.repo.remoteAdd({ remote: a.remote });
-        return ok(JSON.stringify(out), { status: "ok", agentId: identity.agent, capability: name, verb });
-      }
-    }
-    if (name === "workspace") {
-      if (verb === "provision") {
-        store.capability.provision("workspace", itemId);
-        const data = store.workspace.read(itemId);
-        return ok(JSON.stringify({ itemId, ...data }), { status: "ok", agentId: identity.agent, capability: name, itemId, verb });
-      }
-    }
+  const run = capabilityModule(name).actions?.[verb];
+  if (typeof run !== "function") {
     return err(`winch: no handler for ${name} ${verb}`, "error", { capability: name, verb });
+  }
+  try {
+    const data = await run({ store, itemId, args: a, toolClass, identity, toolName });
+    const details = { status: "ok", agentId: identity.agent, capability: name, verb };
+    if (itemId) details.itemId = itemId;
+    if (Array.isArray(data)) details.count = data.length;
+    if (data && typeof data === "object") {
+      if (typeof data.ok === "boolean") details.ok = data.ok;
+      if (typeof data.state === "string") details.state = data.state;
+    }
+    return ok(JSON.stringify(data), details);
   } catch (e) {
     const message = String(e?.message ?? e);
     return err(message.startsWith(`${name}:`) ? message : `${name}: ${message}`, "rejected", { capability: name, verb });

@@ -57,6 +57,9 @@ layer stops reading as one), `README.md` for its mechanics — and declares:
   keeps it — `verbs` (the capability's declared verb table: `class`, `network`,
   `summary`, and the JSON Schema for `args`), and `satisfiedStates` when a row
   can be announced without being usable;
+- `actions` — one handler per declared verb; the capability owns what its
+  verbs mean, while the tool layer owns class/toggle/ownership gates, argument
+  validation and the result envelope;
 - `validate(config)` — refuses settings the capability cannot honor, called
   before the row is written;
 - its layer API when it has one (`create`, `ensure`, `provision`, `read`,

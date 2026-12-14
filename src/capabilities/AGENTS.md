@@ -39,6 +39,7 @@ seam in the code, never a line count.
 | `validate(config)` | when it has settings | `store.capability.set`, before the row is written |
 | `drain({ at })`, `promote({ at })` | yes | the toggle, inside its transaction |
 | `read(itemId)` | yes, even without a layer | `capability_read`; return `{}` if there is nothing to report |
+| `actions` | when `meta.verbs` is non-empty | `capability_bind` / `_prepare` / `_admin` / `_read`; one handler per declared verb, returning the verb's value and throwing a `<name>:` refusal sentence |
 | `provision(itemId)` | optional | `capability provision`; omit it and the verb refuses with "no provision step" |
 | `closedActive(limit)`, `drop(itemId)` | when it has a layer | the close sweep |
 

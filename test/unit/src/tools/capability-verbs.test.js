@@ -2,10 +2,22 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { makeHarness, ATLAS, WORKER } from "./_harness.js";
+import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 
 let h;
 beforeEach(() => { h = makeHarness("winch-cap-verbs-"); });
 afterEach(() => h.teardown());
+
+test("every declared verb ships its own action and no action is undeclared", () => {
+  for (const [name, capability] of Object.entries(CAPABILITIES)) {
+    const declared = Object.keys(capability.meta.verbs ?? {});
+    const implemented = Object.keys(capability.actions ?? {});
+    assert.deepEqual(implemented.sort(), declared.sort(), `${name} verbs and actions diverged`);
+    for (const verb of declared) {
+      assert.equal(typeof capability.actions[verb], "function", `${name}.${verb} has no action`);
+    }
+  }
+});
 
 test("capability_list carries the declared verb count and tool-facing satisfiedBy", async () => {
   const res = await h.call("backlog_capability_list", {}, ATLAS);
