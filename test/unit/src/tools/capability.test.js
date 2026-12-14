@@ -14,7 +14,7 @@ test("backlog_capability_list names what the deployment implements and whether i
   const repo = rows.find((r) => r.name === "repo");
   assert.deepEqual(repo.appliesTo, ["task"]);
   assert.match(repo.summary, /worktree/);
-  assert.match(repo.satisfiedBy, /repo checkout/);
+  assert.match(repo.satisfiedBy, /capability_prepare checkout/);
 
   h.store.capability.set("workspace", { enabled: false });
   const off = await h.call("backlog_capability_list", {}, ATLAS);

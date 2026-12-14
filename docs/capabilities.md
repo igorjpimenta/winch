@@ -53,8 +53,10 @@ layer stops reading as one), `README.md` for its mechanics — and declares:
 - `meta` — its name, the item kinds it applies to, the layer table if it has
   one and how that row is reached from an item (`itemKey`), its `liveStates`
   (the layer rows still worth announcing), its `requires`, plus `summary` and
-  `satisfiedBy` — the one-line promise a planner reads and the verb that keeps
-  it — and `satisfiedStates` when a row can be announced without being usable;
+  `satisfiedBy` — the one-line promise a planner reads and the tool+verb that
+  keeps it — `verbs` (the capability's declared verb table: `class`, `network`,
+  `summary`, and the JSON Schema for `args`), and `satisfiedStates` when a row
+  can be announced without being usable;
 - `validate(config)` — refuses settings the capability cannot honor, called
   before the row is written;
 - its layer API when it has one (`create`, `ensure`, `provision`, `read`,
@@ -215,6 +217,25 @@ reads are side-effect free: a read never creates a directory or a row, so
 polling one can never provision.
 
 The list surfaces return what the capability is for as well as its toggle —
-`[{ "name": "workspace", "enabled": true, "appliesTo": ["task"], "summary":
-"…", "satisfiedBy": "…" }]`. Settings remain operator state and are not exposed
-over MCP or HTTP.
+`[{ "name": "workspace", "enabled": true, "appliesTo": ["task"], "verbs": 1,
+"summary": "…", "satisfiedBy": "…" }]`. Settings remain operator state and are
+not exposed over MCP or HTTP.
+
+## Acting on a capability
+
+Every capability verb is declared once in `meta.verbs` and reached through one
+of four generic MCP tools, so a new capability adds no tool definition:
+
+| tool | admits | `repo` today | `workspace` today |
+|---|---|---|---|
+| `backlog_capability_read` | class `read` | default envelope; verbs `read`, `list`, `check` (`check` is network, still read) | default envelope |
+| `backlog_capability_describe` | introspection | verbs list, or one verb's `args` JSON Schema | same |
+| `backlog_capability_bind` | class `bind` | `bind` with a registered remote key only | none |
+| `backlog_capability_prepare` | class `prepare` (network) | `checkout` | `provision` |
+| `backlog_capability_admin` | class `admin` | `prune`, `remote_add`, `bind` with any URL | none |
+
+Every call runs the same gate order: declared verb and class match the tool,
+then the deployment toggle (`capability is off`), then ownership for
+item-scoped verbs (`read`/`bind`/`prepare` need the item assigned to the
+caller; admin-tool operations are not item-scoped), then argument validation
+against the same schema `describe` returns.

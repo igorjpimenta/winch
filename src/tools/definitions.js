@@ -414,15 +414,93 @@ export const TOOL_DEFS = [
         "the capability's own data block (workspace: state, path, since and whether the directory currently exists; repo: " +
         "remote, branch, path, state and whether the worktree currently exists). Declaring a capability and satisfying it are " +
         "different facts: a declared repo with no checkout reads `declared: true, satisfied: false, unmet: \"unbound\"`. " +
-        "Unknown capability name or item id answers not_found. The wake payload names capabilities only, so this is how a " +
-        "receiver learns their data. Read-only: it never creates a directory, a row, or a worktree.",
+        "Optional `verb` selects a declared read-class verb instead: `read` (this row), `list` (every row with disk truth; " +
+        "args may narrow by storyId/epicId/itemId), or `check` (network probe: does the base exist on the remote). " +
+        "Unknown capability name, verb or item id answers not_found/rejected. The wake payload names capabilities only, so " +
+        "this is how a receiver learns their data. Read-only: it never creates a directory, a row, or a worktree.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
-        required: ["name", "itemId"],
+        required: ["name"],
         properties: {
-          name: { type: "string", description: "Capability name, e.g. workspace or repo." },
-          itemId: { type: "string", description: "Item id (opaque)." },
+          name: { type: "string", description: "Capability name, e.g. workspace or repo (alias: capability)." },
+          capability: { type: "string", description: "Alias for name." },
+          itemId: { type: "string", description: "Item id (opaque). Required unless a verb such as list is selected." },
+          verb: { type: "string", description: "Optional read-class verb to invoke instead of the default envelope." },
+          args: { type: "object", description: "Verb-specific arguments, as described by backlog_capability_describe." },
+        },
+      },
+    },
+    {
+      name: "backlog_capability_describe",
+      description:
+        "Describe one capability's verb contract from the same meta.verbs table that dispatches calls. Without `verb`, " +
+        "returns the capability's declared verbs with class, network flag and summary. With `verb`, returns that verb's " +
+        "JSON Schema for `args`, its class and whether it spends network. Use it before calling a capability action when " +
+        "backlog_capability_list or the item's unmet sentence is not enough.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["capability"],
+        properties: {
+          capability: { type: "string", description: "Capability name, e.g. repo or workspace." },
+          verb: { type: "string", description: "Optional verb to fetch the argument schema for." },
+        },
+      },
+    },
+    {
+      name: "backlog_capability_bind",
+      description:
+        "Bind an item to a capability's resource. The verb and its arguments come from backlog_capability_describe: this " +
+        "tool admits class \"bind\" only. For repo that is `bind`, and its remote must already be a key an operator " +
+        "registered — raw URLs are refused here and belong to backlog_capability_admin. Example: { capability: \"repo\", " +
+        "verb: \"bind\", itemId: \"TASK-…\", args: { remote: \"github.com/acme/site\" } }. The item must be assigned to you.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["capability", "verb"],
+        properties: {
+          capability: { type: "string", description: "Capability name, e.g. repo." },
+          verb: { type: "string", description: "A verb whose declared class is bind." },
+          itemId: { type: "string", description: "Item id (opaque); must be assigned to the caller." },
+          args: { type: "object", description: "Verb arguments; see backlog_capability_describe { capability, verb }." },
+        },
+      },
+    },
+    {
+      name: "backlog_capability_prepare",
+      description:
+        "Create or refresh what an item's capability needs on disk. This tool admits class \"prepare\": workspace → " +
+        "provision, repo → checkout. `checkout` can take up to 180 s, and args.force discards an uncommitted tree. The " +
+        "item must be assigned to you and the capability must be enabled. For the repo a network check is a read-class " +
+        "verb: use backlog_capability_read with verb \"check\".",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["capability", "verb"],
+        properties: {
+          capability: { type: "string", description: "Capability name, e.g. repo or workspace." },
+          verb: { type: "string", description: "A verb whose declared class is prepare." },
+          itemId: { type: "string", description: "Item id (opaque); must be assigned to the caller." },
+          args: { type: "object", description: "Verb arguments; see backlog_capability_describe { capability, verb }." },
+        },
+      },
+    },
+    {
+      name: "backlog_capability_admin",
+      description:
+        "Deployment-wide capability operations that are not scoped to an item. This tool admits class \"admin\": repo → " +
+        "prune, remote_add, and bind with any URL (registered key or raw URL). It is the only capability tool that accepts " +
+        "an unregistered URL. Arguments come from backlog_capability_describe. Hold this tool only on an operator profile " +
+        "or a per-agent token that is allowed to delete clones.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["capability", "verb"],
+        properties: {
+          capability: { type: "string", description: "Capability name, e.g. repo." },
+          verb: { type: "string", description: "A verb whose declared class is admin (or bind with a raw URL)." },
+          args: { type: "object", description: "Verb arguments; see backlog_capability_describe { capability, verb }." },
         },
       },
     },

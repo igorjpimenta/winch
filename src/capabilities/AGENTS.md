@@ -54,7 +54,8 @@ seam in the code, never a line count.
 | `liveStates` | states still announced on the item (default `active`, `draining`) |
 | `satisfiedStates` | states that count as usable; defaults to `liveStates` |
 | `lazy` | the layer is created by its own verb, so the name is not announced before a row exists |
-| `summary`, `satisfiedBy` | the two sentences a planner reads from `capability_list` |
+| `summary`, `satisfiedBy` | the two sentences a planner reads from `capability_list`; `satisfiedBy` names the MCP tool+verb, not the CLI |
+| `verbs` | `{ [verb]: { class, network, summary, args } }`; `class` routes to the capability tool, `args` is the JSON Schema both the validator and `capability_describe` read |
 
 `itemKey.via` names a table with its own `item_id`; the generic read resolves
 `<column> IN (SELECT id FROM <via> WHERE item_id = ?)`. A layer that hangs off

@@ -65,14 +65,17 @@ the rows below are what is specific to `workspace`.
 | CLI | `winch capability provision workspace --item ID` | creates a missing layer; refused when off | write | no |
 | CLI | `winch capability list` | toggles and settings per capability | read | no |
 | MCP tool | `backlog_capability_read({ name: "workspace", itemId })` | this item's data block | read | no |
-| MCP tool | `backlog_capability_list()` | names, `summary`, `satisfiedBy` | read | no |
+| MCP tool | `backlog_capability_describe({ capability: "workspace"[, verb] })` | verbs, or one verb's `args` JSON Schema | read | no |
+| MCP tool | `backlog_capability_prepare` verb `provision` | creates the missing task directory; requires the item assigned to the caller | write | no |
+| MCP tool | `backlog_capability_list()` | names, `verbs`, `summary`, `satisfiedBy` | read | no |
 | MCP, at plan time | `backlog_plan` / `backlog_append` with `capabilities: ["workspace"]` | records the declaration, allocates nothing | write | no |
 | MCP, at assign | `backlog_assign` | refuses `ready` while the declaration is unmet | gate | no |
 | HTTP | `GET /capabilities/workspace?item=TASK-…` | the same block as `backlog_capability_read` | read | no |
 | HTTP | `GET /capabilities` | the same list as `backlog_capability_list` | read | no |
 
-Nothing here touches the network: a directory is local state, and the only
-verb that writes is the operator's.
+Nothing here touches the network: a directory is local state. The only verb
+is `provision` (class `prepare`), idempotent and reachable from the CLI or
+`backlog_capability_prepare`.
 
 Draining has no deadline on purpose: the directory may be a running session's
 working tree, and closing the item is what releases it.
