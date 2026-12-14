@@ -84,7 +84,36 @@ before the write commits, so no path produces a ready task with no worktree.
 "What can I declare" is answered by data, not prose: `backlog_capability_list`
 returns `summary`, `appliesTo` and `satisfiedBy` for each capability, and
 `backlog_capability_read` on a declared, unbound task answers `declared: true,
-satisfied: false, unmet: "unbound"`.
+satisfied: false, unmet: "unbound"`. The whole MCP surface is collected in the
+next section.
+
+## The MCP surface
+
+`repo` has no MCP verb of its own: binding, checking and checking out spend
+network and touch the disk, so they stay operator commands. What a planner and a
+receiver use is the capability contract:
+
+| tool | what `repo` means there |
+|---|---|
+| `backlog_capability_list` | the names to declare from — `repo` with its `summary`, `appliesTo: ["task"]` and `satisfiedBy`; a capability that is off is still listed, so "off" reads differently from "unknown" |
+| `backlog_plan`, `backlog_append` | `capabilities: ["repo"]` on a story, inherited by its tasks, or on a single task; writes `item_capabilities` and nothing else |
+| `backlog_assign` | refuses to reach `ready` while `repo` or `workspace` is off, or while the checkout is not `ready`; the error names the `satisfiedBy` verb |
+| `backlog_read` | on an item: `capabilities` (still announced), `capabilities_declared`, `capabilities_missing` |
+| `backlog_capability_read` | `declared`, `satisfied`, `unmet`, plus this capability's data block — `remote`, `branch`, `path`, `state`, `exists` |
+
+Two conditions come back as warnings rather than refusals, and the write still
+stands: `capability_unmet` from `backlog_plan` when a declared capability this
+deployment can never serve would otherwise reach `ready`, and `no_route` when no
+dispatch subscription can wake the assignee.
+
+An adapter does not call MCP to place the session. It gets the capability *names*
+in the wake payload and reads the data over `GET /capabilities/repo?item=ID` with
+the dispatch bearer — the same block `backlog_capability_read` returns.
+
+One name collision is worth knowing: the `capabilities` argument on
+`backlog_read` and `backlog_claim` is the set of capability *tags* an agent
+offers to the ready queue, not a declaration. A task declares `repo`; an agent
+offers whatever it can serve.
 
 ## One clone, many worktrees
 
