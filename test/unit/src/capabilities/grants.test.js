@@ -22,29 +22,27 @@ test("WINCH_BEARERS maps tokens to profiles, tenants and per-agent narrowing", (
   const cfg = parseBearerConfig({
     env: {
       WINCH_BEARERS: JSON.stringify({
-        "tok-p": "planner",
+        "tok-p": { profile: "planner", agents: { "planner-1": "operator" } },
         "tok-w": { profile: "worker", tenant: "acme", agents: { "worker-1": "planner" } },
         "tok-o": { profile: "operator" },
       }),
-      WINCH_AGENT_PROFILES: JSON.stringify({ "worker-2": "reviewer", "planner-1": "operator" }),
     },
   });
   assert.equal(cfg.tokens.size, 3);
   const worker = lookupBearer(cfg, "tok-w");
   assert.equal(worker.tenant, "acme");
-  assert.equal(cfg.agentProfiles.get("worker-2"), "reviewer");
 
   const wGrant = grantFromEntry(worker);
   assert.equal(grantAllowsTool(wGrant, "backlog_capability_bind"), true);
   assert.equal(grantAllowsTool(wGrant, "backlog_capability_admin"), false);
 
-  const narrowedByEntry = effectiveGrant(wGrant, worker, "worker-1", cfg.agentProfiles);
+  const narrowedByEntry = effectiveGrant(wGrant, worker, "worker-1");
   assert.deepEqual(narrowedByEntry.classes, { read: "*" });
-  const narrowedByEnv = effectiveGrant(wGrant, worker, "worker-2", cfg.agentProfiles);
-  assert.deepEqual(narrowedByEnv.classes, { read: "*" });
+  const unchanged = effectiveGrant(wGrant, worker, "worker-2");
+  assert.deepEqual(unchanged.classes, { read: "*", bind: "*", prepare: "*" });
   // A planner bearer cannot be widened by an operator agent profile.
   const pEntry = lookupBearer(cfg, "tok-p");
-  const notWidened = effectiveGrant(grantFromEntry(pEntry), pEntry, "planner-1", cfg.agentProfiles);
+  const notWidened = effectiveGrant(grantFromEntry(pEntry), pEntry, "planner-1");
   assert.deepEqual(notWidened.classes, { read: "*" });
   assert.equal(grantAllowsTool(notWidened, "backlog_capability_bind"), false);
 });
@@ -75,7 +73,7 @@ test("bad bearer configs refuse startup instead of falling open", () => {
     /tenant must be a non-empty string/,
   );
   assert.throws(
-    () => parseBearerConfig({ env: { WINCH_BEARER: "t", WINCH_AGENT_PROFILES: JSON.stringify({ a: "root" }) } }),
+    () => parseBearerConfig({ env: { WINCH_BEARERS: JSON.stringify({ t: { profile: "worker", agents: { a: "root" } } }) } }),
     /unknown profile/,
   );
 });

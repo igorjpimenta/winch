@@ -385,7 +385,7 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
   needs `Authorization: Bearer <token>`. Set `WINCH_BEARER` (one operator
   token) or `WINCH_BEARERS` (a JSON map of token → profile name or
   `{ profile, tenant?, agents? }`, profiles `planner`, `reviewer`, `worker`,
-  `operator`) to scope capability tools per bearer; `WINCH_AGENT_PROFILES`
+  `operator`) to scope capability tools per bearer; per-bearer `agents`
   narrows a grant per `_meta.winch.agent` at call time.
 - Terminate TLS in front (Caddy / Traefik / ingress); point harnesses at
   `https://<host>/mcp` with the bearer + `X-Winch-Harness` headers - the

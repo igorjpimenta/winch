@@ -1,8 +1,9 @@
 // grants.js — which capability verbs a bearer may call.
 //
 // The credential is the per-request authority: a bearer maps to a profile
-// (which verb classes it may reach), and an optional per-agent profile only
-// narrows it. A missing bearer config is a startup refusal, never a default.
+// (which verb classes it may reach), and the entry's optional per-agent
+// profile only narrows it. A missing bearer config is a startup refusal,
+// never a default.
 
 import { timingSafeEqual } from "node:crypto";
 
@@ -121,8 +122,7 @@ export function parseBearerConfig({ env = process.env } = {}) {
         "Set WINCH_BEARER or WINCH_BEARERS in the environment.",
     );
   }
-  const agentProfiles = parseAgentMap(parseJsonEnv(env, "WINCH_AGENT_PROFILES"), "WINCH_AGENT_PROFILES");
-  return { tokens, agentProfiles };
+  return { tokens };
 }
 
 function tokenMatches(a, b) {
@@ -197,12 +197,12 @@ function intersect(base, narrow) {
 }
 
 /**
- * Apply an agent-level profile as a narrowing of the bearer's grant. A throw-
- * away profile can shrink the classes; it can never add one the bearer lacks.
+ * Apply the entry's optional agent-level profile as a narrowing of the bearer's
+ * grant. It can shrink the classes; it can never add one the bearer lacks.
  */
-export function effectiveGrant(grant, entry, agent, agentProfiles) {
+export function effectiveGrant(grant, entry, agent) {
   if (!grant || !entry || !agent) return grant;
-  const narrowProfile = entry.agents?.get?.(agent) ?? agentProfiles?.get?.(agent) ?? null;
+  const narrowProfile = entry.agents?.get?.(agent) ?? null;
   if (!narrowProfile) return grant;
   const narrowGrant = { profile: narrowProfile, tenant: grant.tenant, classes: PROFILES[narrowProfile] };
   return intersect(grant, narrowGrant);

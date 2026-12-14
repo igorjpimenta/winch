@@ -248,6 +248,6 @@ Profiles live in `src/capabilities/grants.js`. `--mcp http` maps each bearer in
 (`read`, `bind`, `prepare`), `operator` (all four classes). The legacy
 `WINCH_BEARER` is an operator token. `tools/list` filters capability tools by
 the request's grant and returns `cacheScope: "private"`; a call to an omitted
-tool answers `unknown tool` before its arguments are parsed. An optional
-`WINCH_AGENT_PROFILES` map (or per-bearer `agents`) narrows a grant by
-`_meta.winch.agent` at call time and can never widen it.
+tool answers `unknown tool` before its arguments are parsed. An optional per-bearer
+`agents` map narrows that bearer's grant by `_meta.winch.agent` at call
+time and can never widen it.

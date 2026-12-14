@@ -14,21 +14,19 @@ const INIT = JSON.stringify({
   params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } },
 });
 
-let dir, store, srv, bearer, bearers, agentProfiles;
+let dir, store, srv, bearer, bearers;
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "winch-mcp-http-"));
   store = createStore({ dbPath: path.join(dir, "store.sqlite") });
   bearer = process.env.WINCH_BEARER;
   bearers = process.env.WINCH_BEARERS;
-  agentProfiles = process.env.WINCH_AGENT_PROFILES;
   process.env.WINCH_BEARER = "test-bearer";
   process.env.WINCH_BEARERS = JSON.stringify({
     "tok-planner": "planner",
-    "tok-worker": { profile: "worker" },
+    "tok-worker": { profile: "worker", agents: { "agent-small": "planner" } },
     "tok-operator": "operator",
   });
-  delete process.env.WINCH_AGENT_PROFILES;
 });
 
 afterEach(async () => {
@@ -40,8 +38,6 @@ afterEach(async () => {
   else process.env.WINCH_BEARER = bearer;
   if (bearers === undefined) delete process.env.WINCH_BEARERS;
   else process.env.WINCH_BEARERS = bearers;
-  if (agentProfiles === undefined) delete process.env.WINCH_AGENT_PROFILES;
-  else process.env.WINCH_AGENT_PROFILES = agentProfiles;
 });
 
 async function start() {
@@ -213,8 +209,7 @@ test("the same session's list follows the auth on each request, not the connecti
   assert.equal(asOperator.message.result.tools.some((t) => t.name === "backlog_capability_admin"), true);
 });
 
-test("a per-agent profile narrows the bearer's grant at call time", async () => {
-  process.env.WINCH_AGENT_PROFILES = JSON.stringify({ "agent-small": "planner" });
+test("a per-bearer agent profile narrows the bearer's grant at call time", async () => {
   const base = await start();
   const sessionId = await openSession(base, "tok-worker");
   const res = await rpc(base, {

@@ -182,7 +182,7 @@ export async function startMcpHttpServer({
       try {
         const base = auth.base;
         const identity = resolveIdentity({ meta: extra?._meta, args, base });
-        const grant = effectiveGrant(baseGrant, auth.entry, identity.agent, bearerConfig.agentProfiles);
+        const grant = effectiveGrant(baseGrant, auth.entry, identity.agent);
         if (!grantAllowsTool(grant, name)) {
           throw new McpError(ErrorCode.InvalidParams, `unknown tool: ${name}`);
         }
