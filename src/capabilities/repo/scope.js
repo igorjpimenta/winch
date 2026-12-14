@@ -9,8 +9,6 @@ export function createRepoScope({ db, workspace, settings }) {
     return row;
   }
 
-  // A story binds its tasks, an epic the tasks under its stories. `--item` is
-  // the same function with one element, so the bulk path cannot diverge.
   function taskIds({ itemId, storyId, epicId } = {}) {
     if (itemId) return [itemId];
     if (storyId) {

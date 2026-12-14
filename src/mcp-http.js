@@ -1,16 +1,8 @@
-// mcp-http.js — shared Streamable HTTP MCP server.
-// Same tools + same identity contract as stdio (src/mcp.js), different door:
-// one TCP socket, many harnesses as HTTP clients instead of one pipe per spawn.
-// Ships as a portable container image; runs anywhere (VPS, compose, k8s) —
-// no cloud-specific APIs.
-//
-// Auth: `Authorization: Bearer <WINCH_BEARER>` checked before any tool runs
-// (WINCH_BEARER required; missing/empty refuses to start). Terminate TLS in
-// front (reverse proxy / ingress) — the server itself speaks plain HTTP.
-// Identity: `X-Winch-Harness: <name>` declares the harness per session and
-// must be a usable layer; agent+session still arrive per call via _meta.winch
-// (openclaw) or stamped args (opencode) — identical to stdio resolution.
-// GET /health is unauthenticated for load-balancer / HEALTHCHECK probes.
+// mcp-http.js — the stdio MCP server (src/mcp.js) behind one TCP socket:
+// same tools + identity contract, many harnesses as HTTP clients.
+// Bearer (WINCH_BEARER) is required before any tool runs; terminate TLS in
+// front — this server speaks plain HTTP. GET /health is unauthenticated for
+// load-balancer / HEALTHCHECK probes.
 
 import http from "node:http";
 import net from "node:net";

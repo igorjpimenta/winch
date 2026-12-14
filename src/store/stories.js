@@ -1,5 +1,3 @@
-// Story facade: a story belongs to an epic and fans out into tasks.
-
 export function createStoryApi({ core, apis }) {
   const { db } = core;
 

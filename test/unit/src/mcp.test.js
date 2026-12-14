@@ -1,6 +1,3 @@
-// mcp.test.js — server construction refuses an undeclared or poisoned
-// harness before connecting. (A harness-only base is accepted up to the
-// transport, so only rejection paths are unit-tested here.)
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

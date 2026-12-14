@@ -1,5 +1,3 @@
-// config.test.js — layered tuning config: defaults, precedence
-// (explicit > env > default), refusal paths, per-call meta overlay.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

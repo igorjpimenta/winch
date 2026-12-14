@@ -3,8 +3,6 @@ import * as repo from "./repo/index.js";
 
 export const CAPABILITIES = { workspace, repo };
 
-// `liveStates` is the rows a capability still wants announced; the default is
-// the layer vocabulary that predates the field, so a module without it works.
 const DEFAULT_LIVE_STATES = ["active", "draining"];
 const DEFAULT_SATISFIED_STATES = DEFAULT_LIVE_STATES;
 
@@ -74,8 +72,6 @@ export function declaredCapabilities(db, itemId) {
     .all(itemId).map((r) => r.name);
 }
 
-// A row in a state the capability calls satisfied. `liveStates` means "still
-// announced", a weaker promise: a row can be announced and unusable.
 export function isSatisfied(db, name, itemId) {
   const capability = CAPABILITIES[name];
   if (!capability?.meta.layer) return false;

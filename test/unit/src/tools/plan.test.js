@@ -1,4 +1,3 @@
-// plan.test.js — plan.js: create a plan, append to it, disable and restore.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { makeHarness } from "./_harness.js";

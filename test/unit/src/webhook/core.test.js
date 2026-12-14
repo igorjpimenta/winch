@@ -1,5 +1,3 @@
-// Core dispatch: route rows to admissions, deliver over HTTP, and recover
-// assigned work after a harness restart.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";

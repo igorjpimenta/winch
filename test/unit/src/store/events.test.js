@@ -1,6 +1,3 @@
-// State-change events: a status change writes one row; other patches write
-// none, and an omitted actor defaults to the system.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeStore, seedHierarchy, eventsFor } from "./_helpers.js";

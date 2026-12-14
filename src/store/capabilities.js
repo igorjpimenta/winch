@@ -94,7 +94,6 @@ export function createCapabilityApi({ core, capabilities = {} }) {
       .map((row) => ({ ...decorate(row), enabled: enabled(row.name) }));
   }
 
-  // Null when the capability or the item is unknown; callers answer not_found.
   function read(name, itemId) {
     const capability = capabilities[name];
     if (!capability) return null;

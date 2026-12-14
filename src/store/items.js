@@ -1,6 +1,3 @@
-// The recursive item tree: create/get/list/tree/update, soft drop/restore,
-// tags, and kind lookups. Facades (epic/story/task) add domain rules on top.
-
 import { newItemId } from "../ids.js";
 import { resolveAssignmentPair } from "../reserved.js";
 import { EXECUTION_KINDS, ITEM_KINDS } from "../schema.js";

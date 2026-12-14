@@ -36,13 +36,6 @@ function shapeFromJson(schema) {
     const field = fieldFromJson(sub);
     shape[key] = required.has(key) ? field : z.optional(field);
   }
-  // Identity is a transport concern, not a tool-domain one — like _meta, it
-  // rides every call without belonging to any tool's vocabulary. Declared
-  // here (optional, so schemas stay backward compatible) rather than in each
-  // TOOL_DEF: companions that can only mutate args (e.g. opencode's hook)
-  // stamp these, and resolveIdentity reads them — plus args._meta.winch for
-  // twins whose hook output lands inside arguments — when _meta is
-  // unreachable.
   // Sound only over stdio, where the spawner is the sole peer; a companion
   // overwrites them unconditionally, so model-supplied values never survive.
   // The _meta passthrough below is load-bearing, not laxity: without a

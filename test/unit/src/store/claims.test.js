@@ -1,6 +1,3 @@
-// Claim CAS: one winner, the loser gets null, and the assignment survives a
-// release so the same worker can re-claim.
-
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

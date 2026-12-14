@@ -1,12 +1,7 @@
 // store/index.js — data layer over better-sqlite3.
 //
-// One recursive `items` table holds epics, stories and tasks; `item_state`
-// carries the mutable half, `attempts` one row per claim, `work_sessions` the
-// actor, `item_events` the append-only ledger. The `epic`/`story`/`task`
-// facades preserve the tool-facing method names on top of that model.
-//
-// Concurrency: WAL mode enabled. CLI and gateway processes can read/write the
-// same DB concurrently; sqlite serializes the writes. Every multi-row
+// Concurrency: WAL mode enabled; CLI and gateway processes read/write the
+// same DB concurrently and sqlite serializes the writes. Every multi-row
 // transition (claim + attempt + event, gate + event, drop) runs inside one
 // BEGIN IMMEDIATE transaction.
 

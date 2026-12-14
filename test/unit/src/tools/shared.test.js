@@ -1,5 +1,3 @@
-// shared.test.js — the helpers every handler depends on, tested directly:
-// note clamping, the artifact collector, and the store-only handoff text.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

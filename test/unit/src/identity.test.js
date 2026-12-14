@@ -1,6 +1,3 @@
-// identity.test.js — harness is declared, agent and session arrive per call.
-// Construction names a missing or reserved harness; resolution names an
-// unstamped or reserved agent/session. Nothing defaults anywhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assertDeclaration, declaredFromEnv, resolveIdentity, identitySessionKey } from "../../../src/identity.js";

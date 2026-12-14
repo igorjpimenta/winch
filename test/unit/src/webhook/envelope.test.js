@@ -1,5 +1,3 @@
-// envelope.test.js — the event envelope: stored rows in, subscriber envelopes
-// out. No socket involved; the webhook wake path consumes these envelopes.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

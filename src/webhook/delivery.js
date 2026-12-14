@@ -33,7 +33,6 @@ function hasSuccessor(store, row) {
   return consumersFor(store, row.harness).some((consumer) => consumer.id !== row.active_consumer_id);
 }
 
-// Names only: the data comes from the capability read.
 export function wakePayload(row, { at = Date.now(), offerMs = 120000, execution = "active", leaseEpoch = 0, capabilities = [] } = {}) {
   return {
     type: "wake",

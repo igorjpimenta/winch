@@ -1,13 +1,6 @@
-// merges.js — read PR states and apply what a merge (or an unmerged close)
-// means to backlog rows, idempotently.
-//
+// merges.js — PR merge/close outcomes applied to backlog rows, idempotently.
 // Markers come from release PR bodies: `Backlog: <item-id>`, optional
-// `Backlog-Task: <task-id>`, optional `Release: vX.Y.Z`. gh reports state as
-// MERGED / CLOSED / OPEN — normalized here, callers pass raw values.
-//
-// HITL: a marker may name the parent or its human-review child. On MERGED,
-// open HITL children close first, the PR attaches as a `pr` artifact, then
-// waiting parents cascade to done once deps resolve.
+// `Backlog-Task: <task-id>`, optional `Release: vX.Y.Z`.
 
 import { depsResolved } from "./deps.js";
 

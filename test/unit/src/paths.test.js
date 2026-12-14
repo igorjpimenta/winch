@@ -1,5 +1,3 @@
-// paths.test.js — the store path belongs to winch, not to a harness. There is
-// no implicit legacy path; moving a store is an explicit command.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

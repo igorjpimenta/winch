@@ -38,8 +38,6 @@ export function createAssignTools({ store, logger }) {
             note: `assign ${assigned ?? "nobody"}`,
           });
           logger?.info?.(`backlog: ${qualified} assigned ${story.id} -> ${assigned ?? "nobody"}`);
-          // Wake signal only when the write actually enqueued: routesForEvent
-          // admits story.assigned solely from ready.
           const warning = updated.status === "ready" ? noRouteWarning(store, updated.assignee_harness) : null;
           if (warning) logger?.warn?.(`backlog: ${warning.message}`);
           return ok(
@@ -67,8 +65,6 @@ export function createAssignTools({ store, logger }) {
           tags: args?.tags,
         });
         logger?.info?.(`backlog: ${qualified} assigned ${task.id} -> ${updated.assignee_agent ?? "nobody"}`);
-        // Wake signal only when the write actually enqueued: routesForEvent
-        // admits task.assigned solely from ready.
         const warning = updated.status === "ready" ? noRouteWarning(store, updated.assignee_harness) : null;
         if (warning) logger?.warn?.(`backlog: ${warning.message}`);
         return ok(

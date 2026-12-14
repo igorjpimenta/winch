@@ -1,6 +1,3 @@
-// Real git, real CLI processes, a throwaway store per test. Both roots default
-// under the temp store's directory, so nothing here touches ~/.winch.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";

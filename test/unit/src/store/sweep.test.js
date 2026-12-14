@@ -1,6 +1,3 @@
-// Lease sweeper: expired claims return to the queue, and the attempt limit
-// escalates the task instead of cycling forever.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MAX_ATTEMPTS } from "../../../../src/store/index.js";

@@ -1,6 +1,3 @@
-// The offer race: two writers offer the same queued row at once. The live
-// attempt index makes the loser a no-op; a constraint error would abort the
-// whole reconcile cycle.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

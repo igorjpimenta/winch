@@ -1,11 +1,7 @@
 // config.js — layered tuning config, declared the way the harness is.
-//
 // Precedence: per-call `_meta.winch.config` > constructor `{ config }` >
-// `WINCH_*` env > code defaults. Nothing here is required: every knob has a
-// safe default, so a server started with no config behaves exactly like the
-// old hardcoded one. (Identity is the opposite — the triple refuses when
-// absent. Config never refuses for being absent; it refuses only for being
-// malformed, naming the key, the way a bad harness declaration does.)
+// `WINCH_*` env > code defaults. Config never refuses for being absent —
+// only for being malformed, naming the key.
 
 const DURATION_RE = /^(\d+)(ms|s|m|h|d)$/;
 const UNIT_MS = { ms: 1, s: 1000, m: 60 * 1000, h: 3600 * 1000, d: 24 * 3600 * 1000 };

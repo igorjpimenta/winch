@@ -1,16 +1,7 @@
-// envelope.js — the event envelope: stored transition rows in, subscriber
-// envelopes out. No socket here. Webhook wakes are the main event driver
-// (delivery.js via server.js); the store write hook and the
-// dispatch boot catch-up share this one shape.
+// envelope.js — stored transition rows in, subscriber envelopes out; no socket here.
 //
-// kindForEvent: stable kind for a stored transition. Structural inference
-// covers task.* (created, claimed, progressed, completed, released, blocked,
-// cancelled, updated) and gate.* (opened, resolved, dissolved); producers may
-// store story.*, deps.* and release.*. A stored `kind` wins; otherwise the row
-// maps by transition structure alone. Notes are free text and can change, so
-// no branch here may read note content — a renamed note must never
-// reclassify history.
-//
+// Notes are free text and can change, so no branch here may read note
+// content — a renamed note must never reclassify history.
 // Pre-standardization rows still carry `todo` as a task status; map it with
 // `ready` so the append-only history keeps the meaning it was recorded with.
 
