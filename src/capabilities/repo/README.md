@@ -1,7 +1,7 @@
 # `repo`
 
-A capability that gives a task a worktree of a remote: one bare clone per
-repository, one worktree per task, and a read that answers where the code is
+A capability that gives a task a worktree of a repository: one bare clone per
+repository, one worktree per workspace, and a read that answers where the code is
 without touching the network.
 
 | setting | default | meaning |
@@ -55,7 +55,7 @@ the retry, then the cleanup.
 | job (outcome, not mechanism) | actor | served by |
 |---|---|---|
 | a woken agent spends its first token working, not orienting | agent | `sessionContext` puts the worktree, branch and base in the wake |
-| one task's work cannot corrupt or block another's | operator | one clone, one worktree and one branch per task |
+| one task's work cannot corrupt or block another's | operator | one clone, one worktree and one branch per workspace |
 | one source of truth for where the code is | operator | `bind` records it; `remote add` records it before any task exists |
 | a missing tree costs a warning, never a wake | deployment | the adapter falls back to the workspace and says why |
 | disk does not grow with every task ever run | deployment | the sweep, and `prune` |
@@ -203,6 +203,6 @@ which is now the only copy of that work until it is pushed.
 - No push, no branch creation on the remote, no PR: that is the `github`
   capability's phase. The task's branch is `winch/<item-id>`.
 - No clone on claim, on task create, or inside a read.
-- No second repo per task; the worktree path is derived from the remote key.
+- No second repo per task; the row names one repository, and the worktree path is stored with the checkout rather than re-derived.
 - `prune` never decides that unpushed work is expendable; `--force` does, and
   it says so.
