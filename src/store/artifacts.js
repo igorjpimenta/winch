@@ -2,7 +2,7 @@
 // optionally to the attempt that produced them.
 
 import { newArtifactId } from "./ids.js";
-import { addDep } from "./deps-policy.js";
+import { addDep } from "./deps/policy.js";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "../identity/reserved.js";
 
 export function createArtifactApi({ core }) {

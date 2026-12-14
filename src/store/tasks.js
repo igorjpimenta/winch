@@ -1,7 +1,7 @@
 // Task facade: the tool-facing task methods plus the state transition that
 // ends/creates an attempt and then writes the item event.
 
-import { depsResolved } from "./deps-policy.js";
+import { depsResolved } from "./deps/policy.js";
 import { TASK_STATUSES } from "./schema.js";
 
 export function createTaskApi({ core, apis }) {

@@ -31,7 +31,7 @@ import { createTaskApi } from "./tasks.js";
 import { createClaimMethods } from "./claims.js";
 import { createGateMethods } from "./gates.js";
 import { createSweepMethods } from "./sweep.js";
-import { createDepApi } from "./deps.js";
+import { createDepApi } from "./deps/api.js";
 import { createWebhookApi } from "./webhook.js";
 import { createEventApi } from "./events.js";
 import { createAdmissionApi } from "./admission.js";

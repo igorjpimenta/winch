@@ -15,7 +15,7 @@
 // `ready` so the append-only history keeps the meaning it was recorded with.
 
 import { collectStoryArtifacts } from "../tools/index.js";
-import { depsResolved } from "../store/deps-policy.js";
+import { depsResolved } from "../store/deps/policy.js";
 import { HUMAN_AGENT } from "../identity/reserved.js";
 
 export const HISTORY_LIMIT = 200;

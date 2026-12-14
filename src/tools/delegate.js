@@ -1,7 +1,7 @@
 // delegate.js — hand work to another worker without changing the parent's
 // accountable assignee. The child is the worker's item; the parent stays with
 // the accountable and waits on the child.
-import { addDep } from "../store/deps-policy.js";
+import { addDep } from "../store/deps/policy.js";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "../identity/reserved.js";
 import { clampNote, err, ok } from "./shared.js";
 

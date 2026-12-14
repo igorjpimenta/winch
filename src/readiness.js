@@ -13,7 +13,7 @@
 // Ordering: priority DESC (cascading story/epic priority on tie),
 //           then created_at ASC.
 
-import { depsResolved } from "./store/deps-policy.js";
+import { depsResolved } from "./store/deps/policy.js";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "./identity/reserved.js";
 
 // Items carry `tags`; `capabilities` is what the agent offers.
