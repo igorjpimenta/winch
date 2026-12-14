@@ -67,10 +67,12 @@ toggles and is the single choke point: `get`, `enabled`, `names`, `set`,
 
 Adding a capability is a folder with its `index.js` and `README.md`, a
 `CAPABILITIES` entry, a layer table and its migration if it owns per-item data,
-and a seed row when it ships on. It also needs its creation hooks where the
-layer must exist before it is announced — the places an item is created,
-claimed or delivered a wake. The registry needs no change: `set()` drains or
-promotes whatever layer the module exposes.
+and a `capabilities` row only when it must ship off — a missing row reads as on.
+It also needs its creation hooks where the layer must exist before it is
+announced — the places an item is created, claimed or delivered a wake. The
+registry needs no change: `set()` drains or promotes whatever layer the module
+exposes. `src/capabilities/AGENTS.md` carries the build procedure and the
+invariants behind it.
 
 ## The capability page
 
