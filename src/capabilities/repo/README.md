@@ -13,7 +13,7 @@ answers where the code is without touching the network.
 | shared table | `repos` — one row per repository, outliving every task |
 | requires | `workspace` |
 | settings | `repoRoot` |
-| satisfied by | `winch repo bind` then `winch repo checkout` |
+| satisfied by | `backlog_capability_bind bind` then `backlog_capability_prepare checkout` |
 | network | `checkout` (clone, fetch), `check` (`ls-remote`); never a read |
 | shared contract | [capabilities](../../../docs/capabilities.md) |
 
@@ -124,14 +124,20 @@ the rows below are what is specific to `repo`.
 | CLI | `winch repo list [--item\|--story\|--epic ID] [--remote KEY]` | per item: disk truth, `dirty`, unpushed branches, `adoptable` | read | no |
 | CLI | `winch repo prune [--older-than-ms N] [--dry-run] [--force]` | deletes clones nothing points at | write | no |
 | MCP tool | `backlog_capability_read({ name: "repo", itemId })` | this item's data block | read | no |
-| MCP tool | `backlog_capability_list()` | names, `summary`, `satisfiedBy` | read | no |
+| MCP tool | `backlog_capability_read` verb `read` / `list` / `check` | row, rows with disk truth, remote base probe | read | `check` only |
+| MCP tool | `backlog_capability_describe({ capability: "repo"[, verb] })` | verbs, or one verb's `args` JSON Schema | read | no |
+| MCP tool | `backlog_capability_bind` verb `bind` | same as CLI bind, remote key only | write | no |
+| MCP tool | `backlog_capability_prepare` verb `checkout` | same as CLI checkout; requires the item assigned to the caller | write | yes |
+| MCP tool | `backlog_capability_admin` verbs `prune`, `remote_add`, `bind` | deployment-wide; `bind` accepts any URL | write | no |
+| MCP tool | `backlog_capability_list()` | names, `verbs`, `summary`, `satisfiedBy` | read | no |
 | MCP, at plan time | `backlog_plan` / `backlog_append` with `capabilities: ["repo"]` | records the declaration, allocates nothing | write | no |
 | MCP, at assign | `backlog_assign` | refuses `ready` while the declaration is unmet | gate | no |
 | HTTP | `GET /capabilities/repo?item=TASK-…` | the same block as `backlog_capability_read` | read | no |
 | HTTP | `GET /capabilities` | the same list as `backlog_capability_list` | read | no |
 
-Only `checkout` and `check` spend network, and only the CLI can run them:
-nothing on the MCP surface clones or fetches.
+Only `checkout` and `check` spend network. Over MCP they are
+`backlog_capability_prepare checkout` and the read-class
+`backlog_capability_read check`; profiles without `prepare` can still probe.
 
 `checkout` runs with `GIT_TERMINAL_PROMPT=0`, so a missing credential is a
 failure rather than a hang; it retries twice on the `.git/worktrees` lock two

@@ -25,8 +25,100 @@ export const meta = {
   satisfiedStates: ["ready"],
   lazy: true,
   summary: "a git worktree of a shared remote, on a branch of its own",
-  satisfiedBy: "bind a remote (winch repo bind) and check it out (winch repo checkout)",
+  satisfiedBy: "backlog_capability_bind bind, then backlog_capability_prepare checkout",
+  verbs: {
+    bind: {
+      class: "bind",
+      network: false,
+      summary: "record the remote, base and branch",
+      args: {
+        type: "object",
+        additionalProperties: false,
+        required: ["remote"],
+        properties: {
+          remote: { type: "string", description: "a registered remote key (the admin tool also accepts a URL)" },
+          base: { type: "string", description: "start point; defaults to origin/main" },
+          branch: { type: "string", description: "task branch; defaults to winch/<item-id>" },
+          force: { type: "boolean", description: "discard an uncommitted tree when moving it" },
+        },
+      },
+    },
+    check: {
+      class: "read",
+      network: true,
+      summary: "does the base exist on the remote",
+      args: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          timeoutMs: { type: "integer", description: "git timeout in milliseconds; defaults to 30000" },
+        },
+      },
+    },
+    checkout: {
+      class: "prepare",
+      network: true,
+      summary: "clone or fetch, then add the worktree",
+      args: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          force: { type: "boolean", description: "discard an uncommitted tree and recreate from the base" },
+          timeoutMs: { type: "integer", description: "git timeout in milliseconds; defaults to 180000" },
+        },
+      },
+    },
+    read: {
+      class: "read",
+      network: false,
+      summary: "this item's row",
+      args: { type: "object", additionalProperties: false, properties: {} },
+    },
+    list: {
+      class: "read",
+      network: false,
+      summary: "every row, with disk truth",
+      args: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          storyId: { type: "string", description: "narrow to tasks under this story" },
+          epicId: { type: "string", description: "narrow to tasks under this epic" },
+          itemId: { type: "string", description: "narrow to one item" },
+        },
+      },
+    },
+    prune: {
+      class: "admin",
+      network: false,
+      summary: "delete idle clones",
+      args: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          dryRun: { type: "boolean", description: "report the decision without deleting" },
+          olderThanMs: { type: "integer", description: "only clones idle at least this long" },
+          force: { type: "boolean", description: "delete clones holding unpushed branches too" },
+        },
+      },
+    },
+    remote_add: {
+      class: "admin",
+      network: false,
+      summary: "register a URL for later binds",
+      args: {
+        type: "object",
+        additionalProperties: false,
+        required: ["remote"],
+        properties: {
+          remote: { type: "string", description: "repository URL or local path to register" },
+        },
+      },
+    },
+  },
 };
+
+export { actions } from "./actions.js";
 
 export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   const { db, now, appendEvent, jsonIn } = core;

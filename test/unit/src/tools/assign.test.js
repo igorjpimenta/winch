@@ -189,7 +189,7 @@ test("assign refuses a task whose declared capability is not set up", async () =
   const r = await handle("backlog_assign", { id: task.id, agent: "tester" }, PLANNER);
   assert.equal(r.details.reason, "rejected");
   assert.match(r.content[0].text, /repo/);
-  assert.match(r.content[0].text, /winch repo checkout/);
+  assert.match(r.content[0].text, /backlog_capability_prepare checkout/);
   assert.equal(store.task.get(task.id).status, "backlog");
   assert.equal(store.task.get(task.id).assigned, null);
 });
