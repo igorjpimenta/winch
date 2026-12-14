@@ -26,9 +26,10 @@ A module may split when `index.js` stops reading as one layer: `repo` keeps
 ownership), `remotes.js` (registration and listing), `bind.js`,
 `checkout.js` (checkout and its remote probe), `reads.js`, `maintenance.js`
 (lifecycle, close sweep, prune) — beside the subprocess surface in `git.js`,
-identity in `remote.js` and the rewrite in `adoption.js`. A concern module
-takes what it needs as factory arguments and returns its functions; the split
-follows a seam in the code, never a line count.
+identity in `remote.js` and the rewrite in `adoption.js`. `workspace` splits the
+same way: `settings.js`, `reads.js`, `lifecycle.js`. A concern module takes what
+it needs as factory arguments and returns its functions; the split follows a
+seam in the code, never a line count.
 
 ## The module contract
 

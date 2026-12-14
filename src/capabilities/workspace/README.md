@@ -119,7 +119,10 @@ back to the process cwd when the read fails.
 
 | file | holds |
 |---|---|
-| `src/capabilities/workspace/index.js` | the layer, `ensure`, `drain`, `promote`, `drop`, the sweep query |
+| `src/capabilities/workspace/index.js` | `meta`, `ensureWorkspace`, and the layer assembly |
+| `src/capabilities/workspace/settings.js` | config, `root`, `retentionMs`, path derivation, `validate` |
+| `src/capabilities/workspace/reads.js` | `get` and `read` |
+| `src/capabilities/workspace/lifecycle.js` | `create`, `ensure`, `drain`, `promote`, `drop`, the sweep query |
 | `src/capabilities/index.js` | registry, `itemKey`, satisfaction, close sweep |
 | `src/store/capabilities.js` | toggles, settings, `provision` |
 | `test/unit/src/capabilities/workspace/index.test.js` | layer behaviour, paths, draining |
