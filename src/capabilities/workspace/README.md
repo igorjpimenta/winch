@@ -88,6 +88,25 @@ winch capability list
 - `winch capability set` is the only writer; the tool and HTTP surfaces read.
   Code holds the same call: `store.capability.set(name, { enabled, config })`.
 
+## The MCP surface
+
+Same contract as every capability — declared in `backlog_plan`/`backlog_append`,
+enforced at `backlog_assign`, read through `backlog_capability_read` and the
+item's `capabilities_declared` / `capabilities_missing`
+([docs/capabilities.md](../../../docs/capabilities.md)). What is specific to
+`workspace`:
+
+- **Nothing to run.** The directory is created with the task, so a declaration
+  is satisfied as soon as the row exists. It is `unmet` only as `off` (the
+  toggle) or `unbound`: a task created while the capability was off has no row
+  until a claim, a wake, or `winch capability provision workspace --item ID`
+  creates one.
+- **Dependents inherit the gate.** `repo` declares `requires: ["workspace"]`,
+  so with the directory off a `repo` declaration is `unmet: "requires"` even
+  when a worktree exists on disk.
+- **Its data block** is `state`, `path`, `since`, `exists`; the wake carries the
+  name only, and an adapter fetches `GET /capabilities/workspace?item=ID`.
+
 ## Reading it
 
 The wake payload names the capability, never its data. A receiver reads the

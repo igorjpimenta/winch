@@ -89,31 +89,22 @@ next section.
 
 ## The MCP surface
 
-`repo` has no MCP verb of its own: binding, checking and checking out spend
-network and touch the disk, so they stay operator commands. What a planner and a
-receiver use is the capability contract:
+The contract is shared and stated once in
+[docs/capabilities.md](../../../docs/capabilities.md): declared through
+`backlog_plan`/`backlog_append`, enforced by `backlog_assign`, read through
+`backlog_capability_read` and the item's `capabilities_declared` /
+`capabilities_missing`. What is specific to `repo`:
 
-| tool | what `repo` means there |
-|---|---|
-| `backlog_capability_list` | the names to declare from — `repo` with its `summary`, `appliesTo: ["task"]` and `satisfiedBy`; a capability that is off is still listed, so "off" reads differently from "unknown" |
-| `backlog_plan`, `backlog_append` | `capabilities: ["repo"]` on a story, inherited by its tasks, or on a single task; writes `item_capabilities` and nothing else |
-| `backlog_assign` | refuses to reach `ready` while `repo` or `workspace` is off, or while the checkout is not `ready`; the error names the `satisfiedBy` verb |
-| `backlog_read` | on an item: `capabilities` (still announced), `capabilities_declared`, `capabilities_missing` |
-| `backlog_capability_read` | `declared`, `satisfied`, `unmet`, plus this capability's data block — `remote`, `branch`, `path`, `state`, `exists` |
-
-Two conditions come back as warnings rather than refusals, and the write still
-stands: `capability_unmet` from `backlog_plan` when a declared capability this
-deployment can never serve would otherwise reach `ready`, and `no_route` when no
-dispatch subscription can wake the assignee.
-
-An adapter does not call MCP to place the session. It gets the capability *names*
-in the wake payload and reads the data over `GET /capabilities/repo?item=ID` with
-the dispatch bearer — the same block `backlog_capability_read` returns.
-
-One name collision is worth knowing: the `capabilities` argument on
-`backlog_read` and `backlog_claim` is the set of capability *tags* an agent
-offers to the ready queue, not a declaration. A task declares `repo`; an agent
-offers whatever it can serve.
+- **Satisfying it** is two operator verbs, `winch repo bind` then
+  `winch repo checkout` — the pair the assign error names through
+  `satisfiedBy`. A declared task with no checkout is `unmet: "unbound"`, which
+  is the normal state between planning and the operator's bind.
+- **Its data block** is `remote`, `branch`, `path`, `state`, `exists`. The wake
+  carries the name only; an adapter fetches
+  `GET /capabilities/repo?item=ID` with the dispatch bearer.
+- **A different `capabilities`**: on `backlog_read` and `backlog_claim` that
+  argument is the tag set an agent offers to the ready queue, never a
+  declaration.
 
 ## One clone, many worktrees
 
