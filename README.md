@@ -252,9 +252,12 @@ Or via the CLI:
       --header "Authorization=Bearer <WINCH_BEARER>"
     opencode plugin add @igorjpimenta/winch-opencode
 
-Automatic checkpoint/resume is not part of the OpenCode adapter; the agent uses
+Automatic checkpointing is not part of the OpenCode adapter; the agent uses
 the winch MCP tools directly. The plugin listens for dispatch wakes on a
-loopback endpoint and starts a claimable session with `opencode run`.
+loopback endpoint and starts a claimable session with `opencode run
+--session <item-id>` (creating the session on first wake, continuing it on
+later wakes), retries transient spawn failures, and expires stale in-flight
+dedupe entries.
 
 ## MCP tools
 

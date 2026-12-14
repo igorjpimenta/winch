@@ -278,6 +278,55 @@ test("a wake runs the child in the workspace it was given", { timeout: 30_000 },
   }
 });
 
+test("a wake passes the session key to opencode run", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-wake-"));
+  const out = path.join(dir, "argv.json");
+  const bin = fakeBin(dir, `import { writeFileSync } from "node:fs";\nwriteFileSync(process.env.OUT, JSON.stringify(process.argv.slice(2)));\n`);
+  try {
+    await withEnv({ OPENCODE_BIN: bin, OUT: out, WINCH_DISPATCH_ENABLED: "0" }, async () => {
+      const runner = createWakeRunner({ logger: null, stateDir: path.join(dir, "state") });
+      const hold = setInterval(() => {}, 25);
+      try {
+        await runner.wake({ agent: "build", message: "ITM-session", sessionKey: "ITM-session" });
+      } finally {
+        clearInterval(hold);
+      }
+      const argv = JSON.parse(readFileSync(out, "utf8"));
+      const sessionIndex = argv.indexOf("--session");
+      assert.ok(sessionIndex >= 0, "passes --session");
+      assert.equal(argv[sessionIndex + 1], "ITM-session");
+      assert.equal(argv.at(-1), "ITM-session");
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a wake retries transient spawn failures", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-wake-"));
+  const counter = path.join(dir, "count.txt");
+  const bin = fakeBin(dir, [
+    'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
+    'const n = existsSync(process.env.COUNTER) ? Number(readFileSync(process.env.COUNTER, "utf8")) + 1 : 1;',
+    'writeFileSync(process.env.COUNTER, String(n));',
+    "if (n < 3) process.exit(1);",
+  ].join("\n"));
+  try {
+    await withEnv({ OPENCODE_BIN: bin, COUNTER: counter, WINCH_DISPATCH_ENABLED: "0" }, async () => {
+      const runner = createWakeRunner({ logger: null, stateDir: path.join(dir, "state"), retryAttempts: 3, retryDelayMs: 5 });
+      const hold = setInterval(() => {}, 25);
+      try {
+        await runner.wake({ agent: "build", message: "ITM-retry" });
+      } finally {
+        clearInterval(hold);
+      }
+      assert.equal(readFileSync(counter, "utf8"), "3");
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("reaps only wake children whose spawning owner is gone", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "winch-wake-"));
   const stateDir = path.join(dir, "state");

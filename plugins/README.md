@@ -194,16 +194,21 @@ second live instance for the same consumer gets `409` until the current lease
 expires. Set `WINCH_DISPATCH_TOKEN` to authenticate management calls. Missing
 identity or bearer disables the receiver.
 
-A wake carries the opaque item id; the plugin starts a claimable `opencode run`
-session after local dedupe by `admissionId + attemptNo`, and only when
-`execution` is `"active"`. Resume wakes carry the task id, `attemptId`,
+A wake carries the opaque item id; the plugin starts a claimable `opencode run
+--session <item-id>` session after local dedupe by `admissionId + attemptNo`,
+and only when `execution` is `"active"`. The session key is the item id, so
+later wakes and resumes for the same item continue its OpenCode session
+(`--session` creates it if missing). Transient spawn failures retry with a
+delay; in-flight dedupe entries older than the TTL are swept before dedupe on
+both `/wake` and reconcile. Resume wakes carry the task id, `attemptId`,
 `leaseEpoch`, and owner, so the prompt fences the session with
 `backlog_update` and `backlog_done` and never re-claims an `in_progress` item.
 `202` is delivery; the task claim or planner acceptance picks the winner.
 
 The plugin config mirrors OpenClaw: `dispatchEnabled`, `winchHarness`,
-`winchConsumerId`, `winchExecutorId`, `dispatchReconcileMs`, and a port for the
-loopback listener.
+`winchConsumerId`, `winchExecutorId`, `dispatchReconcileMs`, `wakeStateDir`
+(wake child records reaped when an owner dies), and a port for the loopback
+listener.
 `dispatchUrl` and the state path are gone; use `WINCH_DISPATCH_URL` and
 `WINCH_WEBHOOK_BEARER` instead. Legacy OpenCode reads only the environment;
 the current host reads `ctx.options` first.

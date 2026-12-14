@@ -8,6 +8,7 @@ import { hostname } from "node:os";
 // One process, several plugin instances: they reconcile the same core, so the
 // dedupe table is shared or every instance spawns its own child per attempt.
 const inFlight = new Map();
+const SWEEP_MS = 60 * 1000;
 
 // Mechanics: before_tool_call runs before MCP dispatch, and this hook returns
 // a full replacement of event.params with _meta.winch set unconditionally on
@@ -48,6 +49,10 @@ export default definePluginEntry({
       dispatchOpenclawBin: {
         type: "string",
         description: "OpenClaw CLI entry used to start a wake session (default: the shim beside the gateway entry).",
+      },
+      wakeStateDir: {
+        type: "string",
+        description: "Directory for wake child records used to reap orphans. Default: ~/.openclaw/state/winch-wakes.",
       },
     },
   }),
@@ -104,6 +109,7 @@ export default definePluginEntry({
     // live child per admission.
     const started = inFlight;
     const wake = buildWake({ cfg, logger: api.logger });
+    if (cfg.dispatchEnabled !== false) wake.reapOrphans?.();
     let gatedWake = wake;
     if (cfg.dispatchEnabled !== false && typeof api.registerHttpRoute === "function") {
       const bearer = process.env.WINCH_WEBHOOK_BEARER;
@@ -119,6 +125,7 @@ export default definePluginEntry({
     }
 
     let dispatch = null;
+    let sweep = null;
     if (typeof api.registerService === "function") {
       api.registerService({
         id: "winch-dispatch",
@@ -127,9 +134,14 @@ export default definePluginEntry({
             api.logger.info("winch: dispatch disabled by config");
             return;
           }
+          wake.reapOrphans?.();
+          sweep = setInterval(() => wake.reapOrphans?.(), SWEEP_MS);
+          sweep.unref?.();
           dispatch = startDispatch({ cfg, harness, wake: gatedWake, started, logger: api.logger });
         },
         stop: async () => {
+          if (sweep) clearInterval(sweep);
+          sweep = null;
           dispatch?.close();
           dispatch = null;
         },

@@ -4,10 +4,16 @@ import http from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { startDispatch, sessionCwd, sessionContext, workspaceCwd } from "../../../../../plugins/opencode/winch/dispatch.js";
+import { startDispatch, sweepInflight, sessionCwd, sessionContext, workspaceCwd } from "../../../../../plugins/opencode/winch/dispatch.js";
 import { createWakeRunner } from "../../../../../plugins/opencode/winch/index.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("sweepInflight drops entries older than the ttl", () => {
+  const started = new Map([["old", 1000], ["fresh", 2500]]);
+  sweepInflight(started, 3000, 1000);
+  assert.deepEqual([...started.keys()], ["fresh"]);
+});
 
 test("two dispatch instances in one process resume an attempt once", async () => {
   const resumeRow = {
@@ -45,6 +51,7 @@ test("two dispatch instances in one process resume an attempt once", async () =>
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(calls.length, 1, "one resume child per attempt per process");
     assert.equal(calls[0].attemptId, "ATT-9");
+    assert.equal(calls[0].sessionKey, "TASK-9");
   } finally {
     await first.close();
     await second.close();
@@ -110,6 +117,7 @@ test("listener registers with core and accepts a wake", async () => {
     for (let i = 0; i < 50 && calls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
     assert.equal(calls.length, 1);
     assert.equal(calls[0].admissionId, "ADM-1");
+    assert.equal(calls[0].sessionKey, "TASK-1");
     assert.equal(calls[0].cwd, "/tmp/ws/TASK-1", "the session starts in the workspace the wake named");
 
     const missing = await fetch(registrations[0].url, {
