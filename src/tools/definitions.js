@@ -29,14 +29,14 @@ export const TOOL_DEFS = [
     {
       name: "backlog_assign",
       description:
-        "Set (or clear) the assignee of a task or a story; that row is what wakes the assignee. " +
-        "Assigning moves a backlog item to ready; clearing it returns the item to backlog. " +
+        "Set the assignee of a task or a story; that row is what wakes the assignee. " +
+        "Assigning moves a backlog item to ready. A task requires `agent`; a story requires it unless the story already has an assignee (omitting `agent` keeps the current story assignee). " +
+        "`agent: null`, \"\" and an omitted agent on a task are rejected — clearing an assignee is not supported. " +
         "A task assignee claims and delivers it. A story assignee breaks it down first: it reads the story and appends the tasks with " +
         "`backlog_append`, unassigned, so the planner can route them — use story assignment when the breakdown is not known at plan time. " +
         "Refuses to reassign a task already in progress by someone else. " +
         "Refuses to make a task ready while a capability it declares is not set up (off, missing its own requirement, or unbound); " +
         "the error names the declaration and the verb that satisfies it. " +
-        "Passing `agent: null` or \"\" clears it. " +
         "The reserved agent `human` assigns human work with the reserved harness `human_in_the_loop`. " +
         "Optional `tags` replaces the item's tags. " +
         "A successful result may carry `warning.code: \"no_route\"` when no enabled dispatch subscription matches the harness — the row is ready but will not wake until a receiver is registered.",
@@ -45,7 +45,7 @@ export const TOOL_DEFS = [
         additionalProperties: false,
         properties: {
           id: { type: "string", description: "Item id (opaque) for a task or a story." },
-          agent: { type: ["string", "null"], description: "Target agent id, or null/\"\" to unassign." },
+          agent: { type: "string", description: "Target agent id; required (null/empty is rejected, not a clear)." },
           tags: {
             type: "array",
             items: { type: "string" },
@@ -279,7 +279,8 @@ export const TOOL_DEFS = [
       description:
         "Read the backlog at any level with one call: pass an epic item id for the whole tree (stories, acceptance, every task, results, " +
         "artifacts, counts), a story item id for the story with its tasks and parent epic, or a task item id for the task with its story " +
-        "acceptance, epic, artifacts, dependencies and readiness. Read-only; never claims.",
+        "acceptance, epic, artifacts, dependencies and readiness. Each level also reports its `dispatch` admissions; a queued admission " +
+        "with no enabled dispatch consumer reads `state: \"unroutable\"` instead of ordinary waiting work. Read-only; never claims.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -291,6 +292,21 @@ export const TOOL_DEFS = [
             items: { type: "string" },
             description: "For a task read: capabilities this agent offers, matched against the item's tags for readiness.",
           },
+        },
+      },
+    },
+    {
+      name: "backlog_fleet",
+      description:
+        "Read the routing roster in one call: `executors` lists registered dispatch consumers from `webhooks` (harness, executorId, " +
+        "instanceId, state, lastSeenAt, leaseUntil, failureCount, lastError — never URL or bearer), and `agents` lists identities seen " +
+        "in sessions, usage, or live assignments (harness, agentId, lastSeenAt, lastModel, sessions, assigned, claimed counts). " +
+        "Use it to name an owner that actually exists before calling `backlog_assign`. Optional `harness` narrows both lists. Read-only.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          harness: { type: "string", description: "Only return executors and agents on this harness." },
         },
       },
     },
