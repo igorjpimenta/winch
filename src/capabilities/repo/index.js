@@ -34,6 +34,14 @@ export const meta = {
 
 const CHECKOUT_TIMEOUT_MS = 180_000;
 
+// git prints progress before the cause, so the first stderr line is often
+// "Cloning into …". The sentence an operator needs is the fatal one.
+function gitSentence(err) {
+  const lines = String(err?.stderr || err?.message || err).trim()
+    .split("\n").map((line) => line.trim()).filter(Boolean);
+  return (lines.find((line) => /^(fatal|error):/i.test(line)) ?? lines[0] ?? "git failed").slice(0, 300);
+}
+
 export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   const { db, now, appendEvent, jsonIn } = core;
 
@@ -275,7 +283,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     if (adoption.adopted) row = get(itemId);
 
     const fail = (err, remoteToo) => {
-      const message = String(err?.stderr || err?.message || err).trim().split("\n")[0].slice(0, 300);
+      const message = gitSentence(err);
       if (remoteToo) db.prepare("UPDATE repos SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.repo_id);
       db.prepare("UPDATE repo_checkouts SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.id);
     };
@@ -337,8 +345,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       if (!out) throw new Error(`base branch not found: ${base}`);
       return { item_id: itemId, remote: redactRemote(remote.url), base, ok: true, error: null };
     } catch (err) {
-      const message = String(err?.stderr || err?.message || err).trim().split("\n")[0].slice(0, 300);
-      return { item_id: itemId, remote: redactRemote(remote.url), base, ok: false, error: message };
+      return { item_id: itemId, remote: redactRemote(remote.url), base, ok: false, error: gitSentence(err) };
     }
   }
 
@@ -425,13 +432,13 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     if (existing) {
       if (existing.url !== url) db.prepare("UPDATE repos SET url=?, updated_at=? WHERE id=?").run(url, at, key);
       const row = getRepo(key);
-      return { ...row, exists: cloneExists(row.git_dir) };
+      return { ...row, url: redactRemote(row.url), exists: cloneExists(row.git_dir) };
     }
     db.prepare(`
       INSERT INTO repos(id, url, git_dir, state, error, last_fetch_at, created_at, updated_at)
       VALUES (?, ?, ?, 'bound', NULL, NULL, ?, ?)
     `).run(key, url, gitDirFor(key), at, at);
-    return { ...getRepo(key), exists: cloneExists(gitDirFor(key)) };
+    return { ...getRepo(key), url: redactRemote(url), exists: cloneExists(gitDirFor(key)) };
   }
 
   function remoteList() {

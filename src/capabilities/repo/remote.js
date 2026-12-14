@@ -53,8 +53,13 @@ export function canonicalRemote(remote) {
     host = match[1];
     port = match[2] ?? null;
     repoPath = match[3];
-  } else if ((match = /^file:\/\/(.+)$/.exec(raw))) {
-    repoPath = match[1];
+  } else if ((match = /^file:\/\/(.*)$/.exec(raw))) {
+    // A file URL names the same repository as its path, so it takes the same
+    // identity. `file://host/path` would silently resolve against the cwd, so
+    // it is refused instead of guessed.
+    const local = decodeURIComponent(match[1]);
+    if (!path.isAbsolute(local)) throw new Error(`repo: file URL must be an absolute path: ${raw}`);
+    return trimSlashes(path.resolve(local));
   } else if (path.isAbsolute(raw)) {
     // A local repository keeps its exact path: `x.git` may be a different
     // repository from `x`, so the suffix is not stripped here.
