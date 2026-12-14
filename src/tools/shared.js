@@ -3,6 +3,7 @@
 
 import { HUMAN_HARNESS } from "../reserved.js";
 import { consumersFor } from "../webhook/delivery.js";
+import { describeUnmet } from "../capabilities/index.js";
 
 export function ok(text, details) {
   return { content: [{ type: "text", text }], details };
@@ -64,6 +65,27 @@ export function noSubscriptionWarning(store) {
       `or run the harness plugin with WINCH_EXECUTOR_ID + WINCH_WEBHOOK_BEARER ` +
       `(WINCH_DISPATCH_URL must match the port winch webhook serve is listening on, default 38293).`,
   };
+}
+
+// A declaration the deployment cannot serve will never become ready, so the
+// plan must say so now rather than at the assign that refuses it. "unbound" is
+// excluded: that is the normal state between plan and the operator's bind.
+export function capabilityWarning(missing) {
+  if (!missing.length) return null;
+  return {
+    code: "capability_unmet",
+    capabilities: [...new Set(missing.map((m) => m.name))],
+    message: `declared capabilities this deployment cannot satisfy: ${describeUnmet(missing)}`,
+  };
+}
+
+// One warning keeps the established `warning` shape; two need a list, because
+// a plan can be both unroutable and unable to satisfy a declaration.
+export function warningFields(list) {
+  const warnings = list.filter(Boolean);
+  if (warnings.length === 0) return {};
+  if (warnings.length === 1) return { warning: warnings[0] };
+  return { warnings };
 }
 
 // Artifacts upstream tasks recorded on this story: addArtifact events,

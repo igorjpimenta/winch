@@ -3,6 +3,7 @@
 // in the same BEGIN IMMEDIATE transaction.
 
 import { HUMAN_AGENT, HUMAN_HARNESS, resolveAssignmentPair } from "../reserved.js";
+import { describeUnmet } from "../capabilities/index.js";
 
 export function createClaimMethods({ core, apis }) {
   const {
@@ -91,6 +92,13 @@ export function createClaimMethods({ core, apis }) {
       let status = existing.status;
       if (pair.agent == null && status === "ready") status = "backlog";
       else if (pair.agent != null && status === "backlog") status = "ready";
+      // Readiness promises the task's declared layers exist; a missing layer
+      // must fail here, where an operator can still provision it, not inside a
+      // session that already started in the fallback directory.
+      if (status === "ready") {
+        const missing = apis.capability?.unmet?.(id) ?? [];
+        if (missing.length) throw new Error(`${existing.id} cannot be ready: ${describeUnmet(missing)}`);
+      }
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare("UPDATE item_state SET revision=revision+1, status=?, assignee_harness=?, assignee_agent=?, updated_at=? WHERE item_id=?")

@@ -52,7 +52,7 @@ test("a close carries the work it just made claimable", async () => {
   const epic = store.epic.create({ title: "E", status: "in_progress" });
   const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
   const first = store.task.create({ storyId: story.id, title: "first", status: "done", executionKind: "manual" });
-  const next = store.task.create({ storyId: story.id, title: "next", status: "ready", executionKind: "manual", assigned: "builder", assigneeHarness: "test", capabilities: ["verify"] });
+  const next = store.task.create({ storyId: story.id, title: "next", status: "ready", executionKind: "manual", assigned: "builder", assigneeHarness: "test", capabilities: ["workspace"] });
   const human = store.task.create({ storyId: story.id, title: "human", status: "ready", executionKind: "manual", assigned: "human" });
   const { addDep } = await import("../../../../src/deps.js");
   assert.ok(addDep(store, next.id, first.id).ok);

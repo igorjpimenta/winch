@@ -1,4 +1,5 @@
 import { ok, err } from "./shared.js";
+import { CAPABILITIES } from "../capabilities/index.js";
 
 export function createCapabilityTools({ store, logger }) {
   return {
@@ -6,7 +7,16 @@ export function createCapabilityTools({ store, logger }) {
       try {
         const rows = store.capability.list()
           .filter((row) => row.known)
-          .map(({ name, enabled }) => ({ name, enabled }));
+          .map(({ name, enabled }) => {
+            const meta = CAPABILITIES[name]?.meta ?? {};
+            return {
+              name,
+              enabled,
+              appliesTo: meta.kinds ?? [],
+              summary: meta.summary ?? null,
+              satisfiedBy: meta.satisfiedBy ?? null,
+            };
+          });
         return ok(JSON.stringify(rows), { status: "ok", agentId: identity.agent, count: rows.length });
       } catch (e) {
         logger?.warn?.(`backlog_capability_list failed: ${e?.message}`);

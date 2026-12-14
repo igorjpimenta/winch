@@ -1,7 +1,16 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { newWorkspaceId } from "../../ids.js";
 
-export const meta = { name: "workspace", kinds: ["task"], layer: "workspaces" };
+export const meta = {
+  name: "workspace",
+  kinds: ["task"],
+  layer: "workspaces",
+  itemKey: { column: "item_id" },
+  liveStates: ["active", "draining"],
+  summary: "a directory of its own, created with the task and kept until it closes",
+  satisfiedBy: "created with the task; nothing to run",
+};
 
 const CONFIG_KEYS = ["root", "retentionMs"];
 
@@ -77,9 +86,9 @@ export function createWorkspaceLayer({ core, defaultRoot }) {
     const dir = pathFor(itemId);
     makeDir(dir);
     db.prepare(`
-      INSERT INTO workspaces(item_id, path, state, created_at, updated_at)
-      VALUES (?, ?, 'active', ?, ?)
-    `).run(itemId, dir, at, at);
+      INSERT INTO workspaces(id, item_id, path, state, created_at, updated_at)
+      VALUES (?, ?, ?, 'active', ?, ?)
+    `).run(newWorkspaceId(), itemId, dir, at, at);
     return get(itemId);
   }
 
@@ -163,12 +172,4 @@ export function ensureWorkspace(store, itemId) {
   if (!item || item.kind !== "task") return null;
   if (!store.capability.enabled("workspace")) return null;
   return store.workspace.ensure(itemId);
-}
-
-export function cleanupClosedWorkspaces(store, { limit = 50 } = {}) {
-  const removed = [];
-  for (const row of store.workspace.closedActive(limit)) {
-    if (store.workspace.drop(row.id)) removed.push(row.id);
-  }
-  return removed;
 }
