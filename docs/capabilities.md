@@ -72,6 +72,28 @@ layer must exist before it is announced — the places an item is created,
 claimed or delivered a wake. The registry needs no change: `set()` drains or
 promotes whatever layer the module exposes.
 
+## The capability page
+
+Every `src/capabilities/<name>/README.md` answers the same questions in the same
+order, so two capabilities can be read side by side:
+
+| section | answers | shape |
+|---|---|---|
+| promise, under the title | what a task gets | one sentence |
+| At a glance | which kinds, which tables, what it requires, what satisfies it, whether it touches the network | key/value table |
+| Lifecycle | the states a layer moves through and what moves them | `stateDiagram-v2`, plus a table of moments |
+| Settings | keys, defaults, what is refused | table |
+| Operations | the verbs an operator runs | table carrying a `network` column |
+| Reading it | the `data` block a receiver gets | JSON, field table, surfaces |
+| Failures | symptom, cause, what to do | table |
+| Boundaries | what the capability does not do | bullets |
+| In the code | which file holds what | table |
+
+Two rules keep the pages comparable: the shared contract — registry, layers,
+declaration, reads — is linked from here rather than restated, and anything
+that is a mapping is a table while anything that is a sequence or a state
+machine is Mermaid. Prose introduces a section; it does not carry the facts.
+
 ## Layers
 
 A layer is one row per item, reachable from it through the key the capability

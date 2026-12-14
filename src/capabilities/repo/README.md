@@ -1,208 +1,207 @@
 # `repo`
 
-A capability that gives a task a worktree of a repository: one bare clone per
-repository, one worktree per workspace, and a read that answers where the code is
-without touching the network.
+**Promise.** Every task gets a git worktree of a repository it was pointed at —
+one bare clone per repository, one worktree per workspace, and a read that
+answers where the code is without touching the network.
 
-| setting | default | meaning |
-|---|---|---|
-| `repoRoot` | `<db dir>/repos` | where the shared bare clones live; absolute, validated on write |
+## At a glance
 
-Two tables, because a repository outlives the task that first used it:
+| | |
+|---|---|
+| appears on | tasks |
+| layer table | `repo_checkouts` — one row per workspace |
+| shared table | `repos` — one row per repository, outliving every task |
+| requires | `workspace` |
+| settings | `repoRoot` |
+| satisfied by | `winch repo bind` then `winch repo checkout` |
+| network | `checkout` (clone, fetch), `check` (`ls-remote`); never a read |
+| shared contract | [capabilities](../../../docs/capabilities.md) |
+
+## Lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> bound: bind writes both rows, no clone
+  bound --> ready: checkout clones and adds the worktree
+  bound --> failed: checkout fails
+  failed --> ready: checkout retried
+  ready --> ready: checkout on a clean tree fetches only
+  ready --> [*]: item closed, worktree removed, clone kept
+```
+
+### The two tables
+
+A repository outlives the task that first used it, so the clone and its
+assignment are separate rows.
 
 | `repos` | meaning |
 |---|---|
 | `id` | the canonical key: `host/path`, or an absolute path for a local repository |
 | `url` | what the operator typed; the only thing handed to `git clone` |
-| `git_dir` | `<repoRoot>/<slug>.git`, a bare clone shared by every task |
-| `state` | `bound`, `ready`, `failed` — the last sync winch ran |
+| `git_dir` | `<repoRoot>/<slug>.git`, shared by every task |
+| `state` | `bound`, `ready`, `failed` — the last clone or fetch |
 | `error` | the first line of git's stderr when `state` is `failed` |
 | `last_fetch_at` | when the clone last reached the host |
 
-`exists` is not a column: every read that returns a repo stats `<git_dir>/HEAD`.
-A clone deleted out of band therefore shows `state: ready, exists: false`, and
-the next `checkout` clones it again instead of trusting the row.
-
-| `repo_checkouts` (the layer) | meaning |
+| `repo_checkouts` | meaning |
 |---|---|
 | `id` | the row's own id; nothing joins on it |
-| `workspace_id` | the workspace directory that holds the worktree; unique, cascades from `workspaces` |
+| `workspace_id` | the directory that holds the worktree; unique, cascades from `workspaces` |
 | `repo_id` | the shared clone this worktree belongs to |
 | `path` | `<workspace.path>/repos/<slug>` |
 | `branch` | `winch/<item-id>` unless `--branch` says otherwise |
 | `base` | the start point, `main` unless `--base` says otherwise |
-| `state` | `bound`, `ready`, `failed` — the last checkout **winch** ran |
+| `state` | `bound`, `ready`, `failed` — the last checkout winch ran |
 | `error` | the sentence the operator reads; never a stack |
+
+`exists` is not a column: every read stats the directory. A clone removed out of
+band therefore shows `state: ready, exists: false`, and the next `checkout`
+clones it again instead of trusting the row.
+
+### What a checkout does
 
 ```mermaid
 flowchart TD
-  B["repo bind --item T --remote R"] --> M{"remote key exists?"}
-  M -->|no| NR["repos row: url, git_dir, bound"]
-  M -->|yes| ER["reuse the clone"]
-  NR --> C["repo_checkouts row: path, branch, base, bound"]
-  ER --> C
-  C --> K["repo checkout --item T"]
-  K --> F["fetch origin<br/>refs/heads/* = refs/remotes/origin/*"]
-  F --> W["worktree add -b winch/T path origin/base"]
-  W --> S["state: ready"]
+  A["repo checkout"] --> B{"clone exists?"}
+  B -->|no| C["git clone --bare"]
+  B -->|yes| D["git fetch --prune"]
+  C --> D
+  D --> E["worktree add -b winch/ID origin/BASE"]
+  E --> F["checkout state: ready<br/>repos state: ready"]
+  D -.->|failure| X["state: failed<br/>error: first stderr line"]
 ```
 
-## The jobs
+The fetch refspec is deliberately `+refs/heads/*:refs/remotes/origin/*`, and the
+worktree starts from `origin/<base>`: with a heads-to-heads refspec and
+`--prune`, one task's fetch would delete the branch of every other task on the
+same clone. Local heads belong to tasks; only tracking refs belong to the
+network.
 
-The verbs answer these, in this order: the slice first, then the task, then
-the retry, then the cleanup.
+### Adoption
 
-| job (outcome, not mechanism) | actor | served by |
-|---|---|---|
-| a woken agent spends its first token working, not orienting | agent | `sessionContext` puts the worktree, branch and base in the wake |
-| one task's work cannot corrupt or block another's | operator | one clone, one worktree and one branch per workspace |
-| one source of truth for where the code is | operator | `bind` records it; `remote add` records it before any task exists |
-| a missing tree costs a warning, never a wake | deployment | the adapter falls back to the workspace and says why |
-| disk does not grow with every task ever run | deployment | the sweep, and `prune` |
-| the switch is safe mid-flight | deployment | `drain`/`promote` are no-ops; off stops new binds only |
-| the finished work is still somewhere | operator, reviewer | `prune` refuses a clone whose branches no remote has |
-| every task in a slice is bound in one action | operator | `bind --story`, `bind --epic` |
-| a repeated command destroys nothing | operator | see "What a repeat does" |
-| know the remote resolves before an agent does | operator | `check` (network, explicitly) |
-| where is everyone | operator | `list` |
+A repository bound by absolute path is the same repository once its source gains
+a network remote, and `checkout` treats it that way: it asks the source for
+`origin` and, when that is the only remote, rewrites the identity in place — the
+row's key, its url and the clone's `origin`. Checkouts follow through
+`ON UPDATE CASCADE`, and the clone, its objects and every worktree stay put, so
+an unpushed `winch/*` branch survives.
 
-## Declaring it on a task
-
-A planner does not bind; it declares. `backlog_plan` (and `backlog_append`)
-accept `capabilities: ["repo"]` on a story — where it defaults onto the story's
-tasks — or on a single task. The row lands in `item_capabilities` and nothing
-else happens: no clone, no fetch, no worktree, no network. Declaring twice is a
-no-op.
-
-Readiness is where the declaration is enforced. `backlog_assign` refuses to
-move the task to `ready` while `repo` is `off`, while `workspace` is off (its
-`requires`), or while the checkout is not `ready`; the error names the task's
-declaration and this capability's `satisfiedBy` — bind a remote, then check it
-out. A task born `ready` (append with `assigned`) is refused the same way,
-before the write commits, so no path produces a ready task with no worktree.
-
-"What can I declare" is answered by data, not prose: `backlog_capability_list`
-returns `summary`, `appliesTo` and `satisfiedBy` for each capability, and
-`backlog_capability_read` on a declared, unbound task answers `declared: true,
-satisfied: false, unmet: "unbound"`. The whole MCP surface is collected in the
-next section.
-
-## The MCP surface
-
-The contract is shared and stated once in
-[docs/capabilities.md](../../../docs/capabilities.md): declared through
-`backlog_plan`/`backlog_append`, enforced by `backlog_assign`, read through
-`backlog_capability_read` and the item's `capabilities_declared` /
-`capabilities_missing`. What is specific to `repo`:
-
-- **Satisfying it** is two operator verbs, `winch repo bind` then
-  `winch repo checkout` — the pair the assign error names through
-  `satisfiedBy`. A declared task with no checkout is `unmet: "unbound"`, which
-  is the normal state between planning and the operator's bind.
-- **Its data block** is `remote`, `branch`, `path`, `state`, `exists`. The wake
-  carries the name only; an adapter fetches
-  `GET /capabilities/repo?item=ID` with the dispatch bearer.
-- **A different `capabilities`**: on `backlog_read` and `backlog_claim` that
-  argument is the tag set an agent offers to the ready queue, never a
-  declaration.
-
-## One clone, many worktrees
-
-`repo checkout` ensures the shared clone exists (`git clone --bare`), fetches
-it, then adds a worktree on the task's own branch. Worktrees share the object
-store, so the second task on a repository costs a fetch and a checkout, not a
-clone.
-
-The fetch refspec is deliberately `+refs/heads/*:refs/remotes/origin/*`, and
-the worktree starts from `origin/<base>`: with a heads-to-heads refspec and
-`--prune`, a fetch would delete the branch of every other task on the same
-remote. Local heads belong to tasks; only tracking refs belong to the network.
-
-## When the path learns a remote
-
-A repository bound by absolute path is the same repository once its source
-gains a network remote, and `checkout` treats it that way: it asks the source
-for `origin`, and when that is the only remote it rewrites the identity in
-place — the row's key, its url and the clone's `origin` — with every checkout
-following through `ON UPDATE CASCADE`. The clone, its objects and every
-worktree stay where they are, so an unpushed `winch/*` branch survives the
-change; a rebind to the new URL would remove the tree first.
+| refused when | because |
+|---|---|
+| the source has `origin` and `upstream` | a fork question, not a rename |
+| the source has no `origin` | nothing to adopt |
+| the identity already has a row | merging two clones would orphan one |
 
 Nothing is adopted by a read: `show`, `list` and the wake only report
-`adoptable`. A source with `origin` and `upstream` is left alone — that is a
-fork question — and so is an identity that already has a row, because merging
-two clones silently would orphan one of them.
+`adoptable`.
 
-## What a repeat does
+## Settings
 
-Every verb is safe to run twice, which is what makes a retry a retry and not a
-gamble:
+| setting | default | meaning | refused when |
+|---|---|---|---|
+| `repoRoot` | `<db dir>/repos` | where the shared bare clones live | empty, not a string, or not absolute |
 
-| command | on a repeat |
+The root is deployment state on the capability row, not an environment
+variable. It is read when a clone is created; an existing `git_dir` is never
+relocated.
+
+## Operations
+
+| command | does | network |
+|---|---|---|
+| `winch repo remote add --remote URL` | records a repository before any task exists | no |
+| `winch repo remote list` | every clone: `exists`, checkouts, unpushed branches, `adoptable` | no |
+| `winch repo bind --item ID --remote URL\|KEY [--base B] [--branch N]` | writes both rows; never clones | no |
+| `winch repo bind --story\|--epic ID …` | the same for a whole slice | no |
+| `winch repo check --item\|--story\|--epic ID` | resolves the remote and base with `ls-remote` | yes |
+| `winch repo checkout --item\|--story\|--epic ID [--force]` | the only thing that clones | yes |
+| `winch repo show --item ID` | the same read the wake uses | no |
+| `winch repo list [--item\|--story\|--epic ID] [--remote KEY]` | per item: disk truth, `dirty`, unpushed branches, `adoptable` | no |
+| `winch repo prune [--older-than-ms N] [--dry-run] [--force]` | deletes clones nothing points at | no |
+
+`checkout` runs with `GIT_TERMINAL_PROMPT=0`, so a missing credential is a
+failure rather than a hang; it retries twice on the `.git/worktrees` lock two
+concurrent tasks can contend for, and exits non-zero if any item in scope
+failed.
+
+### On a repeat
+
+| command | second run |
 |---|---|
-| `bind` with the same remote, base and branch | writes nothing and leaves `state` alone |
+| `bind`, same remote, base and branch | writes nothing, leaves `state` alone |
 | `bind` that moves a tree with uncommitted changes | refuses; `--force` discards |
-| `checkout` on a clean worktree | fetches the clone, leaves the tree and its commits alone |
-| `checkout` on a path remote whose source learned an origin | adopts the identity in place; the tree and its branches stay |
+| `checkout` on a clean worktree | fetches, leaves the tree and its commits alone |
+| `checkout` on a path remote whose source learned an origin | adopts in place; tree and branches stay |
 | `checkout` on a worktree with uncommitted or untracked files | refuses; `--force` discards |
 | `checkout --force` | removes and recreates from `origin/<base>` |
-| `prune` on a clone holding unpushed `winch/*` branches | keeps it and says which branches |
+| `prune` on a clone holding unpushed `winch/*` branches | keeps it, names the branches |
 | `prune --dry-run` | reports the same decision, deletes nothing |
 
 A dirty tree is refused rather than reset: the agent's uncommitted work is the
 one thing this capability cannot reconstruct.
 
-## Bind, checkout, read
+## Reading it
 
-- **`winch repo remote add --remote URL`** records a remote before any task
-  exists; `repo remote list` shows the clones, whether each is still on disk
-  (`exists`), their checkouts and any branch the network has not seen.
-- **`winch repo bind --item ID --remote URL|KEY [--base B] [--branch N]`**
-  writes both rows and never clones, so it cannot fail on the network or a
-  credential prompt. `--remote` takes a URL or a key `remote add` recorded, and
-  `--story`/`--epic` bind a whole slice in one action.
-- **`winch repo check --item|--story|--epic ID`** resolves the remote and the
-  base with `git ls-remote`, without cloning. It is the only verb that spends
-  network on a question.
-- **`winch repo checkout --item|--story|--epic ID [--force]`** is the only
-  thing that clones. It runs with `GIT_TERMINAL_PROMPT=0`, so a missing
-  credential is a failure, not a hang, retries twice on the `.git/worktrees`
-  lock two concurrent tasks can contend for, and exits non-zero if any item in
-  scope failed.
-- **`winch repo show --item ID`** is the same read the wake uses: `remote`,
-  `key`, `base`, `branch`, `path`, `state`, `since`, `exists`, `error`.
-- **`winch repo list [--item|--story|--epic ID] [--remote KEY]`** is the plural
-  read: per item, the disk truth (`exists`, `dirty`), the remote's unpushed
-  branches, and `adoptable`/`adopt_to` when a path remote is about to become
-  the network remote its source points at.
+```json
+{ "name": "repo", "itemId": "TASK-…", "enabled": true,
+  "data": { "remote": "github.com/acme/site", "key": "github.com/acme/site",
+            "base": "main", "branch": "winch/TASK-…", "path": "/…/TASK-…/repos/acme-site",
+            "state": "ready", "since": 1796961805987, "exists": true, "error": null } }
+```
 
-`exists` is a stat of `<path>/.git`, which makes it the only live truth: an
-agent that creates the worktree itself needs no write, and the next read sees
-it. `state` only explains what winch last did.
+| field | meaning |
+|---|---|
+| `remote` | the clone URL with any credential stripped |
+| `key` | the canonical identity the rows are joined on |
+| `base`, `branch` | the start point and the task's own branch |
+| `path` | absolute worktree path |
+| `state` | `bound`, `ready` or `failed`; the last checkout winch ran |
+| `since` | when the row last changed |
+| `exists` | a `stat` of `<path>/.git` — the only live truth |
+| `error` | the operator sentence behind a `failed` state |
 
-## Identities
+| surface | call |
+|---|---|
+| MCP tool | `backlog_capability_read({ name: "repo", itemId })` |
+| HTTP | `GET /capabilities/repo?item=TASK-…` |
 
-A remote is `host/path`, lowercased host, trailing `/` and `.git` stripped, so
-`https://github.com/acme/site.git`, `git@github.com:acme/site` and
-`ssh://git@github.com/acme/site` are one row and one clone. An explicit port
-is part of the key. A local repository keeps its exact absolute path — `x` and
-`x.git` can be different repositories.
+The wake carries the name only; an adapter fetches the read and puts the worktree,
+branch and base into the session context, falling back to the workspace and
+saying why when there is no tree.
 
-Whatever was pasted before the host is a credential, not an identity: it is
-used for `git clone` and stripped everywhere the URL is shown — the read, the
-ledger note, `remote list`. A token never reaches `repo show` or `item_events`.
+## Failures
 
-## Draining, close, and what it does not do
+| you see | cause | what to do |
+|---|---|---|
+| `has uncommitted changes in …` | the tree holds work winch cannot rebuild | commit it, or `--force` to discard |
+| `state: ready, exists: false` | the clone or tree was deleted out of band | the next `checkout` clones and adds it |
+| `prune` keeps a clone | a `winch/*` branch exists on no remote | push it, or `--force` to accept the loss |
+| `unmet: "unbound"` | declared, but `bind`/`checkout` has not run | the normal state between plan and operator |
+| `unmet: "requires"` | `workspace` is off while `repo` is on | enable `workspace`; the directory owns the tree |
+| `… is ambiguous` on adoption | the source has more than one remote | bind the network remote by hand |
+| `checkout` fails with a lock error | another task is adding a worktree | retried twice; run it again if it still fails |
+| a credential prompt replaced by a failure | `GIT_TERMINAL_PROMPT=0` | fix the credential for the host and retry |
 
-Switching the capability off stops new binds; existing rows keep being
-announced, and no tree is deleted. Closing a task removes its worktree
-(`git worktree remove --force`, then `prune`) before the workspace directory
-goes, and leaves the shared clone in place — including the task's branch,
-which is now the only copy of that work until it is pushed.
+## Boundaries
 
-- No push, no branch creation on the remote, no PR: that is the `github`
+- No push, no branch creation on the remote, no PR — that is the `github`
   capability's phase. The task's branch is `winch/<item-id>`.
 - No clone on claim, on task create, or inside a read.
-- No second repo per task; the row names one repository, and the worktree path is stored with the checkout rather than re-derived.
-- `prune` never decides that unpushed work is expendable; `--force` does, and
-  it says so.
+- One worktree per workspace; the path is stored with the checkout rather
+  than re-derived, so the identity can move under it.
+- `prune` never decides that unpushed work is expendable; `--force` does, and it
+  says so.
+- Switching the capability off stops new binds and keeps announcing the rows it
+  has; nothing is deleted.
+- Closing a task removes its worktree before the workspace directory goes, and
+  leaves the shared clone — and the task's branch — in place.
+
+## In the code
+
+| file | holds |
+|---|---|
+| `src/capabilities/repo/index.js` | the layer: `bind`, `checkout`, `read`, `list`, `prune`, `drop` |
+| `src/capabilities/repo/remote.js` | canonical key, URL validation, credential stripping |
+| `src/capabilities/repo/git.js` | subprocess calls: clone, fetch, worktree, state, unpushed |
+| `src/capabilities/repo/adoption.js` | the in-place identity rewrite |
+| `test/unit/src/capabilities/repo/index.test.js` | real bare repositories: bind, checkout, adoption, prune |
