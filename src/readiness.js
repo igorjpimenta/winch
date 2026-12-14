@@ -1,4 +1,4 @@
-// ready-queue.js — compute "what's ready to work on" for a given agent.
+// readiness.js — compute "what's ready to work on" for a given agent.
 //
 // A task is *ready* iff:
 //   - status = 'ready' (which the store only permits for an assigned pair)

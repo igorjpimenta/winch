@@ -2,10 +2,10 @@
 // watcher.js — one delivery-watcher tick: sweep expired leases, compute the
 // claimable set, emit a wake manifest for the cron that drives it.
 //
-// Claimable-ness is a stored predicate (ready-queue SQL over deps/status
-// columns), so a missed or delayed wake costs only latency — the next tick
-// recomputes the same set. That loss-tolerance is the point: this script must
-// never be load-bearing for correctness, only for promptness.
+// Claimable-ness is recomputed from stored rows (status, deps, assignments and
+// tags through readiness.js), so a missed or delayed wake costs only latency —
+// the next tick recomputes the same set. That loss-tolerance is the point: this
+// script must never be load-bearing for correctness, only for promptness.
 //
 // Exit code is always 0, including on an empty tick — silence is the calling
 // cron message's decision, not the script's.

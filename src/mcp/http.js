@@ -1,4 +1,4 @@
-// mcp-http.js — shared Streamable HTTP MCP server.
+// mcp/http.js — shared Streamable HTTP MCP server.
 // Same tools + same identity contract as stdio (src/mcp/stdio.js), different door:
 // one TCP socket, many harnesses as HTTP clients instead of one pipe per spawn.
 // Ships as a portable container image; runs anywhere (VPS, compose, k8s) —
