@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { canonicalRemote, repoSlug } from "../../../../../src/capabilities/repo/index.js";
+import { canonicalRemote, repoSlug } from "../../../../../src/capabilities/repo/remote.js";
 import { cleanupClosedLayers } from "../../../../../src/capabilities/index.js";
 import { makeStore, seedHierarchy } from "../../store/_helpers.js";
 

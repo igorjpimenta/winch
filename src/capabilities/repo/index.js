@@ -1,10 +1,15 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { execFile, execFileSync } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { newCheckoutId } from "../../ids.js";
-
-const exec = promisify(execFile);
+import {
+  normalizeRemote, normalizeBase, normalizeBranch,
+  canonicalRemote, redactRemote, repoSlug, worktreePathFor,
+} from "./remote.js";
+import {
+  addWorktree, cloneExists, gitEnv, remoteHeads, removeWorktree,
+  syncClone, treeDirty, treeState, unpushedBranches,
+} from "./git.js";
+import { createAdoption } from "./adoption.js";
 
 // `state` is what the last checkout winch ran did, not what the disk says:
 // an agent that creates the worktree itself never writes here, so `exists` is
@@ -27,93 +32,12 @@ export const meta = {
   satisfiedBy: "bind a remote (winch repo bind) and check it out (winch repo checkout)",
 };
 
-const DEFAULT_BASE = "main";
 const CHECKOUT_TIMEOUT_MS = 180_000;
-
-// Remotes and branches reach `git` as argv, so anything that could read as an
-// option is refused at the edge rather than escaped later.
-const REMOTE = /^[A-Za-z0-9._~:/@+-]+$/;
-const BRANCH = /^[A-Za-z0-9._/-]+$/;
-
-export function normalizeRemote(remote) {
-  const value = String(remote ?? "").trim();
-  if (!value) throw new Error("repo: remote is required");
-  if (!REMOTE.test(value) || value.startsWith("-")) throw new Error(`repo: invalid remote: ${value}`);
-  return value;
-}
-
-export function normalizeBase(base) {
-  const value = base === undefined || base === null || base === "" ? DEFAULT_BASE : String(base).trim();
-  if (!BRANCH.test(value) || value.startsWith("-") || value.includes("..")) {
-    throw new Error(`repo: invalid base branch: ${value}`);
-  }
-  return value;
-}
-
-export function normalizeBranch(branch) {
-  const value = String(branch ?? "").trim();
-  if (!BRANCH.test(value) || value.startsWith("-") || value.includes("..") || value.endsWith("/")) {
-    throw new Error(`repo: invalid branch: ${value}`);
-  }
-  return value;
-}
-
-const trimSlashes = (value) => value.replace(/\/+$/, "");
-
-// A repo is identified by host and path, not by the transport used to reach
-// it: the same project cloned over ssh and over https is one remote, one
-// clone, many worktrees.
-export function canonicalRemote(remote) {
-  const raw = normalizeRemote(remote);
-  let host = null;
-  let port = null;
-  let repoPath = null;
-  let match;
-
-  if ((match = /^git@([^:/]+):(.+)$/.exec(raw))) {
-    host = match[1];
-    repoPath = match[2];
-  } else if ((match = /^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::(\d+))?\/(.+)$/.exec(raw))) {
-    host = match[1];
-    port = match[2] ?? null;
-    repoPath = match[3];
-  } else if ((match = /^https?:\/\/(?:[^@/]+@)?([^/:]+)(?::(\d+))?\/(.+)$/.exec(raw))) {
-    host = match[1];
-    port = match[2] ?? null;
-    repoPath = match[3];
-  } else if ((match = /^file:\/\/(.+)$/.exec(raw))) {
-    repoPath = match[1];
-  } else if (path.isAbsolute(raw)) {
-    // A local repository keeps its exact path: `x.git` may be a different
-    // repository from `x`, so the suffix is not stripped here.
-    return trimSlashes(path.resolve(raw));
-  } else {
-    throw new Error(`repo: remote must be a URL, git@host:path, or an absolute path: ${raw}`);
-  }
-
-  const clean = trimSlashes(repoPath).replace(/\.git$/i, "").replace(/^\/+/, "");
-  if (!clean) throw new Error(`repo: remote has no path: ${raw}`);
-  return `${host.toLowerCase()}${port ? `:${port}` : ""}/${clean}`;
-}
-
-// Whatever an operator pasted may authenticate. The identity is already
-// clean (userinfo is dropped by `canonicalRemote`), so anything that shows a
-// remote to a human or writes it to the ledger goes through here.
-export function redactRemote(remote) {
-  return String(remote ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]+@/i, "$1");
-}
-
-export function repoSlug(key) {
-  const slug = String(key).replace(/[^A-Za-z0-9._-]+/g, "__").replace(/^_+|_+$/g, "");
-  return slug || "repo";
-}
-
-export function worktreePathFor(workspacePath, key) {
-  return path.join(workspacePath, "repos", repoSlug(key));
-}
 
 export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   const { db, now, appendEvent, jsonIn } = core;
+
+  const { adoptable, adopt } = createAdoption({ db, appendEvent, getRepo });
 
   // The worktree is keyed to the workspace that holds it, so a task lookup goes
   // through the directory row. `git_dir` comes from the repository's own row and
@@ -130,90 +54,6 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
 
   function getRepo(id) {
     return db.prepare("SELECT * FROM repos WHERE id=?").get(id) ?? null;
-  }
-
-  // A path remote whose source repository has learned a network remote is the
-  // same repository under a new name. Interrogating the source is the only way
-  // to find out: nothing in a bare clone records where its source came from.
-  function sourceOrigin(remote) {
-    if (!path.isAbsolute(remote.url)) return { ok: false, reason: "not-a-path" };
-    let names;
-    try {
-      names = execFileSync("git", ["-C", remote.url, "remote"], {
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 10_000,
-      }).toString().split("\n").map((line) => line.trim()).filter(Boolean);
-    } catch {
-      return { ok: false, reason: "unreadable" };
-    }
-    if (!names.includes("origin")) return { ok: false, reason: "no-origin" };
-    // origin plus upstream is a fork question, and a guess would silently point
-    // the task at the wrong repository.
-    if (names.length > 1) return { ok: false, reason: "ambiguous", remotes: names };
-    let url;
-    try {
-      url = execFileSync("git", ["-C", remote.url, "remote", "get-url", "origin"], {
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 10_000,
-      }).toString().trim();
-    } catch {
-      return { ok: false, reason: "unreadable" };
-    }
-    let key;
-    try {
-      key = canonicalRemote(url);
-    } catch {
-      return { ok: false, reason: "invalid" };
-    }
-    if (key === remote.id) return { ok: false, reason: "same" };
-    // An identity that already has a row is a second clone of the same
-    // repository: merging them would orphan whichever row loses.
-    if (getRepo(key)) return { ok: false, reason: "exists", key };
-    return { ok: true, key, url };
-  }
-
-  function adoptable(repoId) {
-    const repo = getRepo(repoId);
-    if (!repo) return { adoptable: false, reason: "missing" };
-    const found = sourceOrigin(repo);
-    if (!found.ok) return { adoptable: false, reason: found.reason, remotes: found.remotes };
-    return { adoptable: true, from: repo.id, to: found.key, url: redactRemote(found.url) };
-  }
-
-  // The clone is kept, not re-cloned: its objects, its refs and every worktree
-  // stay valid, so an unpushed `winch/*` branch survives the identity change —
-  // which a rebind to the new URL could not promise.
-  function adopt(repoId, at) {
-    const repo = getRepo(repoId);
-    if (!repo) return { adopted: false, reason: "missing" };
-    const found = sourceOrigin(repo);
-    if (!found.ok) return { adopted: false, reason: found.reason };
-    try {
-      execFileSync("git", ["--git-dir", repo.git_dir, "remote", "set-url", "origin", found.url], {
-        stdio: "ignore",
-        timeout: 10_000,
-      });
-    } catch (err) {
-      return { adopted: false, reason: "clone", error: String(err?.message ?? err) };
-    }
-    db.prepare("UPDATE repos SET id=?, url=?, updated_at=? WHERE id=?").run(found.key, found.url, at, repoId);
-    const items = db.prepare(`
-      SELECT w.item_id AS id FROM repo_checkouts c JOIN workspaces w ON w.id = c.workspace_id WHERE c.repo_id = ?
-    `).all(found.key).map((row) => row.id);
-    for (const itemId of items) {
-      const item = db.prepare("SELECT status FROM item_state WHERE item_id=?").get(itemId);
-      if (!item) continue;
-      appendEvent({
-        itemId,
-        fromStatus: item.status,
-        toStatus: item.status,
-        kind: "repo.adopted",
-        actor: "system",
-        note: `${repoId} -> ${found.key}`,
-        at,
-      });
-    }
-    return { adopted: true, from: repoId, to: found.key, url: redactRemote(found.url), items: items.length };
   }
 
   function enabled(name) {
@@ -272,52 +112,6 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       actor: "operator",
       note,
       at,
-    });
-  }
-
-  // A worktree that a session is using must never be recreated by a repeated
-  // command: `absent` is the fresh case, `valid` is a tree worth leaving alone,
-  // and `broken` is the half-created state a killed checkout leaves behind.
-  function treeState(dir) {
-    if (!existsSync(dir)) return "absent";
-    try {
-      execFileSync("git", ["-C", dir, "rev-parse", "--verify", "--quiet", "HEAD"], { stdio: "ignore" });
-      return "valid";
-    } catch {
-      return "broken";
-    }
-  }
-
-  function treeDirty(dir) {
-    try {
-      return execFileSync("git", ["-C", dir, "status", "--porcelain", "--untracked-files=normal"], {
-        stdio: ["ignore", "pipe", "ignore"],
-      }).toString().trim() !== "";
-    } catch {
-      return false;
-    }
-  }
-
-  // Branches nobody else has: commits reachable from a `winch/*` head but from
-  // no remote ref. A clone in this state is the only copy of that work.
-  function unpushedBranches(gitDir) {
-    let heads;
-    try {
-      heads = execFileSync("git", ["--git-dir", gitDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/winch/*"], {
-        stdio: ["ignore", "pipe", "ignore"],
-      }).toString().split("\n").map((line) => line.trim()).filter(Boolean);
-    } catch {
-      return [];
-    }
-    return heads.filter((branch) => {
-      try {
-        const count = execFileSync("git", ["--git-dir", gitDir, "rev-list", "--count", `refs/heads/${branch}`, "--not", "--remotes"], {
-          stdio: ["ignore", "pipe", "ignore"],
-        }).toString().trim();
-        return Number(count) > 0;
-      } catch {
-        return false;
-      }
     });
   }
 
@@ -397,8 +191,11 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       }
       if (existing.repo_id !== key) {
         const previous = getRepo(existing.repo_id);
-        try { execFileSync("git", ["--git-dir", previous?.git_dir ?? gitDirFor(existing.repo_id), "worktree", "remove", "--force", existing.path], { stdio: "ignore" }); } catch {}
-        rmSync(existing.path, { recursive: true, force: true });
+        removeWorktree({
+          gitDir: previous?.git_dir ?? gitDirFor(existing.repo_id),
+          target: existing.path,
+          env: gitEnv(),
+        });
       }
       db.prepare(`
         UPDATE repo_checkouts SET repo_id=?, path=?, branch=?, base=?, state='bound', error=NULL, updated_at=?
@@ -458,74 +255,12 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     };
   }
 
-  async function retry(fn, attempts = 3, delayMs = 250) {
-    let last;
-    for (let i = 0; i < attempts; i++) {
-      try {
-        return await fn();
-      } catch (err) {
-        last = err;
-        if (i < attempts - 1) await new Promise((r) => setTimeout(r, delayMs));
-      }
-    }
-    throw last;
-  }
-
-  async function syncClone(remoteRow, env, timeoutMs, at) {
-    const dir = remoteRow.git_dir;
-    if (existsSync(path.join(dir, "HEAD"))) {
-      // Worktrees share the object store, so a fetch is the whole update.
-      await exec("git", ["--git-dir", dir, "fetch", "--prune", "origin"], { timeout: timeoutMs, env });
-    } else {
-      rmSync(dir, { recursive: true, force: true });
-      mkdirSync(path.dirname(dir), { recursive: true });
-      await exec("git", ["clone", "--bare", remoteRow.url, dir], { timeout: timeoutMs, env });
-    }
-    // Heads are task branches and must survive every fetch: prune matches the
-    // refspec, so a `refs/heads/*:refs/heads/*` spec would delete the branch of
-    // every other task on this remote. Tracking refs are the only ones the
-    // network owns.
-    await exec("git", ["--git-dir", dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], { timeout: timeoutMs, env });
-    await exec("git", ["--git-dir", dir, "fetch", "--prune", "origin"], { timeout: timeoutMs, env });
-    db.prepare("UPDATE repos SET state='ready', error=NULL, last_fetch_at=?, updated_at=? WHERE id=?").run(at, at, remoteRow.id);
-  }
-
-  function branchExists(gitDir, branch, env, timeoutMs) {
-    try {
-      execFileSync("git", ["--git-dir", gitDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
-        stdio: "ignore",
-        timeout: timeoutMs,
-        env,
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  async function addWorktree({ gitDir, target, branch, base, timeoutMs, env }) {
-    mkdirSync(path.dirname(target), { recursive: true });
-    if (existsSync(target)) {
-      try { execFileSync("git", ["--git-dir", gitDir, "worktree", "remove", "--force", target], { stdio: "ignore", timeout: timeoutMs, env }); } catch {}
-      rmSync(target, { recursive: true, force: true });
-      try { execFileSync("git", ["--git-dir", gitDir, "worktree", "prune"], { stdio: "ignore", timeout: timeoutMs, env }); } catch {}
-    }
-    // The start point is a tracking ref: local heads belong to tasks.
-    const start = base.startsWith("origin/") ? base : `origin/${base}`;
-    const args = branchExists(gitDir, branch, env, timeoutMs)
-      ? ["--git-dir", gitDir, "worktree", "add", "--force", target, branch]
-      : ["--git-dir", gitDir, "worktree", "add", "-b", branch, target, start];
-    // Two tasks on one remote can bind at once; git locks .git/worktrees and
-    // the loser fails cleanly rather than half-creating a tree.
-    await retry(() => exec("git", args, { timeout: timeoutMs, env }));
-  }
-
   async function checkout({ itemId, force = false, timeoutMs = CHECKOUT_TIMEOUT_MS, at = now() } = {}) {
     let row = get(itemId);
     if (!row) throw new Error(`repo: nothing bound for ${itemId} — bind first`);
     if (!enabled("repo")) throw new Error("repo: capability is off");
 
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+    const env = gitEnv();
     const state = treeState(row.path);
     // Refusing here is the difference between a retry and a data loss: the
     // caller asked for a worktree, and one exists with work in it.
@@ -544,8 +279,10 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
       if (remoteToo) db.prepare("UPDATE repos SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.repo_id);
       db.prepare("UPDATE repo_checkouts SET state='failed', error=?, updated_at=? WHERE id=?").run(message, at, row.id);
     };
+    const remote = getRepo(row.repo_id);
     try {
-      await syncClone(getRepo(row.repo_id), env, timeoutMs, at);
+      await syncClone({ gitDir: remote.git_dir, url: remote.url, env, timeoutMs });
+      db.prepare("UPDATE repos SET state='ready', error=NULL, last_fetch_at=?, updated_at=? WHERE id=?").run(at, at, remote.id);
     } catch (err) {
       fail(err, true);
       return get(itemId);
@@ -596,11 +333,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     const remote = getRepo(row.repo_id);
     const base = row.base.startsWith("origin/") ? row.base.slice("origin/".length) : row.base;
     try {
-      const out = execFileSync("git", ["ls-remote", "--heads", remote.url, `refs/heads/${base}`], {
-        timeout: timeoutMs,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-        stdio: ["ignore", "pipe", "pipe"],
-      }).toString().trim();
+      const out = remoteHeads(remote.url, base, { timeoutMs });
       if (!out) throw new Error(`base branch not found: ${base}`);
       return { item_id: itemId, remote: redactRemote(remote.url), base, ok: true, error: null };
     } catch (err) {
@@ -624,12 +357,9 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   function drop(itemId, { at = now(), actor = "system" } = {}) {
     const row = get(itemId);
     if (!row) return null;
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
     // Unregister before deleting: a worktree removed by `rm` leaves an entry
     // in the shared clone that `prune` would have to sweep later.
-    try { execFileSync("git", ["--git-dir", row.git_dir, "worktree", "remove", "--force", row.path], { stdio: "ignore", env }); } catch {}
-    rmSync(row.path, { recursive: true, force: true });
-    try { execFileSync("git", ["--git-dir", row.git_dir, "worktree", "prune"], { stdio: "ignore", env }); } catch {}
+    removeWorktree({ gitDir: row.git_dir, target: row.path, env: gitEnv() });
     db.prepare("DELETE FROM repo_checkouts WHERE id=?").run(row.id);
     const item = db.prepare("SELECT status FROM item_state WHERE item_id=?").get(itemId);
     if (item) {
@@ -689,10 +419,6 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
 
   // `state` is what the last clone or fetch did; it is never rewritten when the
   // bare clone disappears under it, so a read has to stat the directory.
-  function cloneExists(gitDir) {
-    return existsSync(path.join(gitDir, "HEAD"));
-  }
-
   function remoteAdd({ remote, at = now() } = {}) {
     const { url, key } = resolveRemote(remote);
     const existing = getRepo(key);
@@ -738,10 +464,10 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
        ORDER BY w.item_id
     `).all().filter((row) => (!scoped || scoped.has(row.item_id)) && (!remote || row.repo_id === remote));
     const unpushed = new Map();
-    const adopt = new Map();
+    const adoptions = new Map();
     return rows.map((row) => {
       if (!unpushed.has(row.repo_id)) unpushed.set(row.repo_id, unpushedBranches(row.git_dir));
-      if (!adopt.has(row.repo_id)) adopt.set(row.repo_id, adoptable(row.repo_id));
+      if (!adoptions.has(row.repo_id)) adoptions.set(row.repo_id, adoptable(row.repo_id));
       const state = treeState(row.path);
       return {
         item_id: row.item_id,
@@ -755,8 +481,8 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
         exists: state === "valid",
         dirty: state === "valid" ? treeDirty(row.path) : false,
         remote_unpushed: unpushed.get(row.repo_id),
-        adoptable: adopt.get(row.repo_id).adoptable === true,
-        adopt_to: adopt.get(row.repo_id).adoptable ? adopt.get(row.repo_id).to : null,
+        adoptable: adoptions.get(row.repo_id).adoptable === true,
+        adopt_to: adoptions.get(row.repo_id).adoptable ? adoptions.get(row.repo_id).to : null,
       };
     });
   }
