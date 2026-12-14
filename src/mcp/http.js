@@ -4,25 +4,41 @@
 // Ships as a portable container image; runs anywhere (VPS, compose, k8s) —
 // no cloud-specific APIs.
 //
-// Auth: `Authorization: Bearer <WINCH_BEARER>` checked before any tool runs
-// (WINCH_BEARER required; missing/empty refuses to start). Terminate TLS in
-// front (reverse proxy / ingress) — the server itself speaks plain HTTP.
-// Identity: `X-Winch-Harness: <name>` declares the harness per session and
-// must be a usable layer; agent+session still arrive per call via _meta.winch
-// (openclaw) or stamped args (opencode) — identical to stdio resolution.
+// Auth: `Authorization: Bearer <token>` is looked up per request in the
+// configured bearers (WINCH_BEARERS map, plus legacy WINCH_BEARER as an
+// operator token). The request's authorization selects the capability profile;
+// tools/list filters by that grant per request, never by connection state.
+// `X-Winch-Harness` declares the harness per request and must be a usable
+// layer; agent+session still arrive per call via _meta.winch (openclaw) or
+// stamped args (opencode) — identical to stdio resolution.
 // GET /health is unauthenticated for load-balancer / HEALTHCHECK probes.
 
 import http from "node:http";
 import net from "node:net";
 import { randomUUID } from "node:crypto";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  ListToolsRequestSchema,
+  McpError,
+} from "@modelcontextprotocol/sdk/types.js";
 import * as z from "zod/v4-mini";
 import { createToolHandlers } from "../tools/index.js";
 import { resolveIdentity, identitySessionKey, assertDeclaration } from "../identity/index.js";
 import { VERSION } from "../version.js";
 import { toolErrorResult } from "./stdio.js";
 import { toMcpResult } from "../tools/shared.js";
+import {
+  bearerFromHeader,
+  effectiveGrant,
+  FULL_GRANT,
+  grantAllowsTool,
+  grantFromEntry,
+  lookupBearer,
+  parseBearerConfig,
+} from "../capabilities/grants.js";
 
 // DNS rebinding: reject non-local Host/Origin before auth so a page served
 // from an attacker domain cannot drive a loopback server. IP literals and the
@@ -106,36 +122,79 @@ function readBody(req) {
   });
 }
 
-export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1", logger } = {}) {
-  const bearer = process.env.WINCH_BEARER;
-  if (!bearer || bearer.trim() === "") {
-    throw new Error("winch: serve --mcp http refuses without WINCH_BEARER (local, but with auth). Set a bearer token in the environment.");
+export async function startMcpHttpServer({
+  store,
+  port = null,
+  host = "127.0.0.1",
+  logger,
+  env = process.env,
+  bearerConfig: providedBearers,
+} = {}) {
+  const bearerConfig = providedBearers ?? parseBearerConfig({ env });
+  if (!bearerConfig || !bearerConfig.tokens || bearerConfig.tokens.size === 0) {
+    throw new Error("winch: serve --mcp http refuses without WINCH_BEARER or WINCH_BEARERS in the environment.");
   }
   const cfg = store.config ?? {};
   const listenPort = port ?? cfg.mcpHttpPort ?? 38292;
   const sessions = new Map();
+  const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
+  const defsByName = new Map(TOOL_DEFS.map((def) => [def.name, def]));
 
-  async function sessionFor(req, base) {
-    const sid = req.headers["mcp-session-id"];
-    if (typeof sid === "string" && sessions.has(sid)) return sessions.get(sid);
-    const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
-    const server = new McpServer({ name: "winch", version: VERSION });
-    for (const def of TOOL_DEFS) {
-      server.registerTool(
-        def.name,
-        { description: def.description, inputSchema: z.object(shapeFromJson(def.inputSchema)) },
-        async (args, extra) => {
-          try {
-            const identity = resolveIdentity({ meta: extra?._meta, args, base });
-            logger?.info?.(`winch: ${def.name} from ${identitySessionKey(identity)}`);
-            const res = await handle(def.name, args, identity, extra?._meta);
-            return toMcpResult(res);
-          } catch (err) {
-            return toolErrorResult(err);
-          }
+  async function sessionFor() {
+    const server = new Server(
+      { name: "winch", version: VERSION },
+      { capabilities: { tools: { listChanged: false } } },
+    );
+
+    server.setRequestHandler(ListToolsRequestSchema, (request, extra) => {
+      const grant = extra?.authInfo?.extra?.grant ?? FULL_GRANT;
+      const tools = TOOL_DEFS
+        .filter((def) => grantAllowsTool(grant, def.name))
+        .map((def) => ({
+          name: def.name,
+          description: def.description,
+          inputSchema: def.inputSchema,
+        }));
+      return { tools, cacheScope: "private" };
+    });
+
+    server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+      const name = request.params?.name;
+      const auth = extra?.authInfo?.extra ?? {};
+      const baseGrant = auth.grant ?? FULL_GRANT;
+      // A hidden tool is rejected before its arguments are parsed, and it
+      // answers unknown rather than confirming that the name exists.
+      const def = defsByName.get(name);
+      if (!def || !grantAllowsTool(baseGrant, name)) {
+        throw new McpError(ErrorCode.InvalidParams, `unknown tool: ${name}`);
+      }
+      let args;
+      try {
+        const parsed = await z.object(shapeFromJson(def.inputSchema)).safeParseAsync(request.params?.arguments ?? {});
+        if (!parsed.success) {
+          const msg = parsed.error?.message ?? String(parsed.error);
+          return toolErrorResult(new Error(`Invalid arguments for tool ${name}: ${msg}`));
         }
-      );
-    }
+        args = parsed.data;
+      } catch (err) {
+        return toolErrorResult(err);
+      }
+      try {
+        const base = auth.base;
+        const identity = resolveIdentity({ meta: extra?._meta, args, base });
+        const grant = effectiveGrant(baseGrant, auth.entry, identity.agent, bearerConfig.agentProfiles);
+        if (!grantAllowsTool(grant, name)) {
+          throw new McpError(ErrorCode.InvalidParams, `unknown tool: ${name}`);
+        }
+        logger?.info?.(`winch: ${name} from ${identitySessionKey(identity)}`);
+        const res = await handle(name, args, identity, extra?._meta, grant);
+        return toMcpResult(res);
+      } catch (err) {
+        if (err instanceof McpError) throw err;
+        return toolErrorResult(err);
+      }
+    });
+
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id) => sessions.set(id, { server, transport }),
@@ -167,8 +226,9 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
         res.end(JSON.stringify({ error: "forbidden: non-local Host/Origin" }));
         return;
       }
-      const auth = req.headers.authorization ?? "";
-      if (auth !== `Bearer ${bearer}`) {
+      const token = bearerFromHeader(req.headers.authorization ?? "");
+      const entry = lookupBearer(bearerConfig, token);
+      if (!entry) {
         res.writeHead(401, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: "unauthorized: bad or missing bearer" }));
         return;
@@ -182,7 +242,20 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
         res.end(JSON.stringify({ error: "missing or reserved X-Winch-Harness" }));
         return;
       }
-      const { transport } = await sessionFor(req, base);
+      const grant = grantFromEntry(entry);
+      // The SDK forwards req.auth into each request handler as extra.authInfo;
+      // the handler derives the visible tools from this request's grant.
+      req.auth = {
+        token,
+        clientId: entry.profile,
+        scopes: [],
+        extra: { grant, entry, base },
+      };
+      const sid = req.headers["mcp-session-id"];
+      const session = typeof sid === "string" && sessions.has(sid)
+        ? sessions.get(sid)
+        : await sessionFor();
+      const { transport } = session;
       let body;
       if (req.method === "POST") body = await readBody(req);
       await transport.handleRequest(req, res, body);
@@ -198,7 +271,8 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
   return new Promise((resolve, reject) => {
     httpServer.once("error", reject);
     httpServer.listen(listenPort, host, () => {
-      logger?.info?.(`winch: mcp-http on http://${host}:${httpServer.address().port}/mcp (Streamable HTTP; bearer + X-Winch-Harness)`);
+      const profiles = [...new Set([...bearerConfig.tokens.values()].map((e) => e.profile))].sort();
+      logger?.info?.(`winch: mcp-http on http://${host}:${httpServer.address().port}/mcp (Streamable HTTP; ${bearerConfig.tokens.size} bearer${bearerConfig.tokens.size === 1 ? "" : "s"}: ${profiles.join(", ")})`);
       resolve({
         port: httpServer.address().port,
         host,

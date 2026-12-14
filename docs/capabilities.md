@@ -239,6 +239,15 @@ of four generic MCP tools, so a new capability adds no tool definition:
 
 Every call runs the same gate order: declared verb and class match the tool,
 then the deployment toggle (`capability is off`), then ownership for
-item-scoped verbs (`read`/`bind`/`prepare` need the item assigned to the
-caller; admin-tool operations are not item-scoped), then argument validation
-against the same schema `describe` returns.
+item-scoped verbs (`read`/`bind`/`prepare` need the item assigned to the caller
+unless the profile holds `admin`), then argument validation against the same
+schema `describe` returns.
+
+Profiles live in `src/capabilities/grants.js`. `--mcp http` maps each bearer in
+`WINCH_BEARERS` to one: `planner`/`reviewer` (`read`), `worker`
+(`read`, `bind`, `prepare`), `operator` (all four classes). The legacy
+`WINCH_BEARER` is an operator token. `tools/list` filters capability tools by
+the request's grant and returns `cacheScope: "private"`; a call to an omitted
+tool answers `unknown tool` before its arguments are parsed. An optional
+`WINCH_AGENT_PROFILES` map (or per-bearer `agents`) narrows a grant by
+`_meta.winch.agent` at call time and can never widen it.

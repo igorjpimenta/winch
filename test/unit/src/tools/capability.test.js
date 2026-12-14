@@ -4,6 +4,9 @@ import { existsSync } from "node:fs";
 import { makeHarness, ATLAS, WORKER } from "./_harness.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 
+const WORKER_GRANT = { profile: "worker", tenant: null, classes: { read: "*", bind: "*", prepare: "*" } };
+const PLANNER_GRANT = { profile: "planner", tenant: null, classes: { read: "*" } };
+
 let h;
 beforeEach(() => { h = makeHarness("winch-cap-"); });
 afterEach(() => h.teardown());
@@ -214,19 +217,23 @@ test("gate order: class, toggle, ownership, then args", async () => {
   assert.match(off.content[0].text, /repo: capability is off/);
 
   h.store.capability.set("repo", { enabled: true });
-  const notMine = await h.call("backlog_capability_prepare", {
+  const notMine = await h.handle("backlog_capability_prepare", {
     capability: "repo", verb: "checkout", itemId: task.id, args: { bogus: true },
-  }, WORKER);
+  }, WORKER, null, WORKER_GRANT);
   assert.equal(notMine.details.reason, "not_owned");
   assert.match(notMine.content[0].text, new RegExp(`repo: ${task.id} is not assigned to you`));
+
+  const plannerHidden = await h.handle("backlog_capability_bind", {
+    capability: "repo", verb: "bind", itemId: task.id,
+  }, ATLAS, null, PLANNER_GRANT);
+  assert.equal(plannerHidden.details.reason, "unknown_tool");
+  assert.match(plannerHidden.content[0].text, /unknown tool: backlog_capability_bind/);
 });
 
 test("workspace provision repairs a missing directory and is a no-op when present", async () => {
   h.store.capability.set("workspace", { enabled: false });
   const { story } = h.seedReadyTask();
-  const task = h.store.task.create({
-    storyId: story.id, title: "missing-dir", status: "ready", assigned: "atlas", assigneeHarness: "test",
-  });
+  const task = h.store.task.create({ storyId: story.id, title: "missing-dir" });
   h.store.capability.set("workspace", { enabled: true });
   assert.equal(h.store.workspace.get(task.id), null);
 

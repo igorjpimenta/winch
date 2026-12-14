@@ -382,13 +382,17 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
 
 - The container listens on `WINCH_MCP_HTTP_PORT` (default 38292); `GET /health`
   is unauthenticated (load-balancer / `HEALTHCHECK` probe); everything else
-  needs `Authorization: Bearer <WINCH_BEARER>`.
+  needs `Authorization: Bearer <token>`. Set `WINCH_BEARER` (one operator
+  token) or `WINCH_BEARERS` (a JSON map of token → profile name or
+  `{ profile, tenant?, agents? }`, profiles `planner`, `reviewer`, `worker`,
+  `operator`) to scope capability tools per bearer; `WINCH_AGENT_PROFILES`
+  narrows a grant per `_meta.winch.agent` at call time.
 - Terminate TLS in front (Caddy / Traefik / ingress); point harnesses at
   `https://<host>/mcp` with the bearer + `X-Winch-Harness` headers - the
   same contract as `serve --mcp http` locally. LangGraph needs no local
   spawn: `streamablehttp_client` straight to the URL.
 - The volume holds `WINCH_DB` (`/data/store.sqlite` in the image); back it
-  up like any stateful file. Never bake `WINCH_BEARER` into the image.
+  up like any stateful file. Never bake `WINCH_BEARER`/`WINCH_BEARERS` into the image.
 - `webhook serve` sweeps expired leases on `WINCH_DISPATCH_SWEEP_MS`; `watch`
   remains the one-shot tick for hosts that do not run the dispatch service.
   Claims still self-heal on the next tick when the DB lives elsewhere.

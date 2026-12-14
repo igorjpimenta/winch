@@ -9,6 +9,7 @@ import { assertCleanTriple } from "../identity/index.js";
 import { resolveRequestConfig } from "../config.js";
 import { TOOL_DEFS } from "./definitions.js";
 import { err } from "./shared.js";
+import { grantAllowsTool } from "../capabilities/grants.js";
 import { createCapabilityTools } from "./capability.js";
 import { createClaimTools } from "./claim.js";
 import { createAcceptWakeTools } from "./accept-wake.js";
@@ -34,8 +35,11 @@ export function createToolHandlers(store, logger) {
     ...createReportTools({ store, logger }),
   };
 
-  async function handle(name, args, identity, meta = null) {
+  async function handle(name, args, identity, meta = null, grant = null) {
     assertCleanTriple(identity, `caller identity for ${name}`);
+    if (grant && !grantAllowsTool(grant, name)) {
+      return err(`unknown tool: ${name}`, "unknown_tool");
+    }
     const cfg = resolveRequestConfig(baseConfig, meta);
     // Implicit session bind: an item-touching call binds the session to that
     // item, so a later POST /usage attributes to the last-touched item.
@@ -53,7 +57,7 @@ export function createToolHandlers(store, logger) {
     }
     const fn = handlers[name];
     if (!fn) return err(`unknown tool: ${name}`, "unknown_tool");
-    return fn(args, identity, cfg);
+    return fn(args, identity, cfg, grant);
   }
 
   return { TOOL_DEFS, handle };
