@@ -503,6 +503,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | "not found: ITM-..." | Item id does not exist | Check the id; tasks may have been dropped or never created |
 | "is in_progress, not ready" | Task already claimed | Wait for completion or reassign via `backlog_assign` |
 | "not_ready" on claim | Unmet dependency or tag mismatch | Check deps with `backlog_get`; offer matching capabilities |
+| "incompatible migration history" | The store has migration records from a different release and is missing one from this release | Back up the store and use the Winch version that last opened it. Winch does not apply migrations or repair the journal in this case. |
 
 ## Why the name?
 
