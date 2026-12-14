@@ -1,6 +1,6 @@
 // report.js — work reporting and gates: update, done, block, resume.
-import { addDep, depsResolved } from "../deps.js";
-import { identitySessionKey } from "../identity.js";
+import { addDep, depsResolved } from "../store/deps/policy.js";
+import { identitySessionKey } from "../identity/index.js";
 import { ok, err, clampNote } from "./shared.js";
 import { attachArtifact, inferArtifactKind } from "../store/artifacts.js";
 

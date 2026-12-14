@@ -1,8 +1,8 @@
 // shared.js — the pieces every tool handler needs: result shapes, note
 // clamping, and the store-derived handoff text.
 
-import { HUMAN_HARNESS } from "../reserved.js";
-import { consumersFor } from "../webhook/delivery.js";
+import { HUMAN_HARNESS } from "../identity/reserved.js";
+import { consumersFor } from "../dispatch/delivery.js";
 import { describeUnmet } from "../capabilities/index.js";
 
 export function ok(text, details) {

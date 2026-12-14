@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { createStore } from "../../../src/store/index.js";
-import { startMcpHttpServer } from "../../../src/mcp-http.js";
+import { createStore } from "../../../../src/store/index.js";
+import { startMcpHttpServer } from "../../../../src/mcp/http.js";
 
 const INIT = JSON.stringify({
   jsonrpc: "2.0",

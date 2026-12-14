@@ -1,4 +1,4 @@
-// identity.js — harness declared, agent and session stamped per call.
+// identity/index.js — harness declared, agent and session stamped per call.
 //
 // One thing is declared, two things arrive with the work. The server is
 // CONSTRUCTED with the harness it serves (each MCP entry names its own

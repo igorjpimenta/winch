@@ -1,9 +1,9 @@
 import { defineConfig } from "drizzle-kit";
-import { resolveDbPath } from "./src/paths.js";
+import { resolveDbPath } from "./src/store/paths.js";
 
 export default defineConfig({
   dialect: "sqlite",
-  schema: "./src/schema.js",
+  schema: "./src/store/schema.js",
   out: "./.migrations",
   dbCredentials: { url: process.env.WINCH_DB || resolveDbPath() },
 });

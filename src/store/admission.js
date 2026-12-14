@@ -1,8 +1,8 @@
 // Durable wake admission. The queue is the identity and route; delivery
 // attempts live in admission_attempts so offer/accept/retry history has one
 // grain. Offer TTL, backoff, and executor ownership are attempt facts.
-import { newAdmissionId } from "../ids.js";
-import { HUMAN_HARNESS } from "../reserved.js";
+import { newAdmissionId } from "./ids.js";
+import { HUMAN_HARNESS } from "../identity/reserved.js";
 
 const LIVE = "ended_at IS NULL";
 

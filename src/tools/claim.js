@@ -1,6 +1,6 @@
 // claim.js — claim one task by id, or the next ready task for this agent.
-import { readyTasks } from "../ready-queue.js";
-import { identitySessionKey } from "../identity.js";
+import { readyTasks } from "../readiness.js";
+import { identitySessionKey } from "../identity/index.js";
 import { ensureWorkspace } from "../capabilities/workspace/index.js";
 import { ok, err, collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
 
