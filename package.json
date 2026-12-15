@@ -42,5 +42,10 @@
   },
   "devDependencies": {
     "drizzle-kit": "^0.31.11"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.4"
+    }
   }
 }
