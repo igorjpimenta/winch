@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>winch — the whole schema, as an ER diagram</title>
+<style>
+{{CSS}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="kicker">winch · schema · {{COUNT}} tables · applied from .migrations · {{TODAY}}</div>
+  <h1>One tree, one hub, three chains</h1>
+  <div class="verdict">
+    <b>Everything hangs off <code>items</code>.</b> Delivery hangs off <code>admission_queue</code>; a worktree hangs off the workspace directory that holds it; webhooks hang off a subscription. No table stores a capability twice.
+  </div>
+  <p class="sub">Read from the schema the migrations actually produce — every table, column, foreign key, index and check constraint in the SQLite file, not from a hand-drawn model.</p>
+</header>
+
+<div class="cards">
+  {{CARDS}}
+</div>
+
+<h2>1 · The graph</h2>
+<p class="sub">Every table with every column, in SQLite's order. Arrows point from the row that holds the foreign key to the row it names; a <span style="color:#58a6ff">→</span> marks the column holding it, bold is the primary key, <span class="nul">?</span> is nullable, and the word on the right is the type. Solid = forward reference, dashed = a back-reference (a ledger row naming its item or attempt). <b>Click a table</b> to pin it: the keys it holds light blue, the keys pointing at it amber, and every column involved is marked; <code>Escape</code> releases it. Hover isolates without pinning.</p>
+<div class="graph">
+<svg viewBox="0 0 {{SVG_W}} {{SVG_H}}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Entity-relationship diagram of the winch schema">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#4a5560"/>
+    </marker>
+  </defs>
+  <g>{{EDGES}}</g>
+  <g>{{NODES}}</g>
+</svg>
+<div class="legend">{{LEGEND}}<span><i class="dot" style="background:#4d7fb8"></i>forward</span><span><i class="dot" style="background:#5a6472"></i>dashed = back-reference</span><span><i class="dot" style="background:#58a6ff"></i>selected: fk it holds</span><span><i class="dot" style="background:#d29922"></i>selected: key pointing at it</span><span class="lhint">click a domain to filter it · click a table to pin its keys</span></div>
+</div>
+
+<div class="fkgrid">{{FK_LIST}}</div>
+
+<h2>2 · The repo pair, by journey</h2>
+<p class="sub">Two tables serve one capability. One row is the repository; the other is its assignment to a task's directory — and the verbs are what tells them apart.</p>
+<div class="journey">
+{{JOURNEY_SVG}}
+<div class="legend">
+  <span><i class="dot" style="background:#3fb950"></i>row written</span>
+  <span><i class="dot" style="background:transparent;border:1.6px solid #58a6ff"></i>row read</span>
+  <span><i class="dot dia" style="background:#f85149"></i>row deleted</span>
+  <span><i class="dot dia" style="background:rgba(248,81,73,.35)"></i>only when <code>prune</code> runs</span>
+</div>
+</div>
+<div class="pairgrid">
+  <div class="pair">
+    <div class="pairhead"><span class="mono">repos</span> · the object</div>
+    <p>Canonical key, raw URL, bare clone on disk, sync state. Created before any task (<code>remote add</code>), reused by every task bound to the same repository, fetched by each checkout, and removed only by <code>prune</code> — after refusing while a checkout references it or a branch is unpushed.</p>
+  </div>
+  <div class="pair">
+    <div class="pairhead"><span class="mono">repo_checkouts</span> · the assignment</div>
+    <p>Workspace, repository, path, branch, base, checkout state. Written by <code>bind</code> with no network, made real by <code>checkout</code>, read by the wake and by <code>show</code>, and removed by the close sweep together with the workspace — which is why it needs no prune.</p>
+  </div>
+</div>
+<p class="sub">The asymmetry is the design: a task's worktree disappears when the task closes, but the clone it came from survives every task and is deleted only on purpose. The foreign key says the same thing — <code>repo_checkouts.workspace_id</code> cascades, <code>repo_checkouts.repo_id</code> restricts.</p>
+
+<h2>3 · Adopting a path that learned a remote</h2>
+<p class="sub">Same start, same end — the clone and every worktree stay where they are, only the row's identity moves. The three triggers differ in <em>who</em> is allowed to write.</p>
+<div class="journey">
+{{FLOWS_SVG}}
+<div class="legend">
+  <span><i class="dot" style="background:transparent;border:1.6px solid #58a6ff"></i>reads</span>
+  <span><i class="dot" style="background:#3fb950"></i>writes</span>
+  <span><i class="dot" style="background:#f85149"></i>would write inside a read</span>
+</div>
+</div>
+<div class="flowcards">
+  <div class="flowcard">
+    <div class="flowhead">on checkout <span class="tick">shipped</span></div>
+    <p><b>Cost</b> a cascading primary-key update, the <code>git_dir</code> refactor and refusing when the source has more than one candidate remote.</p>
+    <p><b>Buy</b> zero new commands: the identity moves on a verb that already writes, and only when the source really learned a remote.</p>
+  </div>
+  <div class="flowcard bad">
+    <div class="flowhead">on read <span class="tick no">not taken</span></div>
+    <p><b>Cost</b> a git subprocess in every wake, and a write where the code promises none — <code>ensure()</code> and <code>drain()</code> both say a read never provisions.</p>
+    <p><b>Buy</b> total invisibility: not even a <code>repo show</code> has to be re-run.</p>
+  </div>
+  <div class="flowcard">
+    <div class="flowhead">on demand <span class="tick no">not taken</span></div>
+    <p><b>Cost</b> one command, and the row says <code>adoptable</code> until someone runs it.</p>
+    <p><b>Buy</b> the fork question stays human: <code>origin</code> and <code>upstream</code> are not the same repository, and a rename is never a surprise.</p>
+  </div>
+</div>
+<p class="sub">The rewrite is in place, which is why nothing is destroyed — a rebind cannot promise that. <code>repos.git_dir</code> is now the stored truth instead of being recomputed from the key, and <code>repo_checkouts.repo_id</code> cascades on update, so the key can move under the worktree. <code>repo list</code> reports <code>adoptable</code> / <code>adopt_to</code> before the move; after it, the ledger carries a <code>repo.adopted</code> event.</p>
+
+<h2>4 · The tables</h2>
+<p class="sub">Every column, in the order SQLite holds it. <span class="b b-pk">pk</span> primary key · <span class="b b-fk">table.col</span> foreign key · <span class="b b-uq">uq</span> unique index on that column · <span class="nul">?</span> nullable.</p>
+{{DOMAIN_SECTIONS}}
+
+<h2>5 · What the constraints enforce</h2>
+<div class="callout">
+  <div class="head">the checks that carry behavior</div>
+  <ul>
+    <li><code>items_root</code> — an epic has no parent; every story and task has one. The tree is one table, not three.</li>
+    <li><code>item_state_ready_assigned</code> — a <code>ready</code> row must name a harness and an agent; <code>item_state_assignment_pair</code> keeps the two halves together.</li>
+    <li><code>item_state_human_pair</code> — <code>human</code> only ever pairs with the reserved <code>human_in_the_loop</code> harness.</li>
+    <li><code>uq_attempt_live</code> — at most one open attempt per item (partial index on <code>ended_at IS NULL</code>).</li>
+    <li><code>uq_admission_live</code> — at most one open admission per item and harness.</li>
+    <li><code>uq_items_child</code> — <code>(parent_id, child_key, visit_seq)</code> unique where a child key exists: a re-planned child replaces rather than duplicates.</li>
+    <li><code>uq_workspaces_item</code> — one directory per item; <code>uq_workspaces_path</code> — one item per directory.</li>
+    <li><code>uq_repo_checkouts_workspace</code> — one worktree per workspace; <code>uq_repo_checkouts_path</code> — one path per worktree.</li>
+    <li><code>repo_checkouts.workspace_id</code> cascades from <code>workspaces</code>; <code>repo_checkouts.repo_id</code> is <code>restrict</code> — a clone cannot vanish under a worktree — but cascades on update, so an adopted identity moves under the worktree instead of orphaning it.</li>
+    <li><code>uq_dispatch_event_attempt</code> and <code>uq_delivery_grain</code> — one dispatch event and one delivery row per admission attempt and consumer: retries update, they do not duplicate.</li>
+    <li><code>uq_usage_turn</code> — usage is idempotent per harness, agent, session and turn.</li>
+  </ul>
+</div>
+
+<h2>6 · Method</h2>
+<div class="method">
+  <b>Read from the database, not from the model.</b> A temporary store was opened, which applies every migration, and the diagram was generated from <code>PRAGMA table_info</code>, <code>PRAGMA foreign_key_list</code>, <code>PRAGMA index_list</code> and the <code>sqlite_master</code> SQL text. Layer assignment is the longest path over the foreign-key graph; row order within a layer is a barycenter pass to shorten edges. <b>Not shown:</b> row counts (the database is empty), and the generated columns <code>wait_kind</code> / <code>current_child_key</code> are drawn as ordinary columns. <b>Not enforced by the database:</b> the capability registry's <code>requires</code> chain and the “declared capability must be satisfied before ready” rule — both live in code, on top of these rows.
+</div>
+
+<div class="foot">winch · schema applied from .migrations ({{MIGRATION_HEAD}} head) · {{TODAY}}</div>
+</div>
+<script type="application/json" id="er-data">{{DATA}}</script>
+<script>
+{{JS}}
+</script>
+</body>
+</html>
