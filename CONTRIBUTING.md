@@ -53,8 +53,10 @@ Tests live under `test/` and follow the contract in
 
 ## Commit and pull request style
 
-Use an imperative subject, optionally with a type and scope, matching the
-existing history:
+Commit messages follow the Angular commit message convention:
+`type(scope): imperative subject`. Use a scope when it helps locate the
+change, keep the subject imperative, and use the body for what changed and
+why. Examples from the project history:
 
 ```
 feat(capability): declare verbs and expose generic capability actions
@@ -63,10 +65,10 @@ docs: point moved-module comments at their new paths
 test: define test naming policy and mirror every unit test path to its source
 ```
 
-Use the commit body for what changed and why, and for test results when useful.
-Pull request titles follow the same style. In the pull request body, describe
-what changed and how it was verified, and reference related issues (for example
-`Fixes #123` or `Addresses #123`).
+Include test results in the commit body when useful. Pull request titles
+follow the same Angular style. In the pull request body, describe what changed
+and how it was verified, and reference related issues (for example `Fixes #123`
+or `Addresses #123`).
 
 ## Licensing and sign-off
 
