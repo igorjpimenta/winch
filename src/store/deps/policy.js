@@ -1,4 +1,4 @@
-// deps.js — dependency mutations with DAG cycle prevention.
+// deps/policy.js — dependency mutations with DAG cycle prevention.
 //
 // `addDep(store, from, to)` rejects with `{ok:false, code:"cycle", path:[...]}`
 // if accepting the edge would create a cycle. We DFS forward from `to` over

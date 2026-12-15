@@ -1,5 +1,5 @@
-// mcp-http.js — shared Streamable HTTP MCP server.
-// Same tools + same identity contract as stdio (src/mcp.js), different door:
+// mcp/http.js — shared Streamable HTTP MCP server.
+// Same tools + same identity contract as stdio (src/mcp/stdio.js), different door:
 // one TCP socket, many harnesses as HTTP clients instead of one pipe per spawn.
 // Ships as a portable container image; runs anywhere (VPS, compose, k8s) —
 // no cloud-specific APIs.
@@ -18,11 +18,11 @@ import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import * as z from "zod/v4-mini";
-import { createToolHandlers } from "./tools/index.js";
-import { resolveIdentity, identitySessionKey, assertDeclaration } from "./identity.js";
-import { VERSION } from "./version.js";
-import { toolErrorResult } from "./mcp.js";
-import { toMcpResult } from "./tools/shared.js";
+import { createToolHandlers } from "../tools/index.js";
+import { resolveIdentity, identitySessionKey, assertDeclaration } from "../identity/index.js";
+import { VERSION } from "../version.js";
+import { toolErrorResult } from "./stdio.js";
+import { toMcpResult } from "../tools/shared.js";
 
 // DNS rebinding: reject non-local Host/Origin before auth so a page served
 // from an attacker domain cannot drive a loopback server. IP literals and the

@@ -7,10 +7,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { createStore } from "../../../../src/store/index.js";
-import { toEventMessage } from "../../../../src/webhook/envelope.js";
-import { startDispatchServer } from "../../../../src/webhook/server.js";
-import { recover, observe, routesForEvent, tick } from "../../../../src/webhook/core.js";
-import { deliverDue, deliverWake } from "../../../../src/webhook/delivery.js";
+import { toEventMessage } from "../../../../src/dispatch/envelope.js";
+import { startDispatchServer } from "../../../../src/dispatch/server.js";
+import { recover, observe, routesForEvent, tick } from "../../../../src/dispatch/core.js";
+import { deliverDue, deliverWake } from "../../../../src/dispatch/delivery.js";
 import { StaleRegistrationError } from "../../../../src/store/webhook.js";
 
 let dir, store, srv, receiver;

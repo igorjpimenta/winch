@@ -398,7 +398,7 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
 
 ## Event envelopes
 
-Every stored transition becomes one envelope (`src/webhook/envelope.js`): the stored
+Every stored transition becomes one envelope (`src/dispatch/envelope.js`): the stored
 transition plus the task, story and epic context a subscriber would otherwise
 fetch once per row. Webhook wakes are the main event driver — the dispatch
 server projects these envelopes into wake payloads; see
@@ -412,7 +412,7 @@ failure. The emitter feeds the stored kind straight through; otherwise a row
 maps by transition structure alone. Notes never classify anything: they are
 free text and can change, so pre-kind rows keep exactly the meanings they
 were recorded with - an append-only log keeps its history.
-The structural mapping lives in `src/webhook/envelope.js`; stored producer kinds pass
+The structural mapping lives in `src/dispatch/envelope.js`; stored producer kinds pass
 through unchanged. History and live rows share one envelope shape.
 
 Delivery-dynamics notes the envelopes will not tell you: heartbeats renew the
@@ -432,14 +432,14 @@ reminders, digests and dashboards are subscriber code.
 DB path resolution: `WINCH_DB` -> `~/.winch/store.sqlite`. The store is
 winch's, not the launching harness's.
 
-Schema lives in `src/schema.js` as Drizzle tables. The schema is one recursive
+Schema lives in `src/store/schema.js` as Drizzle tables. The schema is one recursive
 `items` tree (`kind` = epic/story/task, `parent_id` for nesting), with
 `item_state`, `item_tags`, `item_edges`, `attempts`, `work_sessions`,
 `artifacts`, `item_events`, `admission_queue`, `admission_attempts`,
 `dispatch_events`, `webhook_deliveries`, `webhook_delivery_attempts` and
 `webhooks`. Item ids are opaque; `kind`
 is the discriminator, never an id prefix. `npm run db:generate`
-turns schema changes into SQL in `.migrations/`; `src/db.js` applies pending
+turns schema changes into SQL in `.migrations/`; `src/store/db.js` applies pending
 migrations on open, and `npm run db:migrate` does the same explicitly for a
 deploy. The files are plain SQL and may be edited before they are applied for
 data backfills, triggers, or renames; an applied migration is a snapshot, so

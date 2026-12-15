@@ -12,15 +12,15 @@
 
 import path from "node:path";
 import { resolveConfig } from "../config.js";
-import { resolveDbPath } from "../paths.js";
-import { openDatabase } from "../db.js";
+import { resolveDbPath } from "./paths.js";
+import { openDatabase } from "./db.js";
 import {
   EPIC_STATUSES,
   STORY_STATUSES,
   TASK_STATUSES,
   EXECUTION_KINDS,
   ITEM_KINDS,
-} from "../schema.js";
+} from "./schema.js";
 import { createCore, jsonIn, MAX_ATTEMPTS } from "./core.js";
 import { createItemApi } from "./items.js";
 import { createAttemptApi } from "./attempts.js";
@@ -31,15 +31,15 @@ import { createTaskApi } from "./tasks.js";
 import { createClaimMethods } from "./claims.js";
 import { createGateMethods } from "./gates.js";
 import { createSweepMethods } from "./sweep.js";
-import { createDepApi } from "./deps.js";
+import { createDepApi } from "./deps/api.js";
 import { createWebhookApi } from "./webhook.js";
 import { createEventApi } from "./events.js";
 import { createAdmissionApi } from "./admission.js";
 import { createDeliveryApi } from "./delivery.js";
 import { createResumeApi } from "./resume.js";
 import { createDispatchEventApi } from "./dispatch-events.js";
-import { observe } from "../webhook/core.js";
-import { toEventMessage } from "../webhook/envelope.js";
+import { observe } from "../dispatch/core.js";
+import { toEventMessage } from "../dispatch/envelope.js";
 import { createUsageApi } from "./usage.js";
 import { createCapabilityApi } from "./capabilities.js";
 import { createCapabilityRegistry } from "../capabilities/index.js";

@@ -12,7 +12,7 @@ export function isWinchTool(name) {
 // v2026.5.18, declared in package.json as openclaw.install.minHostVersion).
 // Order below is most stable first: the live session key, then the session
 // id, then the single-run id, then the same fields off the event. A null dimension stays
-// null in the stamp: src/identity.js treats it as a miss and refuses the
+// null in the stamp: src/identity/index.js treats it as a miss and refuses the
 // call, so a half-stamped call fails loudly instead of minting a default
 // key. With no resolvable dimension at all the hook returns undefined and
 // the call proceeds unstamped, for the server to refuse.

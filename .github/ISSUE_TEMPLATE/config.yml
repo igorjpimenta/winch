@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://github.com/igorjpimenta/winch/tree/main/docs
+    about: Setup, configuration, lifecycle, webhooks, capabilities, Docker, and releases.
+  - name: Report a security vulnerability
+    url: https://github.com/igorjpimenta/winch/security/advisories/new
+    about: Report security issues privately through GitHub Security.

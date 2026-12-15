@@ -1,6 +1,6 @@
 // read.js — one read tool, any level: epic, story or task. The row's `kind`
 // selects the level.
-import { depsResolved } from "../deps.js";
+import { depsResolved } from "../store/deps/policy.js";
 import { ok, err, collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
 
 export function createReadTools({ store, logger }) {

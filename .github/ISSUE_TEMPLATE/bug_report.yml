@@ -1,0 +1,71 @@
+name: Bug report
+description: Report something that is not working as expected.
+title: "bug: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please search existing issues first, and do
+        not report security vulnerabilities here — use the Security tab
+        instead (see SECURITY.md).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: A clear and concise description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps, commands, MCP calls, or a test fixture that reproduces the issue.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: winch-version
+    attributes:
+      label: Winch version
+      description: Output of `winch --version` (or the git commit for a source checkout).
+    validations:
+      required: true
+  - type: input
+    id: node-version
+    attributes:
+      label: Node.js version
+      description: Output of `node --version`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Harness, adapter, and OS
+      description: Harness and adapter package/version (if any), plus operating system.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, errors, or output
+      description: Relevant error messages or output. Redact secrets, tokens, and private data.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and could not find a duplicate.
+          required: true
+        - label: This is not a security vulnerability (those are reported privately per SECURITY.md).
+          required: true

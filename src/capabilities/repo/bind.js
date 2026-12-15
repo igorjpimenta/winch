@@ -1,4 +1,4 @@
-import { newCheckoutId } from "../../ids.js";
+import { newCheckoutId } from "../../store/ids.js";
 import { normalizeBase, normalizeBranch, redactRemote, worktreePathFor } from "./remote.js";
 import { gitEnv, removeWorktree, treeDirty, treeState } from "./git.js";
 

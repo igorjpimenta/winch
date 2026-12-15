@@ -2,7 +2,7 @@
 // direct assignment path. Claim and release each write the attempt and event
 // in the same BEGIN IMMEDIATE transaction.
 
-import { HUMAN_AGENT, HUMAN_HARNESS, resolveAssignmentPair } from "../reserved.js";
+import { HUMAN_AGENT, HUMAN_HARNESS, resolveAssignmentPair } from "../identity/reserved.js";
 import { describeUnmet } from "../capabilities/index.js";
 
 export function createClaimMethods({ core, apis }) {

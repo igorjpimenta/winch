@@ -1,6 +1,6 @@
 // Reserved assignment identities. They name human work, never a caller:
 // `human` is an assignee sentinel and `human_in_the_loop` is the harness
-// stamped with it. Both are refused as caller layers by identity.js.
+// stamped with it. Both are refused as caller layers by identity/index.js.
 
 export const HUMAN_AGENT = "human";
 export const HUMAN_HARNESS = "human_in_the_loop";

@@ -2,7 +2,7 @@
 // the worker. Closing the child returns the parent to ready.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { HUMAN_AGENT, HUMAN_HARNESS } from "../../../../src/reserved.js";
+import { HUMAN_AGENT, HUMAN_HARNESS } from "../../../../src/identity/reserved.js";
 import { tick } from "../../../../src/watcher.js";
 import { ATLAS, WORKER, makeHarness } from "./_harness.js";
 

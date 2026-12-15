@@ -1,7 +1,7 @@
 # winch companion plugins — the identity contract
 
 The winch server keys every claim to three dimensions
-(`src/identity.js`), and only one of them is declared: the **harness**,
+(`src/identity/index.js`), and only one of them is declared: the **harness**,
 named at construction (`--harness` / `WINCH_HARNESS`). The **agent** and
 **session** of each call arrive with the call itself — the calling harness's
 companion plugin stamps them in its `before_tool_call` hook, the way lineage
@@ -169,7 +169,7 @@ or epoch gets `stale_claim`, and only an expired lease returns the item to
 opencode's `tool.execute.before` hook can mutate the outgoing call's `args`
 but cannot reach request `_meta` (its MCP path sends only name + arguments).
 winch therefore declares `winch_agent` / `winch_session` as optional schema
-slots (`src/mcp.js`) and reads them as a whole pair (`src/identity.js`); the
+slots (`src/mcp/stdio.js`) and reads them as a whole pair (`src/identity/index.js`); the
 companion stamps them unconditionally, so a model-supplied pair never
 survives.
 

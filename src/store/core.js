@@ -2,14 +2,14 @@
 // event/session/attempt primitives, and the status vocabulary. `createStore`
 // owns the database handle; everything here closes over it.
 
-import { newAttemptId, newSessionId } from "../ids.js";
+import { newAttemptId, newSessionId } from "./ids.js";
 import {
   EPIC_STATUSES,
   STORY_STATUSES,
   TASK_STATUSES,
   EXECUTION_KINDS,
   ITEM_KINDS,
-} from "../schema.js";
+} from "./schema.js";
 import { capabilityNamesFor, declaredCapabilities, unmetCapabilities } from "../capabilities/index.js";
 
 export const MAX_ATTEMPTS = 3;

@@ -1,5 +1,5 @@
 // cli.js — winch subcommands over the shared store. Every subcommand that
-// needs the DB resolves it through paths.js: WINCH_DB, else
+// needs the DB resolves it through store/paths.js: WINCH_DB, else
 // ~/.winch/store.sqlite.
 
 import { readFileSync } from "node:fs";
@@ -7,15 +7,15 @@ import crypto from "node:crypto";
 import { parseArgs } from "node:util";
 import { execFileSync } from "node:child_process";
 import { createStore } from "./store/index.js";
-import { readyTasks } from "./ready-queue.js";
+import { readyTasks } from "./readiness.js";
 import { tick } from "./watcher.js";
 import { shipRelease } from "./release.js";
 import { collectPRs, applyMergeOutcomes, closeHitlAndFreeParents, isHitlChild } from "./merges.js";
-import { startMcpServer } from "./mcp.js";
-import { startDispatchServer } from "./webhook/server.js";
-import { declaredFromEnv } from "./identity.js";
-import { HUMAN_AGENT } from "./reserved.js";
-import { resolveDbPath } from "./paths.js";
+import { startMcpServer } from "./mcp/stdio.js";
+import { startDispatchServer } from "./dispatch/server.js";
+import { declaredFromEnv } from "./identity/index.js";
+import { HUMAN_AGENT } from "./identity/reserved.js";
+import { resolveDbPath } from "./store/paths.js";
 import { CAPABILITIES } from "./capabilities/index.js";
 
 export { resolveDbPath };
@@ -326,7 +326,7 @@ export async function runCli(argv) {
       }
       if (values.mcp === "http") {
         try {
-          const { startMcpHttpServer } = await import("./mcp-http.js");
+          const { startMcpHttpServer } = await import("./mcp/http.js");
           await startMcpHttpServer({ store, port, host, logger });
         } catch (err) {
           fail(String(err?.message ?? err));
