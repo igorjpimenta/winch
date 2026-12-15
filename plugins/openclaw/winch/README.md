@@ -71,6 +71,7 @@ on each release; there is no npm dependency on the core server.
 | `winchConsumerId` | `WINCH_CONSUMER_ID` or `harness:hostname` | stable webhook identity |
 | `dispatchReconcileMs` | `30000` | recovery interval |
 | `dispatchOpenclawBin` | shim beside the gateway entry | CLI used to start a wake session |
+| `wakeStateDir` | `~/.openclaw/state/winch-wakes` | directory for wake child records; orphans of a dead owner are reaped at startup and every 60s |
 
 Environment:
 
@@ -82,6 +83,11 @@ Environment:
 | `WINCH_DISPATCH_URL` | winch base URL, default `http://127.0.0.1:38293` |
 | `WINCH_DISPATCH_PUBLIC_BASE_URL` | fallback for `dispatchPublicBaseUrl` |
 | `WINCH_DISPATCH_TOKEN` | management bearer for register/recover/notify; required for a non-loopback winch bind |
+| `WINCH_WAKE_STATE_DIR` | fallback for `wakeStateDir` |
+
+Wake children retry transient spawn exits (three attempts, 5s between);
+records in `wakeStateDir` let a live instance reap children whose spawning
+owner died without touching children owned by a live process.
 
 Requires OpenClaw ≥ 2026.5.18 (declared as `openclaw.install.minHostVersion`).
 

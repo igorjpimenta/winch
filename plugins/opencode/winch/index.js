@@ -29,7 +29,7 @@ function processCommand(pid) {
   }
 }
 
-export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), dispatchUrl = null, bearer = null, consumerId = null } = {}) {
+export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), dispatchUrl = null, bearer = null, consumerId = null, retryAttempts = 3, retryDelayMs = 5000 } = {}) {
   // Detached children lead their own process group; kill the group so a
   // reaped turn's tool and MCP subprocesses go with it.
   const reap = (pid) => {
@@ -39,10 +39,13 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
 
   const recordPath = (ownerPid, childPid) => path.join(stateDir, `wake-${ownerPid}-${childPid}.json`);
 
-  const spawnWake = ({ agent, message, cwd = null }) =>
+  const spawnWake = ({ agent, message, cwd = null, sessionKey = null }) =>
     new Promise((resolve, reject) => {
       const bin = process.env.OPENCODE_BIN || "opencode";
-      const child = spawn(bin, ["run", "--agent", agent, message], {
+      const args = ["run", "--agent", agent];
+      if (sessionKey) args.push("--session", sessionKey);
+      args.push(message);
+      const child = spawn(bin, args, {
         detached: true,
         stdio: ["ignore", "ignore", "pipe"],
         ...(cwd ? { cwd } : {}),
@@ -95,10 +98,24 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
     }).catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
   };
 
-  const wake = ({ agent, message, key = null, admissionId = null, itemId = null, attemptId = null, cwd = null }) => {
+  const spawnWithRetry = async (payload) => {
+    const attempts = Math.max(1, Number(retryAttempts) || 1);
+    let last;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        return await spawnWake(payload);
+      } catch (err) {
+        last = err;
+        if (attempt < attempts - 1) await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      }
+    }
+    throw last;
+  };
+
+  const wake = ({ agent, message, sessionKey = null, key = null, admissionId = null, itemId = null, attemptId = null, cwd = null }) => {
     if (key && inflight.has(key)) return Promise.resolve({ deduped: true });
     if (key) inflight.add(key);
-    return spawnWake({ agent, message, cwd }).finally(() => {
+    return spawnWithRetry({ agent, message, cwd, sessionKey }).finally(() => {
       if (key) inflight.delete(key);
       settle({ admissionId, itemId, attemptId });
     });

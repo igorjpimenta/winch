@@ -140,6 +140,11 @@ export async function registerExecutor({ baseUrl, harness, consumerId, executorI
   return res.json();
 }
 
+export function sweepInflight(started, now = Date.now(), ttlMs = INFLIGHT_TTL_MS) {
+  for (const [key, at] of started) if (now - at > ttlMs) started.delete(key);
+  return started;
+}
+
 export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wake, started, logger = console, timeoutMs = 5000 }) {
   const res = await fetch(`${String(baseUrl).replace(/\/+$/, "")}/dispatch/recover`, {
     method: "POST",
@@ -150,7 +155,7 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
   if (!res.ok) throw new Error(`dispatch recover ${res.status}`);
   const body = await res.json();
   const now = Date.now();
-  for (const [key, at] of started) if (now - at > INFLIGHT_TTL_MS) started.delete(key);
+  sweepInflight(started, now);
 
   for (const row of body?.resume ?? []) {
     if (!row?.task?.id) continue;
@@ -189,6 +194,7 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
         return wake({
           agent: row.agent,
           message: note ? `${prompt}\n\n${note}` : prompt,
+          sessionKey: row.itemId,
           kind: row.kind,
           admissionId: row.admissionId,
           attemptNo: row.attemptNo,
@@ -248,17 +254,20 @@ export function startDispatch({ baseUrl = DEFAULT_DISPATCH_URL, harness, consume
       return;
     }
     const key = `start:${body.admissionId}:${body.attemptNo ?? "none"}`;
+    const now = Date.now();
+    sweepInflight(started, now);
     if (started.has(key)) {
       json(res, 202, { ok: true, admissionId: body.admissionId, duplicate: true });
       return;
     }
-    started.set(key, Date.now());
+    started.set(key, now);
     Promise.resolve()
       .then(async () => {
         const cwd = await sessionCwd({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
         return wake({
           agent: body.agent,
           message: wakeMessage(body),
+          sessionKey: body.itemId,
           kind: body.kind,
           admissionId: body.admissionId,
           attemptNo: body.attemptNo,
