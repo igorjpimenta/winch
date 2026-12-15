@@ -7,6 +7,13 @@
     "type": "git",
     "url": "git+https://github.com/igorjpimenta/winch.git"
   },
+  "homepage": "https://igorjpimenta.github.io/winch/",
+  "bugs": {
+    "url": "https://github.com/igorjpimenta/winch/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
     "access": "public"
