@@ -17,7 +17,8 @@ up the volume like any stateful file.
 
 Profiles live at `~/.winch/profiles.yaml`; in the image the `winch` user's
 home is `/home/winch`, so the container reads
-`/home/winch/.winch/profiles.yaml`. Mount the host's `~/.winch` there so winch
+`/home/winch/.winch/profiles.yaml`. The image ships `profiles.yaml.example` at
+`/app/profiles.yaml.example`. Mount the host's `~/.winch` there so winch
 can refresh `profiles.yaml.last-good`, append deny-wins warning comments, and
 rename invalid files to timestamped `.rejected` copies:
 

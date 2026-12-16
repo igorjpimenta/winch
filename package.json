@@ -23,6 +23,7 @@
     "src/",
     "plugins/",
     ".migrations/",
+    "profiles.yaml.example",
     "README.md"
   ],
   "bin": {

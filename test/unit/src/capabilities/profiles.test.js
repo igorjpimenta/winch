@@ -86,6 +86,24 @@ const BASIC = `profiles:
           '*': {}
 `;
 
+test("shipped profiles.yaml.example compiles cleanly and demonstrates inheritance and operator bypass", () => {
+  const examplePath = path.join(import.meta.dirname, "..", "..", "..", "..", "profiles.yaml.example");
+  const { snapshot, warnings } = compileProfilesText(
+    fs.readFileSync(examplePath, "utf8"),
+    { filePath: examplePath },
+  );
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(snapshot.profileNames, ["operator", "planner", "reviewer", "worker"]);
+  assert.equal(snapshot.profiles.get("operator").bypassOwnership, true);
+  assert.equal(snapshot.profiles.get("reviewer").tools.has("backlog_plan"), true);
+  const reviewerList = snapshot.profiles.get("reviewer").tools
+    .get("backlog_capability_read").capabilities.get("repo").verbs.get("list");
+  assert.deepEqual(reviewerList.allow, ["storyId", "itemId"]);
+  const admin = snapshot.profiles.get("operator").tools
+    .get("backlog_capability_admin").capabilities.get("repo");
+  assert.deepEqual([...admin.verbs.keys()].sort(), ["prune", "remote_add"]);
+});
+
 test("default path is fixed under the home directory", () => {
   assert.equal(defaultProfilesPath("/home/alice"), "/home/alice/.winch/profiles.yaml");
   assert.equal(lastGoodPath("/tmp/profiles.yaml"), "/tmp/profiles.yaml.last-good");

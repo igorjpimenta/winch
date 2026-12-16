@@ -22,7 +22,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY bin/ ./bin/
 COPY src/ ./src/
 COPY .migrations/ ./.migrations/
-COPY drizzle.config.js package.json docker-entrypoint.sh ./
+COPY drizzle.config.js package.json profiles.yaml.example docker-entrypoint.sh ./
 RUN chmod +x docker-entrypoint.sh
 ENV NODE_ENV=production \
     PORT=38292 \

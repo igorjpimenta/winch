@@ -1,9 +1,11 @@
 # Profiles and tokens
 
-Profiles live in one file at `~/.winch/profiles.yaml`; none ship by default. A
-profile grants compiled tool entries; a token resolves to exactly one profile,
-so a call is allowed only when that resolved profile grants the tool and
-capability/verb and satisfies its constraints.
+Profiles live in one file at `~/.winch/profiles.yaml`; none ship by default.
+The installed package includes `profiles.yaml.example` with recommended
+profiles and examples to copy into your own file (in the Docker image it is
+`/app/profiles.yaml.example`). A profile grants compiled tool entries; a token
+resolves to exactly one profile, so a call is allowed only when that resolved
+profile grants the tool and capability/verb and satisfies its constraints.
 
 ```yaml
 profiles:
