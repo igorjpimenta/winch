@@ -1,18 +1,18 @@
-// cli.js — winch subcommands over the shared store. Every subcommand that
-// needs the DB resolves it through store/paths.js: WINCH_DB, else
+// cli/index.js — winch subcommands over the shared store. Every subcommand
+// that needs the DB resolves it through store/paths.js: WINCH_DB, else
 // ~/.winch/store.sqlite.
 
-import { createStore } from "./store/index.js";
-import { resolveDbPath } from "./store/paths.js";
-import { loadPlugins } from "./plugins/loader.js";
-import { USAGE } from "./cli/usage.js";
-import { fail, makeLogger } from "./cli/runtime.js";
-import { runWatch, runResume, runNext, runHitl, runResolve } from "./cli/items.js";
-import { runServe } from "./cli/serve.js";
-import { runWebhook } from "./cli/webhook.js";
-import { runCapability } from "./cli/capability.js";
-import { runRepo } from "./cli/repo.js";
-import { runDoctorCommand, runPluginsCommand } from "./cli/plugins.js";
+import { createStore } from "../store/index.js";
+import { resolveDbPath } from "../store/paths.js";
+import { loadPlugins } from "../plugins/loader.js";
+import { USAGE } from "./usage.js";
+import { fail, makeLogger } from "./runtime.js";
+import { runWatch, runResume, runNext, runHitl, runResolve } from "./items.js";
+import { runServe } from "./serve.js";
+import { runWebhook } from "./webhook.js";
+import { runCapability } from "./capability.js";
+import { runRepo } from "./repo.js";
+import { runDoctorCommand, runPluginsCommand } from "./plugins.js";
 
 export { resolveDbPath };
 

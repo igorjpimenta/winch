@@ -1,4 +1,4 @@
-// cli.test.js — serve --mcp stdio takes no identity flags: the harness is
+// cli/index.test.js — serve --mcp stdio takes no identity flags: the harness is
 // env-only and agent/session arrive per call via the companion plugin.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import http from "node:http";
 import path from "node:path";
 
-const root = path.join(import.meta.dirname, "..", "..", "..");
+const root = path.join(import.meta.dirname, "..", "..", "..", "..");
 const execFileAsync = promisify(execFile);
 
 // The login session exports WINCH_* to the adapters (launchd user domain);
@@ -73,7 +73,7 @@ test("removed mcp command is unknown", () => {
 test("webhook list/revoke round-trips an endpoint, secrets masked", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const { createStore } = await import("../../../src/store/index.js");
+  const { createStore } = await import("../../../../src/store/index.js");
   const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
   const db = path.join(dir, "store.sqlite");
   try {
@@ -127,7 +127,7 @@ test("webhook revoke requires an id", async () => {
 test("webhook deliveries exposes the dead-letter ledger", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const { createStore } = await import("../../../src/store/index.js");
+  const { createStore } = await import("../../../../src/store/index.js");
   const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
   const db = path.join(dir, "store.sqlite");
   try {
@@ -332,7 +332,7 @@ test("capability set surfaces the capability's own config refusal", async () => 
 test("capability provision gives a pre-toggle task its layer", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const { createStore } = await import("../../../src/store/index.js");
+  const { createStore } = await import("../../../../src/store/index.js");
   const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
   try {
     const db = path.join(dir, "store.sqlite");
