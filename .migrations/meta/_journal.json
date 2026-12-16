@@ -139,7 +139,7 @@
       "idx": 19,
       "version": "6",
       "when": 1797431900964,
-      "tag": "0019_equal_invaders",
+      "tag": "0019_plugin_migrations",
       "breakpoints": true
     }
   ]
