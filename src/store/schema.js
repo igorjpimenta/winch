@@ -170,6 +170,18 @@ export const capabilities = sqliteTable("capabilities", {
   updatedAt: integer("updated_at").notNull(),
 });
 
+export const mcpTokens = sqliteTable("mcp_tokens", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().default(""),
+  tokenHash: text("token_hash").notNull(),
+  profile: text("profile").notNull(),
+  createdAt: integer("created_at").notNull(),
+  revokedAt: integer("revoked_at"),
+}, (table) => [
+  uniqueIndex("uq_mcp_tokens_hash").on(table.tokenHash),
+  check("mcp_tokens_profile_nonempty", sql`length(${table.profile}) > 0`),
+]);
+
 export const workSessions = sqliteTable("work_sessions", {
   id: text("id").primaryKey(),
   itemId: text("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),

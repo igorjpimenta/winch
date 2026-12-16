@@ -21,3 +21,4 @@ export function newAdmissionId() { return `ADM-${suffix()}`; }
 // it today.
 export function newWorkspaceId() { return `WS-${suffix()}`; }
 export function newCheckoutId() { return `CHK-${suffix()}`; }
+export function newMcpTokenId() { return `MTK-${suffix()}`; }

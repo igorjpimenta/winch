@@ -19,6 +19,9 @@ services:
       # WINCH_LEASE_SECONDS: "1800"
     volumes:
       - winch-data:/data
+      # Optional writable profiles directory; without it MCP HTTP runs
+      # unrestricted for WINCH_BEARER requests and logs a warning:
+      # - ./winch-profiles:/home/winch/.winch
     restart: unless-stopped
     # Optional: run the lease sweeper on a schedule instead of cron on the host
     # by adding a second service with `command: ["watch"]` + an interval loop.

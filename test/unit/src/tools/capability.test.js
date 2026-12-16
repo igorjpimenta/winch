@@ -3,9 +3,47 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { makeHarness, ATLAS, WORKER } from "./_harness.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
+import { compileProfilesText } from "../../../../src/capabilities/profiles.js";
+import { resolveAccess } from "../../../../src/capabilities/access.js";
 
-const WORKER_GRANT = { profile: "worker", tenant: null, classes: { read: "*", bind: "*", prepare: "*" } };
-const PLANNER_GRANT = { profile: "planner", tenant: null, classes: { read: "*" } };
+const SNAPSHOT = compileProfilesText(`profiles:
+  worker:
+    tools:
+      backlog_capability_bind:
+        repo:
+          bind: {}
+      backlog_capability_prepare:
+        repo:
+          checkout: {}
+      backlog_get: {}
+  planner:
+    tools:
+      backlog_capability_read:
+        repo: {}
+  constrained:
+    tools:
+      backlog_capability_prepare:
+        repo:
+          checkout:
+            allowValues:
+              force: [false]
+  admin_no_bypass:
+    tools:
+      backlog_capability_admin:
+        repo:
+          '*': {}
+  bypass:
+    bypassOwnership: true
+    tools:
+      backlog_capability_admin:
+        repo:
+          '*': {}
+`).snapshot;
+const WORKER_ACCESS = resolveAccess(SNAPSHOT, "worker");
+const PLANNER_ACCESS = resolveAccess(SNAPSHOT, "planner");
+const CONSTRAINED_ACCESS = resolveAccess(SNAPSHOT, "constrained");
+const ADMIN_NO_BYPASS_ACCESS = resolveAccess(SNAPSHOT, "admin_no_bypass");
+const BYPASS_ACCESS = resolveAccess(SNAPSHOT, "bypass");
 
 let h;
 beforeEach(() => { h = makeHarness("winch-cap-"); });
@@ -219,15 +257,15 @@ test("gate order: class, toggle, ownership, then args", async () => {
   h.store.capability.set("repo", { enabled: true });
   const notMine = await h.handle("backlog_capability_prepare", {
     capability: "repo", verb: "checkout", itemId: task.id, args: { bogus: true },
-  }, WORKER, null, WORKER_GRANT);
+  }, WORKER, null, WORKER_ACCESS);
   assert.equal(notMine.details.reason, "not_owned");
   assert.match(notMine.content[0].text, new RegExp(`repo: ${task.id} is not assigned to you`));
 
   const plannerHidden = await h.handle("backlog_capability_bind", {
     capability: "repo", verb: "bind", itemId: task.id,
-  }, ATLAS, null, PLANNER_GRANT);
-  assert.equal(plannerHidden.details.reason, "unknown_tool");
-  assert.match(plannerHidden.content[0].text, /unknown tool: backlog_capability_bind/);
+  }, ATLAS, null, PLANNER_ACCESS);
+  assert.equal(plannerHidden.details.reason, "tool_not_granted");
+  assert.match(plannerHidden.content[0].text, /not granted/);
 });
 
 test("workspace provision repairs a missing directory and is a no-op when present", async () => {
@@ -291,4 +329,30 @@ test("admin prune reports without deleting when dryRun", async () => {
   assert.equal(out.dryRun, true);
   assert.equal(out.pruned.length, 1);
   assert.equal(h.store.repo.remoteList().length, 1, "dry run keeps the repo row");
+});
+
+test("constraint refusal precedes the capability toggle and ownership checks", async () => {
+  const { task } = h.seedReadyTask();
+  h.store.capability.set("repo", { enabled: false });
+  const refused = await h.handle("backlog_capability_prepare", {
+    capability: "repo", verb: "checkout", itemId: task.id, args: { force: true },
+  }, WORKER, null, CONSTRAINED_ACCESS);
+  assert.equal(refused.details.reason, "arg_value_not_allowed");
+  h.store.capability.set("repo", { enabled: true });
+  const stillRefused = await h.handle("backlog_capability_prepare", {
+    capability: "repo", verb: "checkout", itemId: task.id, args: { force: true },
+  }, WORKER, null, CONSTRAINED_ACCESS);
+  assert.equal(stillRefused.details.reason, "arg_value_not_allowed", "denial happens before ownership");
+});
+
+test("ownership bypass only applies when the profile sets bypassOwnership", async () => {
+  const { task } = h.seedReadyTask();
+  const args = {
+    capability: "repo", verb: "bind", itemId: task.id, args: { remote: `/tmp/winch-bypass-${task.id}` },
+  };
+  const noBypass = await h.handle("backlog_capability_admin", args, WORKER, null, ADMIN_NO_BYPASS_ACCESS);
+  assert.equal(noBypass.details.reason, "not_owned");
+  const bypass = await h.handle("backlog_capability_admin", args, WORKER, null, BYPASS_ACCESS);
+  assert.equal(bypass.details.status, "ok");
+  assert.equal(JSON.parse(bypass.content[0].text).state, "bound");
 });

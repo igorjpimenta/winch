@@ -367,6 +367,9 @@ directory. [Capabilities](docs/capabilities.md).
 | `capability list` | list capability toggles and settings |
 | `capability set <name> [--enabled\|--disabled] [--config JSON\|PATH]` | toggle a capability or replace its settings (the write side of the registry) |
 | `capability provision <name> --item ID` | create the layer an item is missing, without waiting for a claim |
+| `mcp token add --profile NAME [--name LABEL]` | mint a hashed profile token for `~/.winch/profiles.yaml` (secret printed once) |
+| `mcp token list` | list profile tokens with secrets and hashes redacted |
+| `mcp token revoke <id>` | revoke a profile token immediately |
 
 ## Deploy (any server)
 
@@ -382,17 +385,21 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
 
 - The container listens on `WINCH_MCP_HTTP_PORT` (default 38292); `GET /health`
   is unauthenticated (load-balancer / `HEALTHCHECK` probe); everything else
-  needs `Authorization: Bearer <token>`. Set `WINCH_BEARER` (one operator
-  token) or `WINCH_BEARERS` (a JSON map of token → profile name or
-  `{ profile, tenant?, agents? }`, profiles `planner`, `reviewer`, `worker`,
-  `operator`) to scope capability tools per bearer; per-bearer `agents`
-  narrows a grant per `_meta.winch.agent` at call time.
+  needs `Authorization: Bearer <WINCH_BEARER>`. `WINCH_BEARER` is mandatory on
+  every request. User-shipped capability profiles live at
+  `~/.winch/profiles.yaml` (no profile file = unrestricted with a warning).
+  When profiles load, each request also needs an `X-Winch-Profile-Token` minted
+  with `winch mcp token add --profile <name>`; tokens are stored hashed in
+  SQLite, carry exactly one profile, and revoke immediately. Denied `tools/call`
+  requests answer HTTP 403 JSON-RPC `-32003 forbidden` with a distinct
+  `data.reason`. See [Profiles and tokens](docs/capabilities.md#profiles-and-tokens).
 - Terminate TLS in front (Caddy / Traefik / ingress); point harnesses at
-  `https://<host>/mcp` with the bearer + `X-Winch-Harness` headers - the
-  same contract as `serve --mcp http` locally. LangGraph needs no local
-  spawn: `streamablehttp_client` straight to the URL.
-- The volume holds `WINCH_DB` (`/data/store.sqlite` in the image); back it
-  up like any stateful file. Never bake `WINCH_BEARER`/`WINCH_BEARERS` into the image.
+  `https://<host>/mcp` with the bearer, profile token, and `X-Winch-Harness`
+  headers - the same contract as `serve --mcp http` locally. LangGraph needs
+  no local spawn: `streamablehttp_client` straight to the URL.
+- The volume holds `WINCH_DB` (`/data/store.sqlite` in the image) and profile
+  sidecars; back it up like any stateful file. Never bake `WINCH_BEARER` or
+  profile tokens into the image.
 - `webhook serve` sweeps expired leases on `WINCH_DISPATCH_SWEEP_MS`; `watch`
   remains the one-shot tick for hosts that do not run the dispatch service.
   Claims still self-heal on the next tick when the DB lives elsewhere.
@@ -489,6 +496,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | Webhook delivery timeout | `WINCH_WEBHOOK_TIMEOUT_MS` | 3000 ms |
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
+| MCP HTTP auth | `WINCH_BEARER` | required to serve HTTP; profile scope via `winch mcp token` and `X-Winch-Profile-Token` |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits (tick / candidates / blocked list) | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |

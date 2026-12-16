@@ -10,7 +10,40 @@ a SQLite file on a volume, no cloud SDKs or provider APIs.
 
 The default entrypoint runs the shared MCP HTTP daemon on
 `WINCH_MCP_HTTP_PORT` (default 38292). `GET /health` is unauthenticated.
-Terminate TLS in front. Back up the volume like any stateful file.
+`WINCH_BEARER` is mandatory on every MCP request. Terminate TLS in front. Back
+up the volume like any stateful file.
+
+### Capability profiles and tokens
+
+Profiles are fixed at `~/.winch/profiles.yaml` (in the image the `winch` user's
+home is `/home/winch`). Without that file the server starts unrestricted for
+`WINCH_BEARER` requests and logs a warning; mount a writable directory so
+winch can refresh `profiles.yaml.last-good`, append deny-wins warning comments,
+and rename invalid files to timestamped `.rejected` copies:
+
+    mkdir -p winch-profiles
+    cp profiles.yaml winch-profiles/profiles.yaml
+    docker run -d --name winch --restart unless-stopped \
+      -e WINCH_BEARER="$(openssl rand -base64 32)" \
+      -v winch-data:/data \
+      -v "$PWD/winch-profiles:/home/winch/.winch" \
+      -p 38292:38292 winch
+
+Once profiles load, each request must send `Authorization: Bearer
+<WINCH_BEARER>` plus exactly one `X-Winch-Profile-Token`. Mint tokens against the
+same volume after the container is running:
+
+    docker exec winch winch mcp token add --profile worker --name laptop
+    docker exec winch winch mcp token list
+    docker exec winch winch mcp token revoke MTK-...
+
+`add` validates the profile name against the live fixed path (falling back only
+to a valid `.last-good` when the active file is invalid; an absent active file
+refuses), stores only the SHA-256 hash in SQLite, and prints the `wmcp_...`
+secret once. The server reloads profile changes on a one-second poll without a
+restart; invalid edits are rejected with a `.rejected` copy and the previous
+`.last-good` policy keeps serving. See
+[Profiles and tokens](capabilities.md#profiles-and-tokens).
 
 The dispatch server is a separate process and is not started by the default
 entrypoint. Run it against the same volume with an explicit command, publish
