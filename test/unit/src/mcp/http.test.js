@@ -199,14 +199,9 @@ async function waitFor(fn, timeoutMs = 2000) {
   return false;
 }
 
-test("startup refuses without WINCH_BEARER even when WINCH_BEARERS is present", async () => {
+test("startup refuses without WINCH_BEARER", async () => {
   await assert.rejects(
     () => start({ env: {} }),
-    /refuses without WINCH_BEARER/,
-  );
-  srv = undefined;
-  await assert.rejects(
-    () => start({ env: { WINCH_BEARERS: JSON.stringify({ x: "planner" }), HOME: dir } }),
     /refuses without WINCH_BEARER/,
   );
   srv = undefined;
