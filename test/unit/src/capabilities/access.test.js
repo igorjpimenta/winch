@@ -124,22 +124,22 @@ test("checkConstraint handles empty allow lists and deep JSON equality", () => {
 
 test("verb dispatch checks capability, default envelope, verb and nested args with distinct reasons", () => {
   const reader = access("reader");
-  assert.equal(checkToolAccess(reader, "backlog_capability_read", { capability: "repo", itemId: "T" }).ok, true);
-  assert.equal(checkToolAccess(reader, "backlog_capability_read", { capability: "workspace", itemId: "T" }).ok, true);
+  assert.equal(checkToolAccess(reader, "backlog_capability_read", { name: "repo", itemId: "T" }).ok, true);
+  assert.equal(checkToolAccess(reader, "backlog_capability_read", { name: "workspace", itemId: "T" }).ok, true);
   assert.equal(
-    checkToolAccess(reader, "backlog_capability_read", { capability: "repo", verb: "list", args: { itemId: "T" } }).ok,
+    checkToolAccess(reader, "backlog_capability_read", { name: "repo", verb: "list", args: { itemId: "T" } }).ok,
     true,
   );
   assert.equal(
-    checkToolAccess(reader, "backlog_capability_read", { capability: "repo", verb: "list", args: { bogus: 1 } }).reason,
+    checkToolAccess(reader, "backlog_capability_read", { name: "repo", verb: "list", args: { bogus: 1 } }).reason,
     "arg_key_not_allowed",
   );
   assert.equal(
-    checkToolAccess(reader, "backlog_capability_read", { capability: "repo", verb: "check" }).reason,
+    checkToolAccess(reader, "backlog_capability_read", { name: "repo", verb: "check" }).reason,
     "verb_not_granted",
   );
   assert.equal(
-    checkToolAccess(reader, "backlog_capability_read", { capability: "nope" }).reason,
+    checkToolAccess(reader, "backlog_capability_read", { name: "nope" }).reason,
     "capability_not_granted",
   );
   assert.equal(checkToolAccess(reader, "backlog_capability_bind", {}).reason, "tool_not_granted");

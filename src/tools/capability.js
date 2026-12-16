@@ -178,7 +178,7 @@ export function checkVerbAdmission(toolName, args) {
   if (!verbMeta) {
     return { ok: false, code: "rejected", message: declaredVerbError(name, verb), capability: name, verb };
   }
-  const admitted = verbMeta.class === toolClass || (toolClass === "admin" && verb === "bind");
+  const admitted = verbMeta.class === toolClass;
   if (!admitted) {
     return {
       ok: false,
@@ -192,9 +192,7 @@ export function checkVerbAdmission(toolName, args) {
 }
 
 function capabilityFromArgs(toolName, args) {
-  const raw = toolName === "backlog_capability_read"
-    ? (args?.name ?? args?.capability)
-    : (args?.capability ?? args?.name);
+  const raw = toolName === "backlog_capability_read" ? args?.name : args?.capability;
   return typeof raw === "string" ? raw.trim() : "";
 }
 

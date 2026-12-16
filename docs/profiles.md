@@ -48,8 +48,7 @@ profiles:
   entry (`workspace: {}`, `repo: {}`) grants only the default read envelope, and
   an empty exact tool body (`backlog_capability_read: {}`) grants nothing.
   Verbs must be admitted by the tool's class (`read`, `bind`, `prepare`, or
-  `admin`, where admin also admits literal `bind`); `'*'` expands only admitted
-  verbs and must match at least one.
+  `admin`); `'*'` expands only admitted verbs and must match at least one.
 - Constraint keys are `allow`, `deny`, `allowValues`, `denyValues`. `allow` and
   `deny` name top-level schema properties; every required arg must be in
   `allow`; unknown arg keys are load errors. `allowValues` and `denyValues` map

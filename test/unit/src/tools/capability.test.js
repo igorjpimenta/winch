@@ -27,22 +27,22 @@ const SNAPSHOT = compileProfilesText(`profiles:
           checkout:
             allowValues:
               force: [false]
-  admin_no_bypass:
+  bind_no_bypass:
     tools:
-      backlog_capability_admin:
+      backlog_capability_bind:
         repo:
-          '*': {}
+          bind: {}
   bypass:
     bypassOwnership: true
     tools:
-      backlog_capability_admin:
+      backlog_capability_bind:
         repo:
-          '*': {}
+          bind: {}
 `).snapshot;
 const WORKER_ACCESS = resolveAccess(SNAPSHOT, "worker");
 const PLANNER_ACCESS = resolveAccess(SNAPSHOT, "planner");
 const CONSTRAINED_ACCESS = resolveAccess(SNAPSHOT, "constrained");
-const ADMIN_NO_BYPASS_ACCESS = resolveAccess(SNAPSHOT, "admin_no_bypass");
+const BIND_NO_BYPASS_ACCESS = resolveAccess(SNAPSHOT, "bind_no_bypass");
 const BYPASS_ACCESS = resolveAccess(SNAPSHOT, "bypass");
 
 let h;
@@ -349,12 +349,13 @@ test("constraint refusal precedes the capability toggle and ownership checks", a
 
 test("ownership bypass only applies when the profile sets bypassOwnership", async () => {
   const { task } = h.seedReadyTask();
+  const remote = h.store.repo.remoteAdd({ remote: `/tmp/winch-bypass-${task.id}` });
   const args = {
-    capability: "repo", verb: "bind", itemId: task.id, args: { remote: `/tmp/winch-bypass-${task.id}` },
+    capability: "repo", verb: "bind", itemId: task.id, args: { remote: remote.id },
   };
-  const noBypass = await h.handle("backlog_capability_admin", args, WORKER, null, ADMIN_NO_BYPASS_ACCESS);
+  const noBypass = await h.handle("backlog_capability_bind", args, WORKER, null, BIND_NO_BYPASS_ACCESS);
   assert.equal(noBypass.details.reason, "not_owned");
-  const bypass = await h.handle("backlog_capability_admin", args, WORKER, null, BYPASS_ACCESS);
+  const bypass = await h.handle("backlog_capability_bind", args, WORKER, null, BYPASS_ACCESS);
   assert.equal(bypass.details.status, "ok");
   assert.equal(JSON.parse(bypass.content[0].text).state, "bound");
 });

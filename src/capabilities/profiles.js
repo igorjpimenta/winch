@@ -211,11 +211,7 @@ function admittedVerbs(capability, toolName) {
   const verbs = CAPABILITIES[capability]?.meta?.verbs ?? {};
   const toolClass = TOOL_CLASS[toolName];
   return Object.entries(verbs)
-    .filter(([verb, meta]) => {
-      if (toolClass === "read") return meta.class === "read";
-      if (toolClass === "admin") return meta.class === "admin" || verb === "bind";
-      return meta.class === toolClass;
-    })
+    .filter(([, meta]) => meta.class === toolClass)
     .map(([verb]) => verb)
     .sort();
 }
@@ -223,10 +219,7 @@ function admittedVerbs(capability, toolName) {
 function isAdmittedVerb(capability, verb, toolName) {
   const meta = CAPABILITIES[capability]?.meta?.verbs?.[verb];
   if (!meta) return false;
-  const toolClass = TOOL_CLASS[toolName];
-  if (toolClass === "read") return meta.class === "read";
-  if (toolClass === "admin") return meta.class === "admin" || verb === "bind";
-  return meta.class === toolClass;
+  return meta.class === TOOL_CLASS[toolName];
 }
 
 function frameError(doc, lineCounter, segments, detail) {

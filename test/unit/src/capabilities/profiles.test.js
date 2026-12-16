@@ -111,7 +111,7 @@ test("compiles the plan's profile shape with wildcard, envelope and precedence r
   const operator = snapshot.profiles.get("operator");
   assert.equal(operator.bypassOwnership, true);
   const admin = operator.tools.get("backlog_capability_admin").capabilities.get("repo");
-  assert.deepEqual([...admin.verbs.keys()].sort(), ["bind", "prune", "remote_add"]);
+  assert.deepEqual([...admin.verbs.keys()].sort(), ["prune", "remote_add"]);
 });
 
 test("extends deep-merges constraint fields and lets the child override one field", () => {

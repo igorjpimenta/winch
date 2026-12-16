@@ -307,7 +307,7 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
 
   const ungrantedVerb = await callTool(base, {
     profileToken: planner, sessionId, name: "backlog_capability_read",
-    args: { capability: "repo", verb: "check", itemId: "x" },
+    args: { name: "repo", verb: "check", itemId: "x" },
   });
   assert.equal(ungrantedVerb.status, 403);
   assert.equal(ungrantedVerb.message.error.code, -32003);
@@ -315,7 +315,7 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
 
   const ungrantedCap = await callTool(base, {
     profileToken: planner, sessionId, name: "backlog_capability_read",
-    args: { capability: "workspace", itemId: "x" },
+    args: { name: "workspace", itemId: "x" },
   });
   assert.equal(ungrantedCap.status, 403);
   assert.equal(ungrantedCap.message.error.code, -32003);
@@ -323,7 +323,7 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
 
   const argKeyNotAllowed = await callTool(base, {
     profileToken: planner, sessionId, name: "backlog_capability_read",
-    args: { capability: "repo", verb: "list", args: { bogus: true } },
+    args: { name: "repo", verb: "list", args: { bogus: true } },
   });
   assert.equal(argKeyNotAllowed.status, 403);
   assert.equal(argKeyNotAllowed.message.error.data.reason, "arg_key_not_allowed");

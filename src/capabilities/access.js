@@ -141,9 +141,7 @@ const VERB_DISPATCH = new Set([
 ]);
 
 function capabilityFromArgs(toolName, args) {
-  const raw = toolName === "backlog_capability_read"
-    ? (args?.name ?? args?.capability)
-    : (args?.capability ?? args?.name);
+  const raw = toolName === "backlog_capability_read" ? args?.name : args?.capability;
   return typeof raw === "string" ? raw.trim() : "";
 }
 
