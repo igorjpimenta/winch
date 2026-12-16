@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { startSidecar } from "../../../../../../plugins/claude/winch/lib/sidecar.js";
-import { lockPathFor } from "../../../../../../plugins/claude/winch/lib/lock.js";
+import { startSidecar } from "../../../../../../../plugins/adapters/claude/winch/lib/sidecar.js";
+import { lockPathFor } from "../../../../../../../plugins/adapters/claude/winch/lib/lock.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

@@ -61,6 +61,14 @@ wake and a resume wake with different dedupe keys, so both spawn a child.
 
 Management endpoints accept `Authorization: Bearer $WINCH_DISPATCH_TOKEN` when
 that variable is set. A non-loopback `--host` refuses to start without it.
+`POST /dispatch/rebind` is the alias remap management endpoint: it moves the
+single current `work_session_external_ids` pointer for a winch session to a
+replacement native session id atomically, in one transaction.
+
+    POST /dispatch/rebind
+    Authorization: Bearer $WINCH_DISPATCH_TOKEN
+    {"sessionId":"WS-…","harness":"claude","agentId":"worker",
+     "externalSessionId":"<new-native-id>","oldExternalSessionId":"<old-native-id>"}
 
 ## Usage ingestion
 
@@ -76,7 +84,12 @@ and writes one `usage_events` row.
 
 `usage` accepts snake_case aliases (`tokens_in`, `tokens_out`, `cache_read`,
 `cost_usd`, `cost`, `tool_calls`). An unknown `sessionKey` returns `404`; an
-empty usage object returns `400`. The row links `item_id` (NOT NULL),
+empty usage object returns `400`. Claude interactive usage comes from the
+in-process mod's finalized-turn events; Claude wakes report the headless JSON
+result (with cumulative resume cost delta-tracked by the wake runner). OpenClaw
+and OpenCode keep their host turn events. `sessionKey` resolves through the
+alias map, so any minted session id — current or historical — resolves to its
+winch session. The row links `item_id` (NOT NULL),
 `session_id`, and the item's live `attempt_id` when one exists. A non-null
 `turnRef` is unique per `(harness, agent_id, external_session_id)`, so retries
 are idempotent and a duplicate returns `{"duplicate":true}`. A session is bound
@@ -88,7 +101,9 @@ the only write path for usage rows.
 
 Every way a session can start converges on the same three points. T1 is
 host-specific: OpenClaw fires on `reply_payload_sending` (one consumed
-`usageState` per run), OpenCode on a final `message.updated`.
+`usageState` per run), OpenCode on a final `session.step.ended` (legacy hosts:
+`message.updated`), Claude on a finalized in-process `turn.complete`
+(interactive) or the headless JSON result (wakes).
 
 ```mermaid
 flowchart TD
@@ -125,6 +140,57 @@ flowchart TD
 
 T2 is shared: `POST /usage` for every row above. T1 is every finalized turn,
 not every model call — the tool-loop aggregate is the row.
+
+## HITL permissions and agent polls
+
+Unresolved tool permissions and agent-initiated polls (`AskUserQuestion`) share
+one `hitl_requests` table and one lifecycle. Every request is ownership-gated:
+a task wake must hold a live `backlog_claim` attempt, and a planner wake must
+hold an accepted `backlog_accept_wake` lease (which binds the caller's work
+session to the admission's item). Before ownership exists, an unresolved
+prompt is denied immediately with a claim/accept instruction and creates no
+pending row; auto-approved calls still run without a row.
+
+Once ownership exists, the request row is `pending` with the exact tool input
+(or `questions` payload), item, attempt or admission lease, session and agent.
+The waiter polls without a TTL while alive, heartbeating the task attempt/item,
+delivery/resume liveness and admission lease so recovery never spawns a
+duplicate child. Allow, deny or answer returns immediately to the same child;
+the task stays `in_progress` and the attempt stays running.
+
+Operator CLI contract:
+
+    winch hitl [--status S]          # -> { "hitl": [...], "permissions": [...], "polls": [...] }
+    winch permission list
+    winch permission allow <id>
+    winch permission deny <id> [--note "reason"] [--interrupt]
+    winch hitl answer <id> --answers-json '{"Question text":"Option label"}' [--response "free text"]
+    winch hitl sweep
+
+- **Allow** returns `{behavior:"allow", updatedInput}` with the exact original
+  input unchanged (no input editing).
+- **Deny** returns `{behavior:"deny", message, interrupt}`; the reason is
+  optional and `interrupt` is `false` unless `--interrupt` is passed.
+- **Poll** `winch hitl answer <id>` accepts pending poll ids only (permission
+  ids are rejected). Answer keys must match question texts and values must
+  match offered option labels where options are given. It returns
+  `allow + updatedInput` with echoed `questions`, `answers`, and optional
+  `response`.
+- **Ownership lost during wait**: if a heartbeat finds the attempt or lease
+  gone, the waiter closes the request as `cancelled` and returns deny with a
+  stop instruction.
+
+A pending permission or poll row whose waiter child exited stays decidable
+(`waiter_lost_at` is set by settle or the stale-waiter sweep). A later equal
+request takes over the pending row; a decision made after waiter loss stays
+`consumed_at IS NULL` and the next equal request consumes it once, recording
+`reused_from`. Carry-over is scoped to item + agent + tool name + canonical
+input JSON — one-shot, never a standing allow or answer.
+
+The Claude plugin's bundled `permission_prompt` MCP tool implements this path
+for wake children (`--permission-mode auto --permission-prompts host
+--permission-prompt-tool mcp__winch__permission_prompt`); its sidecar runs
+`winch hitl sweep` on an interval.
 
 ## Live enqueue
 
@@ -198,7 +264,10 @@ The adapter environment supplies the identity:
 | `WINCH_DISPATCH_TOKEN` | optional management bearer for register/recover/notify; required for a non-loopback bind |
 
 Adapters fail closed when `WINCH_EXECUTOR_ID` or `WINCH_WEBHOOK_BEARER` is
-missing. Plugin config can supply `winchHarness`, `winchConsumerId`, and
+missing. The Claude adapter wraps its receiver in one detached lockfile-guarded
+sidecar per store (`~/.winch/claude-sidecar.lock`), auto-started by the
+plugin's `SessionStart` mod; the sidecar owns `/wake`, registration/recovery,
+headless wake children, settle-on-exit, orphan reaping and `winch hitl sweep`. Plugin config can supply `winchHarness`, `winchConsumerId`, and
 `winchExecutorId`; the environment is the fallback.
 
 The window that bounds running children lives in the webhook server, not the
@@ -347,8 +416,8 @@ delivery lease expires. Resumes share the consumer's wake window, so a restart
 cannot spawn a child for every in_progress item at once.
 
 `resume`: assigned `in_progress` work with `task`, `attemptId`,
-  `sessionId`, `sessionKey`, `leaseEpoch`, `ownerInstance`, and
-  `leaseExpiresAt`. The winning claim records the consumer on the work
+  `sessionId`, `externalSessionId`, `sessionKey`, `leaseEpoch`,
+  `ownerInstance`, and `leaseExpiresAt`. The winning claim records the consumer on the work
   attempt; only that consumer gets its resume. A claim that never named a
   consumer is not fanned out to any of them (fail closed);
 - `start`: already-offered wakes whose `activeConsumerId` is this consumer. Any
@@ -356,10 +425,14 @@ cannot spawn a child for every in_progress item at once.
 - `free`: remaining capacity after active and offered work. The server pump
   performs any expiry, cap trim, or free-slot fill; this endpoint does not.
 
-The harness resumes the same attempt, never re-claims an `in_progress` item.
-Its first action is `backlog_update` with the returned `attemptId` **and
-`leaseEpoch`**; a stale attempt or epoch gets `stale_claim`. Only an expired
-lease returns the item to `ready`, where normal wake and claim apply.
+The harness resumes the same attempt and original native session, never
+re-claims an `in_progress` item. Only an explicit missing-session or
+invalid-resume signal falls back to a fresh session; a fresh id is remapped to
+the same winch session through `work_session_external_ids` and
+`POST /dispatch/rebind` before any winch MCP call or usage post. Its first
+action is `backlog_update` with the returned `attemptId` **and `leaseEpoch`**;
+a stale attempt or epoch gets `stale_claim`. Only an expired lease returns the
+item to `ready`, where normal wake and claim apply.
 
 ## Receiver requirements
 

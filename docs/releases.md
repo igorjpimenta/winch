@@ -11,6 +11,7 @@ publish by hand.
 | `winch-openclaw-<calver>` | `@igorjpimenta/winch-openclaw` | `beta`, or `latest` for a stable |
 | `winch-opencode-<calver>` | `@igorjpimenta/winch-opencode` | `beta`, or `latest` for a stable |
 | `winch-github-<calver>` | `@igorjpimenta/winch-github` | `beta`, or `latest` for a stable |
+| `winch-claude-<calver>` | `@igorjpimenta/winch-claude` | `beta`, or `latest` for a stable |
 
 Tag admission (enforced by the workflow, per package):
 

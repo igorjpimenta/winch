@@ -3,7 +3,7 @@
 // rebind and per-turn usage reporting.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "../../../../../../plugins/claude/winch/hooks/register.js";
+import { register } from "../../../../../../../plugins/adapters/claude/winch/hooks/register.js";
 
 function harness({ envValues = {}, sessionId = "sess-new", options = {}, processResult = null } = {}) {
   const handlers = [];

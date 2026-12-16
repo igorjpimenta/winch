@@ -7,7 +7,7 @@ import {
   dispatchAuthHeaders,
   resolvePluginConfig,
   sidecarEnvOverlay,
-} from "../../../../../../plugins/claude/winch/lib/config.js";
+} from "../../../../../../../plugins/adapters/claude/winch/lib/config.js";
 
 test("config precedence: env overrides plugin userConfig overrides defaults", () => {
   const envCfg = resolvePluginConfig({

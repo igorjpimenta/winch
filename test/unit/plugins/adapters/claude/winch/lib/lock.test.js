@@ -13,7 +13,7 @@ import {
   removeLockIfOwned,
   resolveStateDir,
   writeLockExclusive,
-} from "../../../../../../plugins/claude/winch/lib/lock.js";
+} from "../../../../../../../plugins/adapters/claude/winch/lib/lock.js";
 
 test("state dir defaults to ~/.winch and honors WINCH_CLAUDE_STATE_DIR", () => {
   assert.equal(resolveStateDir({}, "/home/u"), path.join("/home/u", ".winch"));

@@ -7,7 +7,7 @@ import {
   isWinchTool,
   resolveAgent,
   stampToolCallEvent,
-} from "../../../../../../plugins/claude/winch/lib/identity.js";
+} from "../../../../../../../plugins/adapters/claude/winch/lib/identity.js";
 
 test("identity stamp overwrites the whole pair and blanks unknown values", () => {
   const e = {

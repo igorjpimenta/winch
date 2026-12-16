@@ -137,5 +137,5 @@ headless runner parses the JSON result (tokens and cumulative cost delta).
 
 Ships on its own line: `winch-claude-<semver>` tags publish
 `@igorjpimenta/winch-claude` (stable → `latest`, prerelease → `beta`). Bump
-`plugins/claude/winch/package.json` on each release; there is no npm dependency
+`plugins/adapters/claude/winch/package.json` on each release; there is no npm dependency
 on the core server.

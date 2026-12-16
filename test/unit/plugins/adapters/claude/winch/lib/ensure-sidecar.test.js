@@ -1,7 +1,7 @@
 // ensure-sidecar.test.js — SessionStart sidecar ensure: reuse, spawn, failures.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ensureSidecar } from "../../../../../../plugins/claude/winch/lib/ensure-sidecar.js";
+import { ensureSidecar } from "../../../../../../../plugins/adapters/claude/winch/lib/ensure-sidecar.js";
 
 test("ensureSidecar returns resolved config without spawning when disabled or unconfigured", async () => {
   let spawned = 0;

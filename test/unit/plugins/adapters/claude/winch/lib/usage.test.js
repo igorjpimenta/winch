@@ -8,7 +8,7 @@ import {
   usageBody,
   usageFromHeadlessResult,
   usageFromTurnComplete,
-} from "../../../../../../plugins/claude/winch/lib/usage.js";
+} from "../../../../../../../plugins/adapters/claude/winch/lib/usage.js";
 
 test("turn.complete maps finalized turn usage and keys by harness:agent:session", () => {
   const body = usageFromTurnComplete({

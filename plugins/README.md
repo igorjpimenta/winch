@@ -5,7 +5,7 @@ but they are loaded by different sides and have different contracts.
 
 | class | directory | loaded by | packages | docs |
 |---|---|---|---|---|
-| harness adapters | `plugins/adapters/<name>/winch/` | the agent harness (OpenClaw extensions, OpenCode plugin config) | `@igorjpimenta/winch-openclaw`, `@igorjpimenta/winch-opencode` | [Harness adapters](adapters/README.md) |
+| harness adapters | `plugins/adapters/<name>/winch/` | the agent harness (OpenClaw extensions, OpenCode plugin config, Claude Code marketplace) | `@igorjpimenta/winch-claude`, `@igorjpimenta/winch-openclaw`, `@igorjpimenta/winch-opencode` | [Harness adapters](adapters/README.md) |
 | server plugins | `plugins/server/<name>/winch/` | winch from the fixed manifest `~/.winch/plugins.json` | `@igorjpimenta/winch-github` | [Server plugins](server/README.md) |
 
 Harness adapters run inside the agent harness: they stamp caller identity on
@@ -29,7 +29,7 @@ plugins/
   README.md              # this overview
   adapters/
     README.md            # harness-side identity, dispatch and setup
-    <name>/winch/        # OpenClaw, OpenCode packages
+    <name>/winch/        # Claude, OpenClaw, OpenCode packages
   server/
     README.md            # manifest-loaded plugin host contract
     <name>/winch/        # GitHub and future winch plugins

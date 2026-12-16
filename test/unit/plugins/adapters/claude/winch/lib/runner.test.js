@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildHeadlessArgs, buildWakeEnv, createWakeRunner } from "../../../../../../plugins/claude/winch/lib/runner.js";
+import { buildHeadlessArgs, buildWakeEnv, createWakeRunner } from "../../../../../../../plugins/adapters/claude/winch/lib/runner.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
