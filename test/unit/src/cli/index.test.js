@@ -6,6 +6,9 @@ import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import http from "node:http";
 import path from "node:path";
+import { rmSync } from "node:fs";
+import { createStore } from "../../../src/store/index.js";
+import { tempDb } from "../store/_helpers.js";
 
 const root = path.join(import.meta.dirname, "..", "..", "..", "..");
 const execFileAsync = promisify(execFile);
@@ -359,4 +362,105 @@ test("capability provision gives a pre-toggle task its layer", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function seed(dbPath) {
+  const store = createStore({ dbPath });
+  const epic = store.epic.create({ title: "E", status: "in_progress" });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const task = store.task.create({
+    storyId: story.id, title: "T", status: "ready",
+    assigned: "atlas", assigneeHarness: "test",
+  });
+  store.task.claim({ id: task.id, agentId: "atlas", harness: "test", session: "sess-atlas", consumerId: "c1" });
+  const base = {
+    harness: "test", agentId: "atlas", externalSessionId: "sess-atlas", consumerId: "c1",
+  };
+  const perm = store.hitl.open({
+    kind: "permission", ...base, toolUseId: "tu-perm", toolName: "Bash",
+    input: { command: "echo hi" },
+  }).request;
+  const poll = store.hitl.open({
+    kind: "poll", ...base, toolUseId: "tu-poll", toolName: "AskUserQuestion",
+    input: { questions: [{ question: "Pick one", header: "Pick", options: [{ label: "A" }, { label: "B" }] }] },
+  }).request;
+  store.close();
+  return { perm, poll };
+}
+
+test("winch hitl returns typed sections and permission list/allow/deny mutate requests", (t) => {
+  const { dir, dbPath } = tempDb("winch-cli-hitl-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { perm, poll } = seed(dbPath);
+
+  let r = runDb(dbPath, "hitl");
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual(Object.keys(out).sort(), ["hitl", "permissions", "polls"]);
+  assert.equal(out.permissions.length, 1);
+  assert.equal(out.permissions[0].id, perm.id);
+  assert.equal(out.polls.length, 1);
+  assert.equal(out.polls[0].id, poll.id);
+  assert.equal(out.polls[0].kind, "poll");
+
+  r = runDb(dbPath, "permission", "list");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).map((x) => x.id), [perm.id]);
+
+  r = runDb(dbPath, "permission", "allow", perm.id, "--note", "ok");
+  assert.equal(r.status, 0, r.stderr);
+  let body = JSON.parse(r.stdout);
+  assert.equal(body.ok, true);
+  assert.equal(body.request.status, "allowed");
+  assert.equal(body.request.note, "ok");
+  assert.deepEqual(body.request.input, { command: "echo hi" });
+
+  // A second request can be hard-denied.
+  const store = createStore({ dbPath });
+  const second = store.hitl.open({
+    kind: "permission", harness: "test", agentId: "atlas", externalSessionId: "sess-atlas", consumerId: "c1",
+    toolUseId: "tu-perm-2", toolName: "Bash", input: { command: "rm" },
+  }).request;
+  store.close();
+  r = runDb(dbPath, "permission", "deny", second.id, "--note", "stop", "--interrupt");
+  assert.equal(r.status, 0, r.stderr);
+  body = JSON.parse(r.stdout);
+  assert.equal(body.request.status, "denied");
+  assert.equal(body.request.note, "stop");
+  assert.equal(body.request.interrupt, true);
+
+  // Already decided is refused.
+  r = runDb(dbPath, "permission", "allow", second.id);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /already denied/);
+
+  // Permission CLI rejects a poll id; poll answer rejects a permission id.
+  r = runDb(dbPath, "permission", "allow", poll.id);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not a permission request/);
+  r = runDb(dbPath, "hitl", "answer", perm.id, "--answers-json", "{}");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /is not a poll request/);
+});
+
+test("winch hitl answer validates options and records answers/response", (t) => {
+  const { dir, dbPath } = tempDb("winch-cli-hitl-answer-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { poll } = seed(dbPath);
+
+  let r = runDb(dbPath, "hitl", "answer", poll.id, "--answers-json", '{"Pick one":"C"}');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not an offered option/);
+
+  r = runDb(dbPath, "hitl", "answer", poll.id, "--answers-json", '{"Nope":"A"}');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /unknown question/);
+
+  r = runDb(dbPath, "hitl", "answer", poll.id, "--answers-json", '{"Pick one":"A"}', "--response", "looks good");
+  assert.equal(r.status, 0, r.stderr);
+  const body = JSON.parse(r.stdout);
+  assert.equal(body.ok, true);
+  assert.equal(body.request.status, "answered");
+  assert.deepEqual(body.request.answers, { "Pick one": "A" });
+  assert.equal(body.request.response, "looks good");
 });

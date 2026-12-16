@@ -855,13 +855,13 @@ test("POST /usage records usage against the session's item", async () => {
 
   res = await fetch(`${base}/usage`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ sessionKey: sess.session_key }),
+    body: JSON.stringify({ sessionKey: "test:worker:s1" }),
   });
   assert.equal(res.status, 400, "empty usage is refused");
 
   res = await fetch(`${base}/usage`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ sessionKey: sess.session_key, usage: { model: "gpt-4", tokens_in: 10, tokens_out: 5, cost_usd: 0.01 } }),
+    body: JSON.stringify({ sessionKey: "test:worker:s1", usage: { model: "gpt-4", tokens_in: 10, tokens_out: 5, cost_usd: 0.01 } }),
   });
   assert.equal(res.status, 201);
 
@@ -881,7 +881,7 @@ test("POST /usage requires WINCH_DISPATCH_TOKEN when set", async () => {
     const { story } = hierarchy();
     const task = store.task.create({ storyId: story.id, title: "T", status: "backlog" });
     const sess = store.session.ensure({ harness: "test", agentId: "worker", externalSessionId: "s1", itemId: task.id, kind: "claim" });
-    const payload = JSON.stringify({ sessionKey: sess.session_key, usage: { tokensIn: 1 } });
+    const payload = JSON.stringify({ sessionKey: "test:worker:s1", usage: { tokensIn: 1 } });
     let res = await fetch(`${base}/usage`, { method: "POST", headers: { "content-type": "application/json" }, body: payload });
     assert.equal(res.status, 401);
     res = await fetch(`${base}/usage`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer secret" }, body: payload });

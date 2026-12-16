@@ -14,6 +14,11 @@ export function createAcceptWakeTools({ store, logger }) {
       try {
         const result = store.admission.acceptWake({
           id, attemptNo, consumerId, leaseEpoch,
+          session: {
+            harness: identity.harness,
+            agentId: identity.agent,
+            externalSessionId: identity.session,
+          },
           leaseMs: Math.max(cfg.dispatchConsumerTtlMs ?? 90000, cfg.dispatchOfferMs ?? 120000),
         });
         if (result?.error === "not_live") return err(`${id} attempt ${attemptNo} is not live; re-read recover.`, "stale_lease", { admissionId: id, attemptNo });

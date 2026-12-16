@@ -248,19 +248,32 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
       if (body === undefined) return;
       if (body?.type === "settle") {
         const consumerId = typeof body.consumerId === "string" && body.consumerId ? body.consumerId : null;
+        const settledAt = Date.now();
         if (typeof body.admissionId === "string" && body.admissionId) {
           store.delivery.settle({
             admissionId: body.admissionId,
             attemptNo: Number.isInteger(body.attemptNo) ? body.attemptNo : null,
             consumerId,
-            at: Date.now(),
+            at: settledAt,
+          });
+          store.hitl.markWaiterLost({
+            admissionId: body.admissionId,
+            consumerId,
+            at: settledAt,
           });
         } else if (typeof body.itemId === "string" && body.itemId) {
+          const attemptKey = typeof body.attemptId === "string" && body.attemptId ? body.attemptId : null;
           store.resume.settle({
             itemId: body.itemId,
-            attemptKey: typeof body.attemptId === "string" && body.attemptId ? body.attemptId : null,
+            attemptKey,
             consumerId,
-            at: Date.now(),
+            at: settledAt,
+          });
+          store.hitl.markWaiterLost({
+            itemId: body.itemId,
+            attemptId: attemptKey,
+            consumerId,
+            at: settledAt,
           });
         }
       }
@@ -288,6 +301,34 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
       }
       return;
     }
+    if (req.method === "POST" && url.pathname === "/dispatch/rebind") {
+      if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
+      const body = await readJson(req, res);
+      if (body === undefined) return;
+      try {
+        const result = store.session.rebind({
+          sessionId: typeof body.sessionId === "string" ? body.sessionId.trim() : "",
+          harness: typeof body.harness === "string" ? body.harness.trim() : "",
+          agentId: typeof body.agentId === "string" ? body.agentId.trim() : "",
+          externalSessionId: typeof body.externalSessionId === "string" ? body.externalSessionId.trim() : "",
+          oldExternalSessionId: typeof body.oldExternalSessionId === "string" && body.oldExternalSessionId.trim()
+            ? body.oldExternalSessionId.trim()
+            : null,
+          at: Date.now(),
+        });
+        json(res, 200, {
+          ok: true,
+          sessionId: result.sessionId,
+          harness: result.harness,
+          agentId: result.agentId,
+          externalSessionId: result.externalSessionId,
+          isCurrent: result.isCurrent,
+        });
+      } catch (err) {
+        json(res, err?.code === "conflict" ? 409 : err?.code === "not_found" ? 404 : 400, { error: String(err?.message ?? err) });
+      }
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/usage") {
       if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
       const body = await readJson(req, res);
@@ -297,26 +338,24 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
         if (!sessionKey) throw new Error("usage requires sessionKey");
         const usage = normalizeUsage(body.usage);
         if (!usage) throw new Error("usage requires a non-empty usage object");
-        const sess = store.db.prepare(
-          "SELECT id, item_id, harness, agent_id, external_session_id FROM work_sessions WHERE session_key=?"
-        ).get(sessionKey);
+        const sess = store.session.resolveKey(sessionKey);
         if (!sess) { json(res, 404, { error: `no session: ${sessionKey}` }); return; }
         const live = store.db.prepare(
           "SELECT id FROM attempts WHERE item_id=? AND ended_at IS NULL ORDER BY attempt_no DESC LIMIT 1"
-        ).get(sess.item_id);
+        ).get(sess.itemId);
         const turnRef = typeof body.turnRef === "string" && body.turnRef.trim() !== "" ? body.turnRef.trim() : null;
         const id = store.usage.record({
           harness: sess.harness,
-          agent: sess.agent_id,
-          session: sess.external_session_id,
-          itemId: sess.item_id,
-          sessionId: sess.id,
+          agent: sess.agentId,
+          session: sess.externalSessionId,
+          itemId: sess.itemId,
+          sessionId: sess.sessionId,
           attemptId: live?.id ?? null,
           usage,
           source: "api",
           turnRef,
         });
-        json(res, 201, { ok: true, id, itemId: sess.item_id, duplicate: id === null });
+        json(res, 201, { ok: true, id, itemId: sess.itemId, duplicate: id === null });
       } catch (err) {
         json(res, 400, { error: String(err?.message ?? err) });
       }

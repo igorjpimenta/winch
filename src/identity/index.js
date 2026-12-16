@@ -77,7 +77,7 @@ export function declaredFromEnv(env = process.env) {
  * the hook layer owns stamping, not config, and unidentified callers are
  * never given keys.
  */
-export function resolveIdentity({ meta, args, base }) {
+export function resolveIdentity({ meta, args, base, env = null }) {
   const declared = assertDeclaration(base);
   const m = meta?.winch ?? meta ?? null;
   const am = args?._meta?.winch ?? null;
@@ -85,29 +85,36 @@ export function resolveIdentity({ meta, args, base }) {
   const mAgent = usable("agent", m?.agent), mSession = usable("session", m?.session);
   const amAgent = usable("agent", am?.agent), amSession = usable("session", am?.session);
   const aAgent = usable("agent", args?.winch_agent), aSession = usable("session", args?.winch_session);
+  const eAgent = usable("agent", env?.WINCH_AGENT), eSession = usable("session", env?.WINCH_SESSION);
   const mConsumer = usable("consumer", m?.consumer), amConsumer = usable("consumer", am?.consumer);
   const aConsumer = usable("consumer", args?.winch_consumer);
+  const eConsumer = usable("consumer", env?.WINCH_CONSUMER_ID);
   const mInstance = usable("instance", m?.instance), amInstance = usable("instance", am?.instance);
   const aInstance = usable("instance", args?.winch_instance);
-  // Whole pairs only: a meta half never splices with an args half, so no
-  // call can assemble an identity across trust channels.
+  const eInstance = usable("instance", env?.WINCH_EXECUTOR_ID);
+  // Whole pairs only: halves never splice across channels, so no call can
+  // assemble an identity across trust boundaries.
   const pair = (mAgent && mSession)
     ? { agent: mAgent, session: mSession, source: "meta" }
     : (amAgent && amSession)
       ? { agent: amAgent, session: amSession, source: "args-meta" }
       : (aAgent && aSession)
         ? { agent: aAgent, session: aSession, source: "args" }
-        : null;
+        : (eAgent && eSession)
+          ? { agent: eAgent, session: eSession, source: "env" }
+          : null;
   if (!pair) {
-    if ((mAgent || amAgent || aAgent) && (mSession || amSession || aSession)) {
+    const anyAgent = mAgent || amAgent || aAgent || eAgent;
+    const anySession = mSession || amSession || aSession || eSession;
+    if (anyAgent && anySession) {
       throw new Error(
         "winch: refused caller identity (halves in different channels — pairs never splice). " +
-          "Stamp a whole agent+session in one channel: _meta.winch or winch_agent/winch_session args."
+          "Stamp a whole agent+session in one channel: _meta.winch, winch_agent/winch_session args, or trusted env."
       );
     }
     const bad = [];
-    if (!mAgent && !amAgent && !aAgent) bad.push("agent");
-    if (!mSession && !amSession && !aSession) bad.push("session");
+    if (!anyAgent) bad.push("agent");
+    if (!anySession) bad.push("session");
     throw new Error(
       `winch: refused caller identity (unresolved ${bad.join(" and ")}). ` +
         "The calling harness must stamp agent and session on each call — " +
@@ -117,10 +124,12 @@ export function resolveIdentity({ meta, args, base }) {
   }
   const consumer = pair.source === "meta" ? mConsumer
     : pair.source === "args-meta" ? amConsumer
-      : aConsumer;
+      : pair.source === "args" ? aConsumer
+        : eConsumer;
   const instance = pair.source === "meta" ? mInstance
     : pair.source === "args-meta" ? amInstance
-      : aInstance;
+      : pair.source === "args" ? aInstance
+        : eInstance;
   return {
     harness: declared.harness,
     agent: pair.agent,
@@ -137,4 +146,59 @@ export function resolveIdentity({ meta, args, base }) {
 export function identitySessionKey(id) {
   const clean = assertCleanTriple(id, "session key");
   return `${clean.harness}:${clean.agent}:${clean.session}`;
+}
+
+
+// Wake permission prompts can arrive before any stamped channel exists: the
+// bundled stdio permission host resolves identity from the wake spawn env.
+// When the env has no whole WINCH_SESSION pair, fall back to the wake context
+// marker + agent by reading the authoritative alias map; never synthesize a
+// default or accept half a pair from args.
+export function resolveWakeIdentity({ store, base, env = process.env }) {
+  const declared = assertDeclaration(base);
+  const usable = (layer, v) => (isUsableLayer(layer, v) ? String(v).trim() : null);
+  const agent = usable("agent", env?.WINCH_AGENT);
+  if (!agent) return null;
+  const consumer = usable("consumer", env?.WINCH_CONSUMER_ID ?? env?.WINCH_CLAUDE_WAKE_CONSUMER_ID) ?? null;
+  const instance = usable("instance", env?.WINCH_EXECUTOR_ID) ?? null;
+  const harness = declared.harness;
+  const claudeSession = usable("session", env?.CLAUDE_CODE_SESSION_ID);
+  if (claudeSession) {
+    return {
+      harness, agent, session: claudeSession, consumer, instance,
+      source: { harness: "declared", agent: "wake-context", session: "wake-context" },
+    };
+  }
+  const sessionIdEnv = usable("session", env?.WINCH_CLAUDE_WAKE_SESSION_ID);
+  if (sessionIdEnv) {
+    const ws = store.db.prepare(
+      "SELECT * FROM work_sessions WHERE id=? AND harness=? AND agent_id=?"
+    ).get(sessionIdEnv, harness, agent);
+    if (ws) {
+      const current = store.session.current(ws.id);
+      if (current?.external_session_id) {
+        return {
+          harness, agent, session: current.external_session_id, consumer, instance,
+          source: { harness: "declared", agent: "wake-context", session: "wake-context" },
+        };
+      }
+    }
+  }
+  const itemId = usable("item", env?.WINCH_CLAUDE_WAKE_ITEM_ID);
+  if (itemId) {
+    const row = store.db.prepare(`
+      SELECT wse.external_session_id
+        FROM work_session_external_ids wse
+        JOIN work_sessions ws ON ws.id = wse.session_id
+       WHERE ws.item_id=? AND ws.harness=? AND ws.agent_id=? AND wse.is_current=1
+       ORDER BY ws.created_at DESC LIMIT 1
+    `).get(itemId, harness, agent);
+    if (row?.external_session_id) {
+      return {
+        harness, agent, session: row.external_session_id, consumer, instance,
+        source: { harness: "declared", agent: "wake-context", session: "wake-context" },
+      };
+    }
+  }
+  return null;
 }

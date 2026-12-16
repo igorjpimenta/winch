@@ -3,7 +3,8 @@
 // unstamped or reserved agent/session. Nothing defaults anywhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assertDeclaration, declaredFromEnv, resolveIdentity, identitySessionKey } from "../../../../src/identity/index.js";
+import { assertDeclaration, declaredFromEnv, resolveIdentity, resolveWakeIdentity, identitySessionKey } from "../../../../src/identity/index.js";
+import { makeStore, seedHierarchy } from "../store/_helpers.js";
 
 const BASE = { harness: "langgraph" };
 
@@ -202,4 +203,79 @@ test("resolveIdentity: partial args-meta never splices with flat halves", () => 
     () => resolveIdentity({ base: BASE, args: { _meta: { winch: { agent: "unknown", session: "s" } } } }),
     /unresolved agent/
   );
+});
+
+test("resolveIdentity accepts a whole env pair when no stamp channel is present", () => {
+  const id = resolveIdentity({
+    base: BASE,
+    env: { WINCH_AGENT: "atlas", WINCH_SESSION: "ses-env", WINCH_CONSUMER_ID: "claude:host", WINCH_EXECUTOR_ID: "exec-1" },
+  });
+  assert.equal(id.agent, "atlas");
+  assert.equal(id.session, "ses-env");
+  assert.equal(id.consumer, "claude:host");
+  assert.equal(id.instance, "exec-1");
+  assert.deepEqual(id.source, { harness: "declared", agent: "env", session: "env" });
+  assert.throws(
+    () => resolveIdentity({ base: BASE, env: { WINCH_AGENT: "atlas" } }),
+    /unresolved session/,
+  );
+  assert.throws(
+    () => resolveIdentity({
+      base: BASE,
+      args: { winch_agent: "atlas" },
+      env: { WINCH_SESSION: "ses-env" },
+    }),
+    /pairs never splice/,
+  );
+});
+
+test("resolveWakeIdentity: wake context resolves agent + current alias from the map", (t) => {
+  const store = makeStore(t);
+  const { task } = seedHierarchy(store);
+  const ws = store.session.ensure({
+    harness: "claude", agentId: "atlas", externalSessionId: "claude-old", itemId: task.id,
+  });
+  const fromEnv = resolveWakeIdentity({
+    store,
+    base: { harness: "claude" },
+    env: { WINCH_AGENT: "atlas", CLAUDE_CODE_SESSION_ID: "claude-live" },
+  });
+  assert.equal(fromEnv.agent, "atlas");
+  assert.equal(fromEnv.session, "claude-live");
+  assert.equal(fromEnv.consumer, null);
+
+  const fromSession = resolveWakeIdentity({
+    store,
+    base: { harness: "claude" },
+    env: {
+      WINCH_AGENT: "atlas",
+      WINCH_CLAUDE_WAKE_SESSION_ID: ws.id,
+      WINCH_CONSUMER_ID: "claude:host",
+    },
+  });
+  assert.equal(fromSession.session, "claude-old");
+  assert.equal(fromSession.consumer, "claude:host");
+
+  store.session.rebind({
+    sessionId: ws.id, harness: "claude", agentId: "atlas",
+    externalSessionId: "claude-new", oldExternalSessionId: "claude-old",
+  });
+  const rebound = resolveWakeIdentity({
+    store,
+    base: { harness: "claude" },
+    env: { WINCH_AGENT: "atlas", WINCH_CLAUDE_WAKE_SESSION_ID: ws.id },
+  });
+  assert.equal(rebound.session, "claude-new");
+
+  const fromItem = resolveWakeIdentity({
+    store,
+    base: { harness: "claude" },
+    env: { WINCH_AGENT: "atlas", WINCH_CLAUDE_WAKE_ITEM_ID: task.id },
+  });
+  assert.equal(fromItem.session, "claude-new");
+
+  assert.equal(resolveWakeIdentity({ store, base: { harness: "claude" }, env: {} }), null);
+  assert.equal(resolveWakeIdentity({
+    store, base: { harness: "claude" }, env: { WINCH_AGENT: "unknown", CLAUDE_CODE_SESSION_ID: "x" },
+  }), null);
 });

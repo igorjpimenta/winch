@@ -11,8 +11,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import * as z from "zod/v4-mini";
 import { createToolHandlers } from "../tools/index.js";
+import { createPermissionPromptHandler, PERMISSION_PROMPT_DEF } from "../tools/permission-prompt.js";
 import { toMcpResult } from "../tools/shared.js";
-import { resolveIdentity, identitySessionKey, assertDeclaration } from "../identity/index.js";
+import { resolveIdentity, resolveWakeIdentity, identitySessionKey, assertDeclaration } from "../identity/index.js";
 import { VERSION } from "../version.js";
 
 // JSON Schema → zod raw shape for the subset the tool defs use (string,
@@ -80,6 +81,7 @@ export async function startMcpServer({ store, base, logger }) {
   // happens at the boundary, never as poison downstream.
   const declared = assertDeclaration(base);
   const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
+  const permissionPrompt = createPermissionPromptHandler({ store, logger });
   const server = new McpServer({ name: "winch", version: VERSION });
 
   for (const def of TOOL_DEFS) {
@@ -100,6 +102,38 @@ export async function startMcpServer({ store, base, logger }) {
       }
     );
   }
+
+  server.registerTool(
+    PERMISSION_PROMPT_DEF.name,
+    {
+      description: PERMISSION_PROMPT_DEF.description,
+      inputSchema: z.object({
+        tool_name: z.optional(z.string()),
+        input: z.optional(z.unknown()),
+        tool_use_id: z.optional(z.string()),
+        winch_agent: z.optional(z.string()),
+        winch_session: z.optional(z.string()),
+        winch_consumer: z.optional(z.string()),
+        winch_instance: z.optional(z.string()),
+      }),
+    },
+    async (args, extra) => {
+      try {
+        let identity;
+        try {
+          identity = resolveIdentity({ meta: extra?._meta, args, base: declared, env: process.env });
+        } catch (err) {
+          identity = resolveWakeIdentity({ store, base: declared, env: process.env });
+          if (!identity) throw err;
+        }
+        logger?.info?.(`winch: permission_prompt from ${identitySessionKey(identity)}`);
+        const res = await permissionPrompt.handle(args, identity, extra?._meta);
+        return res;
+      } catch (err) {
+        return toolErrorResult(err);
+      }
+    }
+  );
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
