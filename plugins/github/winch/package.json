@@ -1,0 +1,40 @@
+{
+  "name": "@igorjpimenta/winch-github",
+  "version": "2026.12.16-beta.1",
+  "description": "GitHub plugin for winch: token-authenticated push, idempotent PR open with HITL review, and background PR sync for github.com repositories.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/igorjpimenta/winch.git",
+    "directory": "plugins/github/winch"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "core.js",
+    "migrations.js",
+    "tokens.js",
+    "oauth.js",
+    "cli.js",
+    "repo-extension.js",
+    "git-push.js",
+    "pr.js",
+    "sync.js",
+    "poll.js",
+    "README.md"
+  ],
+  "main": "index.js",
+  "dependencies": {
+    "@igorjpimenta/winch": "2026.12.16-beta.1"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

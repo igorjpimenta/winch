@@ -1,0 +1,203 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { actions, githubRepoRead, verbs } from "../repo-extension.js";
+import { HOST, parseTokenKey, writeTokenRow } from "../tokens.js";
+import {
+  TOKEN_KEY,
+  bindGithubTask,
+  makePluginStore,
+  samplePr,
+  seedTask,
+  tempDir,
+  withEnv,
+} from "./_helpers.js";
+
+function connectedStore(t, store) {
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  writeTokenRow(store, { token: "gho_connected_token", accountLogin: "acme", keyInfo });
+}
+
+test("verbs declare prepare class, network true and bounded args", () => {
+  assert.deepEqual(Object.keys(verbs).sort(), ["pr_open", "push", "sync"]);
+  for (const [name, verb] of Object.entries(verbs)) {
+    assert.equal(verb.class, "prepare", name);
+    assert.equal(verb.network, true, name);
+    assert.equal(verb.args.additionalProperties, false, name);
+  }
+  assert.deepEqual(Object.keys(verbs.pr_open.args.properties).sort(), ["base", "body", "title"]);
+});
+
+test("github read is local-only and reports disconnected states", async (t) => {
+  const { store } = await makePluginStore(t);
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: undefined });
+  const missingKey = githubRepoRead({ store, itemId: "ITM-none" });
+  assert.deepEqual(missingKey, {
+    github: {
+      connected: false,
+      host: null,
+      owner: null,
+      repo: null,
+      pr: null,
+      lastSyncedAt: null,
+      disabled: true,
+      reason: "token_key_missing",
+    },
+  });
+
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const noRepo = githubRepoRead({ store, itemId: "ITM-none" });
+  assert.equal(noRepo.github.disabled, false);
+  assert.equal(noRepo.github.connected, false);
+  assert.equal(noRepo.github.key, undefined);
+  assert.equal(noRepo.github.host, null);
+});
+
+test("github read joins bound repo, latest PR and cursor without writing", async (t) => {
+  const { store } = await makePluginStore(t);
+  connectedStore(t, store);
+  const { task } = seedTask(store);
+  bindGithubTask(store, task);
+
+  assert.equal(githubRepoRead({ store, itemId: task.id }).github.connected, true);
+  assert.equal(githubRepoRead({ store, itemId: task.id }).github.pr, null);
+
+  store.db.prepare(`
+    INSERT INTO github_pull_requests(
+      host, owner, repo, number, url, state, title, head, base,
+      epic_id, task_id, updated_at, merged_at, closed_at, last_seen_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(HOST, "acme", "site", 42, "https://github.com/acme/site/pull/42", "OPEN",
+    "Task", "winch/x", "main", task.epic_id, task.id, 1000, null, null, 1000, 500);
+  store.db.prepare(
+    "INSERT INTO github_sync_cursors(host, owner, repo, cursor_updated_at, last_synced_at, last_error, backoff_until) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).run(HOST, "acme", "site", 900, 1100, null, null);
+
+  const before = store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n;
+  const read = githubRepoRead({ store, itemId: task.id });
+  assert.deepEqual(read.github, {
+    connected: true,
+    host: "github.com",
+    owner: "acme",
+    repo: "site",
+    pr: {
+      number: 42,
+      url: "https://github.com/acme/site/pull/42",
+      state: "OPEN",
+      head: "winch/x",
+      base: "main",
+      updatedAt: 1000,
+    },
+    lastSyncedAt: 1100,
+    disabled: false,
+    reason: null,
+  });
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, before);
+});
+
+test("github verbs refuse disabled and unauthenticated credentials before any repo lookup", async (t) => {
+  const { store } = await makePluginStore(t);
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: "short" });
+  for (const name of ["push", "pr_open", "sync"]) {
+    await assert.rejects(
+      () => actions[name]({ store, itemId: "missing", args: {} }),
+      (err) => err.code === "plugin_disabled" && /plugin disabled: token_key_invalid/.test(err.message),
+    );
+  }
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  for (const name of ["push", "pr_open", "sync"]) {
+    await assert.rejects(
+      () => actions[name]({ store, itemId: "missing", args: {} }),
+      (err) => err.code === "unauthenticated" && /unauthenticated — run winch plugins github login/.test(err.message),
+    );
+  }
+});
+
+test("push, pr_open and sync validate repo binding, host and ready worktree", async (t) => {
+  const { store } = await makePluginStore(t);
+  connectedStore(t, store);
+  const { task } = seedTask(store);
+  await assert.rejects(() => actions.sync({ store, itemId: "ITM-missing" }), /not found/);
+  await assert.rejects(() => actions.sync({ store, itemId: task.id }), /no bound repository/);
+  await assert.rejects(() => actions.push({ store, itemId: task.id }), /no bound repository/);
+  await assert.rejects(() => actions.pr_open({ store, itemId: task.id, args: {} }), /no bound repository/);
+
+  store.repo.bind({ itemId: task.id, remote: "https://gitlab.com/acme/site.git", base: "main" });
+  await assert.rejects(() => actions.sync({ store, itemId: task.id }), /only github.com is supported/);
+  await assert.rejects(() => actions.push({ store, itemId: task.id }), /only github.com is supported/);
+  await assert.rejects(() => actions.pr_open({ store, itemId: task.id, args: {} }), /only github.com is supported/);
+});
+
+test("sync requires bound github repo and forwards to syncRepo", async (t) => {
+  const { store } = await makePluginStore(t);
+  connectedStore(t, store);
+  const { task } = seedTask(store);
+  bindGithubTask(store, task);
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  let calledUrl = null;
+  globalThis.fetch = async (url) => {
+    calledUrl = String(url);
+    return {
+      ok: true, status: 200,
+      headers: new Map(),
+      async text() { return JSON.stringify([]); },
+    };
+  };
+  const result = await actions.sync({ store, itemId: task.id });
+  assert.match(calledUrl, /^https:\/\/api\.github\.com\/repos\/acme\/site\/pulls\?state=closed/);
+  assert.equal(result.itemId, task.id);
+  assert.equal(result.owner, "acme");
+  assert.equal(result.repo, "site");
+  assert.equal(result.scanned, 0);
+});
+
+test("push action runs git with token only in child env and marks PR row", async (t) => {
+  const { store } = await makePluginStore(t);
+  connectedStore(t, store);
+  const { task } = seedTask(store);
+  const row = bindGithubTask(store, task);
+  // Seed a PR row for the branch so the action's update statement is exercised.
+  store.db.prepare(`
+    INSERT INTO github_pull_requests(
+      host, owner, repo, number, url, state, title, head, base,
+      epic_id, task_id, updated_at, merged_at, closed_at, last_seen_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(HOST, "acme", "site", 7, "https://github.com/acme/site/pull/7", "OPEN",
+    "Task", row.branch, "main", task.epic_id, task.id, 1, null, null, 1, 1);
+
+  const bin = tempDir(t, "winch-gh-bin-");
+  const logPath = path.join(bin, "git.log");
+  const sha = "abcdef0123456789abcdef0123456789abcdef01";
+  const script = `#!/bin/sh
+printf '%s\\n' "$*" >> "${logPath}"
+if [ "$3" = "rev-parse" ]; then printf '%s\\n' "${sha}"; fi
+exit 0
+`;
+  const gitPath = path.join(bin, "git");
+  writeFileSync(gitPath, script);
+  chmodSync(gitPath, 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  t.after(() => { process.env.PATH = oldPath; });
+
+  const result = await actions.push({ store, itemId: task.id });
+  assert.equal(result.pushed, true);
+  assert.equal(result.headSha, sha);
+  assert.equal(result.branch, row.branch);
+  const log = readFileSync(logPath, "utf8");
+  assert.match(log, /push https:\/\/github\.com\/acme\/site\.git HEAD:refs\/heads\/winch\//);
+  assert.equal(log.includes("gho_connected_token"), false);
+  const pr = store.db.prepare("SELECT * FROM github_pull_requests WHERE number=7").get();
+  assert.ok(pr.updated_at > 1);
+  assert.equal(pr.head, row.branch);
+});
+
+test("repo read stays usable when repo checkouts are absent or table missing", async (t) => {
+  const { store } = await makePluginStore(t);
+  connectedStore(t, store);
+  assert.equal(githubRepoRead({ store, itemId: "x" }).github.connected, false);
+  assert.equal(githubRepoRead({ store, itemId: "x" }).github.disabled, false);
+});

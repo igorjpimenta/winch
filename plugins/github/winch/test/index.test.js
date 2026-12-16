@@ -1,0 +1,169 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import plugin, { diagnose, version } from "../index.js";
+import { VERSION } from "../../../../src/index.js";
+import { PLUGIN_VERSION, migrations } from "../migrations.js";
+import { acquireLease, readSyncLease } from "../poll.js";
+import { HOST, parseTokenKey, writeTokenRow } from "../tokens.js";
+import {
+  TOKEN_KEY,
+  makePluginStore,
+  response,
+  tempDir,
+  withEnv,
+} from "./_helpers.js";
+
+function memoryWriter() {
+  const chunks = [];
+  return { write(t) { chunks.push(String(t)); }, toString() { return chunks.join(""); } };
+}
+
+test("plugin metadata pins the literal version to migrations and core", () => {
+  assert.equal(version, "2026.12.16-beta.1");
+  assert.equal(version, PLUGIN_VERSION);
+  assert.equal(plugin.name, "github");
+  assert.equal(plugin.version, version);
+  assert.equal(typeof plugin.register, "function");
+  assert.equal(typeof plugin.diagnose, "function");
+  assert.equal(VERSION, PLUGIN_VERSION);
+  assert.deepEqual(migrations.map((m) => m.id), ["001_github_tokens", "002_github_pull_requests", "003_github_sync"]);
+});
+
+test("makePluginStore applies plugin migrations once and records them in plugin_migrations", async (t) => {
+  const { store } = await makePluginStore(t);
+  const tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((r) => r.name);
+  for (const table of ["github_tokens", "github_pull_requests", "github_sync_cursors", "github_poll_leases"]) {
+    assert.ok(tables.includes(table), table);
+  }
+  const rows = store.db.prepare("SELECT migration_id, checksum FROM plugin_migrations WHERE plugin='github' ORDER BY migration_id").all();
+  assert.deepEqual(rows.map((r) => r.migration_id), migrations.map((m) => m.id));
+  assert.ok(rows.every((r) => /^[0-9a-f]{64}$/.test(r.checksum)));
+});
+
+test("register wires migrations, repo extension, github command and sync task", async (t) => {
+  const { store } = await makePluginStore(t);
+  withEnv(t, { WINCH_GITHUB_POLL_MS: "60000", WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const calls = { migrations: null, extension: null, commandNs: null, command: null, taskName: null, task: null };
+  const api = {
+    coreVersion: VERSION,
+    pluginInfo: { name: "github", version, installedVersion: version, packageName: "@igorjpimenta/winch-github" },
+    registerMigrations(value) { calls.migrations = value; },
+    extendCapability(name, extension) { calls.extension = { name, extension }; },
+    registerCommands(ns, fn) { calls.commandNs = ns; calls.command = fn; },
+    registerServerTask(name, fn) { calls.taskName = name; calls.task = fn; },
+  };
+  plugin.register(api);
+  assert.equal(calls.migrations, migrations);
+  assert.equal(calls.extension.name, "repo");
+  assert.deepEqual(Object.keys(calls.extension.extension.verbs), ["push", "pr_open", "sync"]);
+  assert.equal(typeof calls.extension.extension.actions.pr_open, "function");
+  assert.equal(typeof calls.extension.extension.read, "function");
+  assert.equal(calls.commandNs, "github");
+  assert.equal(calls.taskName, "github.sync");
+
+  const stdout = memoryWriter();
+  const stderr = memoryWriter();
+  const code = await calls.command(["status"], {
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    openStore: () => ({ ...store, close() {} }),
+    stdout,
+    stderr,
+  });
+  assert.equal(code, 0, stderr.toString());
+  const data = JSON.parse(stdout.toString());
+  assert.equal(data.plugin.coreVersion, VERSION);
+  assert.equal(data.plugin.version, version);
+  assert.equal(data.plugin.packageName, "@igorjpimenta/winch-github");
+
+  acquireLease({ store, owner: "other", ttlMs: 60_000, at: Date.now() });
+  withEnv(t, { WINCH_GITHUB_POLL_MS: "10", WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const handle = calls.task({ store, logger: null, signal: undefined });
+  assert.equal(handle.active, true);
+  assert.equal(readSyncLease(store).owner, "other");
+  await handle.stop();
+  assert.equal(readSyncLease(store).owner, "other");
+});
+
+test("register refuses mismatched core, missing API and invalid poll configuration", async (t) => {
+  assert.throws(() => plugin.register(null), /registration API is missing coreVersion/);
+  assert.throws(() => plugin.register({}), /registration API is missing coreVersion/);
+  assert.throws(
+    () => plugin.register({ coreVersion: "1999.01.01", pluginInfo: {} }),
+    /imported core is .*align the core and plugin versions/,
+  );
+  withEnv(t, { WINCH_GITHUB_POLL_MS: "-3" });
+  const api = {
+    coreVersion: VERSION,
+    registerMigrations() {}, extendCapability() {}, registerCommands() {}, registerServerTask() {},
+  };
+  assert.throws(() => plugin.register(api), /WINCH_GITHUB_POLL_MS/);
+});
+
+test("diagnose evaluates token/key state from a read-only database", async (t) => {
+  const { store, dbPath } = await makePluginStore(t);
+  assert.deepEqual(await diagnose({ env: {}, dbPath }), {
+    disabled: true, reason: "token_key_missing", connected: false,
+  });
+  assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath }), {
+    disabled: false, reason: null, connected: false,
+  });
+
+  const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const token = "gho_diagnose_token";
+  writeTokenRow(store, { token, accountLogin: "octocat", keyInfo });
+  assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath }), {
+    disabled: false, reason: null, connected: true,
+  });
+  const otherKey = "22".repeat(32);
+  assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: otherKey }, dbPath }), {
+    disabled: true, reason: "token_undecryptable", connected: false,
+  });
+  store.db.prepare("UPDATE github_tokens SET token_ciphertext=? WHERE host=?").run("AAAA", HOST);
+  assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath }), {
+    disabled: true, reason: "token_undecryptable", connected: false,
+  });
+  writeTokenRow(store, { token, accountLogin: "octocat", keyInfo });
+  store.db.prepare("UPDATE github_tokens SET invalidated_at=?, invalidated_reason=? WHERE host=?").run(1234, "token_rejected", HOST);
+  assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath }), {
+    disabled: true, reason: "token_rejected", connected: false,
+  });
+  assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath: path.join(tempDir(t), "missing.sqlite") }), {
+    disabled: false, reason: null, connected: false,
+  });
+});
+
+test("diagnose tolerates a corrupt database file and missing github_tokens table", async (t) => {
+  const dir = tempDir(t);
+  const corrupt = path.join(dir, "corrupt.sqlite");
+  writeFileSync(corrupt, "not a sqlite database");
+  assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath: corrupt }), {
+    disabled: false, reason: null, connected: false,
+  });
+  const empty = path.join(dir, "empty.sqlite");
+  const { createStore } = await import("../../../../src/store/index.js");
+  const store = createStore({ dbPath: empty });
+  assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath: empty }), {
+    disabled: false, reason: null, connected: false,
+  });
+  store.close();
+});
+
+test("core doctor reports disabled credential state informationally without failing version checks", async (t) => {
+  const { home, dbPath } = await makePluginStore(t);
+  const { runDoctor } = await import("../../../../src/plugins/doctor.js");
+  const plain = await runDoctor({ home, dbPath, env: {}, coreVersion: VERSION });
+  assert.equal(plain.ok, true, JSON.stringify(plain));
+  const cred = plain.checks.find((c) => c.kind === "credential");
+  assert.equal(cred.status, "disabled");
+  assert.equal(cred.disabled, true);
+  assert.equal(cred.reason, "token_key_missing");
+  assert.equal(cred.ok, true);
+  assert.equal(plain.checks.find((c) => c.kind === "plugin").status, "ok");
+
+  const fixed = await runDoctor({ home, dbPath, env: {}, coreVersion: VERSION, fix: true });
+  assert.equal(fixed.ok, true);
+  assert.deepEqual(fixed.fixed, []);
+  assert.deepEqual(fixed.unresolved, []);
+});
