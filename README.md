@@ -19,6 +19,7 @@ contract itself is the only integration surface.
 - **Human gates** - block/resume with gate types; one resume per gate, actor-checked.
 - **Human-gated artifacts** - attaching a `pr`/`release`/`design` artifact spawns a review child for the reserved `human` pair and parks the parent until it resolves.
 - **Content-addressed evidence** - artifacts recorded on close, carried into downstream handoffs.
+- **Operator console** - `winch-tui` (OpenTUI + SolidJS) over the token-gated `/operator/*` REST + SSE surface: queues, backlog, dispatch, activity, events, and guarded actions.
 
 It is local-first and harness-neutral: OpenCode, OpenClaw and future harnesses
 are adapters, not the product. A work order is self-contained - no external
@@ -178,6 +179,31 @@ same pair returns the same child; a new `visitSeq` starts a new round. The
 parent waits on every child, and `current_child_key` records the last child
 offered. `backlog_append` wakes the epic creator, not the task assignee.
 
+## Operator console
+
+`@igorjpimenta/winch-tui` is a separate terminal console in
+`packages/winch-tui` (OpenTUI + SolidJS). It talks only to operator REST + SSE
+routes on the winch HTTP daemon, authenticated by a dedicated
+`WINCH_OPERATOR_TOKEN` plus per-run agent/session identity headers.
+
+```sh
+export WINCH_BEARER="$(openssl rand -hex 32)"
+export WINCH_OPERATOR_TOKEN="$(openssl rand -hex 32)"
+winch serve --mcp http --port 38292
+
+cd packages/winch-tui && bun install && bun run build
+WINCH_OPERATOR_TOKEN="$WINCH_OPERATOR_TOKEN" \
+  ./packages/winch-tui/bin/winch-tui.js --url http://127.0.0.1:38292
+```
+
+The daemon still requires `WINCH_BEARER` to start; `/mcp` never accepts the
+operator token and `/operator/*` never accepts `WINCH_BEARER`. Operator actions
+(Resolve HITL, resume gate, task assign/unassign, webhook test/revoke,
+merge-detect, release-epic) are audited in `operator-audit.jsonl` beside the
+store DB. Views: Queues (home), Backlog, Dispatch, Activity, Events. Runtime
+requires Bun ≥1.3.14 or Node ≥26.4; TUI v1 is local-only. Setup, routes,
+action contracts, SSE and keybindings: [Operator TUI](docs/operator-tui.md).
+
 ## Harnesses
 
 An adapter attaches to an existing order; it never creates work.
@@ -329,6 +355,7 @@ Claim leases, attempt caps, and gate rules: [lifecycle](docs/lifecycle.md).
 | Goal | Start here |
 | --- | --- |
 | Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
+| Run the operator console and operator API | [Operator TUI](docs/operator-tui.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
@@ -473,6 +500,8 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
+| Operator bearer (`/operator/*`) | `WINCH_OPERATOR_TOKEN` | unset (operator routes disabled) |
+| Operator audit log | `WINCH_OPERATOR_AUDIT_LOG` | `operator-audit.jsonl` beside `WINCH_DB` |
 | Scan limits (tick / candidates / blocked list) | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps (progress / result / reason / artifact) | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
