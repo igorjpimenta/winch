@@ -1,0 +1,145 @@
+import {
+  defaultProfilesPath,
+  isPlainObject,
+  deepClone,
+  deepMerge,
+} from "./common.js";
+import { parseYaml, frameError } from "./yaml.js";
+import { compileProfileTools } from "./tools.js";
+
+function validateRootShape(value, doc, lineCounter) {
+  if (!isPlainObject(value)) throw frameError(doc, lineCounter, [], "root must be a map with a profiles key");
+  for (const key of Object.keys(value)) {
+    if (key !== "profiles") throw frameError(doc, lineCounter, [key], `unknown root key "${key}" (only "profiles" is allowed)`);
+  }
+  if (!Object.hasOwn(value, "profiles")) {
+    throw frameError(doc, lineCounter, ["profiles"], "missing profiles map");
+  }
+  if (!isPlainObject(value.profiles)) {
+    throw frameError(doc, lineCounter, ["profiles"], "profiles must be a map of profile name to profile");
+  }
+  const names = Object.keys(value.profiles);
+  if (names.length === 0) {
+    throw frameError(doc, lineCounter, ["profiles"], "profiles map must not be empty");
+  }
+  for (const name of names) {
+    if (!name) throw frameError(doc, lineCounter, ["profiles", name], "profile name must be non-empty");
+    const profile = value.profiles[name];
+    const pPath = ["profiles", name];
+    if (!isPlainObject(profile)) {
+      throw frameError(doc, lineCounter, pPath, "profile must be a map");
+    }
+    for (const key of Object.keys(profile)) {
+      if (!["extends", "bypassOwnership", "tools"].includes(key)) {
+        throw frameError(
+          doc,
+          lineCounter,
+          [...pPath, key],
+          `unknown profile key "${key}" (allowed: extends, bypassOwnership, tools)`,
+        );
+      }
+    }
+    if (profile.extends !== undefined) {
+      if (typeof profile.extends !== "string" || !profile.extends.trim()) {
+        throw frameError(doc, lineCounter, [...pPath, "extends"], "extends must be a non-empty profile name");
+      }
+      if (profile.extends === name) {
+        throw frameError(doc, lineCounter, [...pPath, "extends"], `profile "${name}" cannot extend itself`);
+      }
+    }
+    if (profile.bypassOwnership !== undefined && typeof profile.bypassOwnership !== "boolean") {
+      throw frameError(doc, lineCounter, [...pPath, "bypassOwnership"], "bypassOwnership must be a boolean");
+    }
+    if (profile.tools !== undefined && !isPlainObject(profile.tools)) {
+      throw frameError(doc, lineCounter, [...pPath, "tools"], "tools must be a map of tool name to body");
+    }
+    if (profile.extends === undefined && profile.tools === undefined) {
+      throw frameError(doc, lineCounter, [...pPath, "tools"], "tools is required when extends is absent");
+    }
+  }
+}
+
+function resolveProfiles(rawProfiles, doc, lineCounter) {
+  const memo = new Map();
+  const resolving = new Set();
+  function resolve(name, stack) {
+    if (memo.has(name)) return memo.get(name);
+    if (resolving.has(name)) {
+      const cycle = [...stack, name].join(" -> ");
+      throw frameError(
+        doc,
+        lineCounter,
+        ["profiles", name, "extends"],
+        `extends cycle: ${cycle}`,
+      );
+    }
+    const raw = rawProfiles[name];
+    resolving.add(name);
+    let base = null;
+    if (raw.extends !== undefined) {
+      if (!Object.hasOwn(rawProfiles, raw.extends)) {
+        throw frameError(
+          doc,
+          lineCounter,
+          ["profiles", name, "extends"],
+          `extends unknown profile "${raw.extends}"`,
+        );
+      }
+      base = resolve(raw.extends, [...stack, name]);
+    }
+    resolving.delete(name);
+    const bypassOwnership =
+      raw.bypassOwnership !== undefined
+        ? raw.bypassOwnership
+        : (base?.bypassOwnership ?? false);
+    let tools;
+    if (raw.extends !== undefined) {
+      const baseTools = base?.tools ?? {};
+      const childTools = raw.tools ?? {};
+      tools = deepMerge(baseTools, childTools);
+    } else {
+      tools = deepClone(raw.tools ?? {});
+    }
+    const effective = { bypassOwnership, tools };
+    memo.set(name, effective);
+    return effective;
+  }
+  const out = new Map();
+  for (const name of Object.keys(rawProfiles)) out.set(name, resolve(name, []));
+  return out;
+}
+
+/**
+ * Compile YAML text into a profile snapshot. Pure: no file writes.
+ * Throws ProfileError with keyPath/line/column on invalid input.
+ */
+export function compileProfilesText(text, { filePath = defaultProfilesPath() } = {}) {
+  const { doc, lineCounter, value } = parseYaml(text, filePath);
+  validateRootShape(value, doc, lineCounter);
+  const effective = resolveProfiles(value.profiles, doc, lineCounter);
+  const warnings = [];
+  const profiles = new Map();
+  for (const [name, profile] of effective) {
+    const tools = compileProfileTools(name, profile.tools, doc, lineCounter, warnings);
+    profiles.set(name, {
+      name,
+      bypassOwnership: Boolean(profile.bypassOwnership),
+      tools,
+      toolCount: tools.size,
+    });
+  }
+  const names = [...profiles.keys()].sort();
+  const toolCount = [...profiles.values()].reduce((sum, p) => sum + p.toolCount, 0);
+  return {
+    snapshot: {
+      filePath,
+      profiles,
+      profileNames: names,
+      toolCount,
+    },
+    warnings,
+  };
+}
+
+export const parseProfiles = compileProfilesText;
+export const compileProfiles = compileProfilesText;

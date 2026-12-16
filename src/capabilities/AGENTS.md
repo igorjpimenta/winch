@@ -14,7 +14,8 @@ This file is the build procedure and the invariants behind it.
 | `src/capabilities/<name>/actions.js` | one `actions[verb]` handler per `meta.verbs` entry |
 | `src/capabilities/<name>/README.md` | the page, in the nine sections below |
 | `src/capabilities/index.js` | `CAPABILITIES`, the registry, the generic reads |
-| `src/capabilities/profiles.js` | fixed YAML profiles: strict compile, extends, wildcards, deny-wins warnings, last-good/rejected lifecycle, watcher |
+| `src/capabilities/profiles.js` | public surface for fixed YAML profiles |
+| `src/capabilities/profiles/` | profile implementation: `common.js` paths/errors/values, `yaml.js` parsing and diagnostics, `constraints.js` arg constraints, `tools.js` tool/verb grant compilation, `compile.js` root/extends/compile orchestration, `lifecycle.js` last-good/rejected lifecycle and watcher |
 | `src/capabilities/access.js` | per-request single-profile scope, visibility and constraint checks |
 | `src/store/capabilities.js` | toggles, settings, `provision` |
 | `src/store/items.js` | the creation hook, inside the item's transaction |
