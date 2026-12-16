@@ -331,7 +331,7 @@ by winch, at a path derived from the item id. Rows live in `workspaces`
 receiver reads the path with `backlog_capability_read` or
 `GET /capabilities/workspace`. Switching the capability off drains live layers
 without deleting them, and the next dispatch sweep drops a closed task's row and
-directory. [Capabilities](docs/capabilities.md).
+directory. [Capabilities](docs/capabilities/README.md).
 
 ## Documentation
 
@@ -340,8 +340,8 @@ directory. [Capabilities](docs/capabilities.md).
 | Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
-| Capability registry, layers, capability read | [Capabilities](docs/capabilities.md) |
-| MCP profiles, profile tokens and HTTP tool scoping | [Profiles and tokens](docs/profiles.md) |
+| Capability registry, layers, capability read | [Capabilities](docs/capabilities/README.md) |
+| MCP profiles, profile tokens and HTTP tool scoping | [Profiles and tokens](docs/profiles/README.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 
@@ -393,7 +393,7 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
   with `winch mcp token add --profile <name>`; tokens are stored hashed in
   SQLite, carry exactly one profile, and revoke immediately. Denied `tools/call`
   requests answer HTTP 403 JSON-RPC `-32003 forbidden` with a distinct
-  `data.reason`. See [Profiles and tokens](docs/profiles.md).
+  `data.reason`. See [Profiles and tokens](docs/profiles/README.md).
 - Terminate TLS in front (Caddy / Traefik / ingress); point harnesses at
   `https://<host>/mcp` with the bearer, profile token, and `X-Winch-Harness`
   headers - the same contract as `serve --mcp http` locally. LangGraph needs

@@ -15,7 +15,7 @@ answers where the code is without touching the network.
 | settings | `repoRoot` |
 | satisfied by | `backlog_capability_bind bind` then `backlog_capability_prepare checkout` |
 | network | `checkout` (clone, fetch), `check` (`ls-remote`); never a read |
-| shared contract | [capabilities](../../../docs/capabilities.md) |
+| shared contract | [capabilities](../../../docs/capabilities/README.md) |
 
 ## Lifecycle
 
@@ -109,7 +109,7 @@ relocated.
 
 One table for every way to reach the capability, so "can an agent do this?" is
 answered without reading two sections. Declaration and enforcement are the
-shared MCP contract ([capabilities](../../../docs/capabilities.md#declaring-a-need));
+shared MCP contract ([capabilities](../../../docs/capabilities/README.md#declaring-a-need));
 the rows below are what is specific to `repo`.
 
 | surface | call | does | access | network |
