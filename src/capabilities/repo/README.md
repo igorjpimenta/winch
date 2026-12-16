@@ -128,7 +128,7 @@ the rows below are what is specific to `repo`.
 | MCP tool | `backlog_capability_describe({ capability: "repo"[, verb] })` | verbs, or one verb's `args` JSON Schema | read | no |
 | MCP tool | `backlog_capability_bind` verb `bind` | same as CLI bind, remote key only | write | no |
 | MCP tool | `backlog_capability_prepare` verb `checkout` | same as CLI checkout; requires the item assigned to the caller | write | yes |
-| MCP tool | `backlog_capability_admin` verbs `prune`, `remote_add`, `bind` | deployment-wide; `bind` accepts any URL | write | no |
+| MCP tool | `backlog_capability_admin` verbs `prune`, `remote_add` | deployment-wide | write | no |
 | MCP tool | `backlog_capability_list()` | names, `verbs`, `summary`, `satisfiedBy` | read | no |
 | MCP, at plan time | `backlog_plan` / `backlog_append` with `capabilities: ["repo"]` | records the declaration, allocates nothing | write | no |
 | MCP, at assign | `backlog_assign` | refuses `ready` while the declaration is unmet | gate | no |

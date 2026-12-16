@@ -36,7 +36,7 @@ export const meta = {
         additionalProperties: false,
         required: ["remote"],
         properties: {
-          remote: { type: "string", description: "a registered remote key (the admin tool also accepts a URL)" },
+          remote: { type: "string", description: "a registered remote key" },
           base: { type: "string", description: "start point; defaults to origin/main" },
           branch: { type: "string", description: "task branch; defaults to winch/<item-id>" },
           force: { type: "boolean", description: "discard an uncommitted tree when moving it" },

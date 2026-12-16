@@ -423,8 +423,7 @@ export const TOOL_DEFS = [
         additionalProperties: false,
         required: ["name"],
         properties: {
-          name: { type: "string", description: "Capability name, e.g. workspace or repo (alias: capability)." },
-          capability: { type: "string", description: "Alias for name." },
+          name: { type: "string", description: "Capability name, e.g. workspace or repo." },
           itemId: { type: "string", description: "Item id (opaque). Required unless a verb such as list is selected." },
           verb: { type: "string", description: "Optional read-class verb to invoke instead of the default envelope." },
           args: { type: "object", description: "Verb-specific arguments, as described by backlog_capability_describe." },
@@ -453,7 +452,7 @@ export const TOOL_DEFS = [
       description:
         "Bind an item to a capability's resource. The verb and its arguments come from backlog_capability_describe: this " +
         "tool admits class \"bind\" only. For repo that is `bind`, and its remote must already be a key an operator " +
-        "registered — raw URLs are refused here and belong to backlog_capability_admin. Example: { capability: \"repo\", " +
+        "registered — raw URLs are refused; register them with remote_add first. Example: { capability: \"repo\", " +
         "verb: \"bind\", itemId: \"TASK-…\", args: { remote: \"github.com/acme/site\" } }. The item must be assigned to you.",
       inputSchema: {
         type: "object",
@@ -490,8 +489,7 @@ export const TOOL_DEFS = [
       name: "backlog_capability_admin",
       description:
         "Deployment-wide capability operations that are not scoped to an item. This tool admits class \"admin\": repo → " +
-        "prune, remote_add, and bind with any URL (registered key or raw URL). It is the only capability tool that accepts " +
-        "an unregistered URL. Arguments come from backlog_capability_describe. Hold this tool only on an operator profile " +
+        "prune, remote_add. Arguments come from backlog_capability_describe. Hold this tool only on an operator profile " +
         "or a per-agent token that is allowed to delete clones.",
       inputSchema: {
         type: "object",
@@ -499,7 +497,7 @@ export const TOOL_DEFS = [
         required: ["capability", "verb"],
         properties: {
           capability: { type: "string", description: "Capability name, e.g. repo." },
-          verb: { type: "string", description: "A verb whose declared class is admin (or bind with a raw URL)." },
+          verb: { type: "string", description: "A verb whose declared class is admin." },
           args: { type: "object", description: "Verb arguments; see backlog_capability_describe { capability, verb }." },
         },
       },

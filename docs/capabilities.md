@@ -235,7 +235,7 @@ of four generic MCP tools, so a new capability adds no tool definition:
 | `backlog_capability_describe` | introspection | verbs list, or one verb's `args` JSON Schema | same |
 | `backlog_capability_bind` | class `bind` | `bind` with a registered remote key only | none |
 | `backlog_capability_prepare` | class `prepare` (network) | `checkout` | `provision` |
-| `backlog_capability_admin` | class `admin` | `prune`, `remote_add`, `bind` with any URL | none |
+| `backlog_capability_admin` | class `admin` | `prune`, `remote_add` | none |
 
 Every call runs the same gate order: declared verb and class match the tool,
 then the deployment toggle (`capability is off`), then ownership for
