@@ -20,6 +20,20 @@ Each capability's mechanics live beside its module, in
 all of them: the registry, the layer lifecycle, the item contract and the read
 surfaces.
 
+### Plugin extensions
+
+A plugin loaded from `~/.winch/plugins.json` (exact CalVer pins, checked by
+`winch doctor [--fix]`) can extend an existing capability through the core
+registration API without adding a new capability. The optional GitHub plugin
+`@igorjpimenta/winch-github` extends `repo` with the `prepare` verbs `push`,
+`pr_open` and `sync`, and adds a local-only `github` block to the `repo` read
+(`connected`, `host`, `owner`, `repo`, `pr`, `lastSyncedAt`, `disabled`,
+`reason`). Plugin tables are created by plugin-owned migrations recorded in
+core `plugin_migrations`. Credential failures disable only the plugin — its
+verbs refuse `plugin disabled: <reason>` and the read reports that reason
+while core `repo` verbs and reads keep working. Release/tag automation is not
+part of core or plugins in v1.
+
 ## The registry
 
 Capabilities are toggles, not code paths. The vocabulary, the prerequisites

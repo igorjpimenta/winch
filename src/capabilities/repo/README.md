@@ -128,6 +128,7 @@ the rows below are what is specific to `repo`.
 | MCP tool | `backlog_capability_describe({ capability: "repo"[, verb] })` | verbs, or one verb's `args` JSON Schema | read | no |
 | MCP tool | `backlog_capability_bind` verb `bind` | same as CLI bind, remote key only | write | no |
 | MCP tool | `backlog_capability_prepare` verb `checkout` | same as CLI checkout; requires the item assigned to the caller | write | yes |
+| MCP tool (GitHub plugin) | `backlog_capability_prepare` verbs `push`, `pr_open`, `sync` | token HTTPS push, idempotent PR open/review attach, PR outcome sync | prepare | yes |
 | MCP tool | `backlog_capability_admin` verbs `prune`, `remote_add` | deployment-wide | write | no |
 | MCP tool | `backlog_capability_list()` | names, `verbs`, `summary`, `satisfiedBy` | read | no |
 | MCP, at plan time | `backlog_plan` / `backlog_append` with `capabilities: ["repo"]` | records the declaration, allocates nothing | write | no |
@@ -185,6 +186,11 @@ The wake carries the name only; an adapter fetches the read (or
 session context, falling back to the workspace and saying why when there is no
 tree.
 
+When the GitHub plugin is loaded, the same `data` block also carries the
+plugin's local-only `github` block (connection/disabled state, `github.com`
+owner/repo, latest PR row and last sync time); it never calls the network on a
+read. See [plugins/github/winch/README.md](../../../plugins/github/winch/README.md).
+
 ## Failures
 
 | you see | cause | what to do |
@@ -200,8 +206,11 @@ tree.
 
 ## Boundaries
 
-- No push, no branch creation on the remote, no PR — that is the `github`
-  capability's phase. The task's branch is `winch/<item-id>`.
+- No push, no branch creation on the remote and no PR in core: the optional
+  GitHub plugin `@igorjpimenta/winch-github` extends this capability with
+  `push`, `pr_open` and `sync` (all `prepare`) plus the local-only `github`
+  block in this capability's read. There is no separate `github` capability
+  and no release verb. The task's branch is `winch/<item-id>`.
 - No clone on claim, on task create, or inside a read.
 - One worktree per workspace; the path is stored with the checkout rather
   than re-derived, so the identity can move under it.

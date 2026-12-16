@@ -97,7 +97,8 @@ needs to know:
 - **Operators** list the human queue with `winch hitl` (not `winch next`,
   which excludes `human`). Resolve a non-PR child with
   `winch resolve <taskId> --note "…"`. For PR children, merge on GitHub —
-  `merge-detect` closes the child and frees the parent within its schedule.
+  `winch resolve <taskId>` (or, for PR children, merge on GitHub so the GitHub
+  plugin's sync closes the child and frees the parent on its next poll).
 - **Wakes never target humans**: the reserved `human`/`human_in_the_loop`
   pair is excluded from agent wake lists; the gateway will not start a
   session for a review child.

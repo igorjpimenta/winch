@@ -39,6 +39,20 @@ different winch versions than the daemon:
 A `beta` dist-tag tracks prereleases (`YYYY.MM.DD-beta.N`); until an adapter's
 first stable exists, its versionless install serves the newest beta.
 
+The optional GitHub plugin publishes on its own beta line as
+`@igorjpimenta/winch-github` and extends the core `repo` capability with
+`push`, `pr_open`, and `sync` for `github.com` repositories. It is loaded from
+`~/.winch/plugins.json` with an exact version pin:
+
+    npm install --prefix ~/.winch @igorjpimenta/winch-github@2026.12.16-beta.1
+
+    { "plugins": { "@igorjpimenta/winch-github": "2026.12.16-beta.1" } }
+
+`winch doctor` checks manifest pins, installed/exported versions and core
+compatibility; `winch doctor --fix` installs missing or mismatched npm entries
+at the exact pin. Install, login, verbs and boundaries:
+[plugins/github/winch/README.md](plugins/github/winch/README.md).
+
 From source instead: `npm install`, then `./bin/winch.js <command>` - or
 `npm link` for a global `winch`.
 
@@ -301,8 +315,8 @@ in `hitlArtifactKinds` (`WINCH_HITL_ARTIFACT_KINDS`, default
 The PR body carries `Backlog:` / `Backlog-Task:` markers; the claim handoff's
 `receiverPrompt` states the protocol (attach while `in_progress`, never
 self-complete while a child is open). Resolution is human-only: merge the PR
-and `merge-detect` closes the child and frees the parent, or run
-`winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
+and the GitHub plugin's sync/poll closes the child and frees the parent, or
+run `winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
 queue; `winch next` excludes it.
 
 ```mermaid
@@ -353,10 +367,10 @@ directory. [Capabilities](docs/capabilities.md).
 | `watch` | one watcher tick (JSON manifest on stdout) |
 | `resume <taskId> [--actor <name>]` | resolve a human gate: blocked to ready |
 | `next` | list the current ready queue (agent work only — human HITL children are excluded) |
-| `hitl [--status S]` | list the human-in-the-loop queue (PR/release/design review children, with artifacts and parents) |
+| `hitl [--status S]` | list the human-in-the-loop queue (review children, with artifacts and parents) |
 | `resolve <taskId> [--note N]` | operator closes a HITL child; frees parents parked on it |
-| `release-epic --epic <id> [--task ID] [--version V] [--base B]` | release notes + branch/PR with backlog markers |
-| `merge-detect [--dry-run]` | apply merged/closed PR outcomes (closes HITL children and cascades parents) |
+| `doctor [--fix]` | diagnose plugin manifest pins/installed versions; `--fix` installs exact pinned packages |
+| `plugins <namespace> <subcommand> …` | plugin-provided commands, e.g. `plugins github login\|status\|logout` |
 | `webhook bearer` | generate a dispatch bearer |
 | `webhook register --topic T [--harness H] [--executor E] --url U [--id I] [--bearer B]` | register or replace a webhook subscription; a bearer is generated and printed when omitted |
 | `webhook list [--topic T] [--harness H]` | list webhook subscriptions with bearer redacted |
@@ -403,12 +417,11 @@ server projects these envelopes into wake payloads; see
 
 Kinds are declared by their producer at write time and stored on the row's
 `kind` column. Structural inference covers `task.*` and `gate.*`; producers
-also write `story.assigned`, `deps.*`, and `release.shipped`. A shipped row
-asserts a tag exists: merge-detect tags first and writes nothing on tag
-failure. The emitter feeds the stored kind straight through; otherwise a row
-maps by transition structure alone. Notes never classify anything: they are
-free text and can change, so pre-kind rows keep exactly the meanings they
-were recorded with - an append-only log keeps its history.
+also write `story.assigned` and `deps.*`. The emitter feeds the stored kind
+straight through; otherwise a row maps by transition structure alone. Notes
+never classify anything: they are free text and can change, so pre-kind rows
+keep exactly the meanings they were recorded with - an append-only log keeps
+its history.
 The structural mapping lives in `src/dispatch/envelope.js`; stored producer kinds pass
 through unchanged. History and live rows share one envelope shape.
 
