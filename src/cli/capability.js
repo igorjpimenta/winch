@@ -1,0 +1,75 @@
+import { parseArgs } from "node:util";
+import { CAPABILITIES } from "../capabilities/index.js";
+import { fail, loadConfig } from "./runtime.js";
+
+export function runCapability({ rest, openStore }) {
+  const [sub, name, ...subRest] = rest;
+  const view = (store, r) => {
+    const meta = (store.capability.modules?.[r.name] ?? CAPABILITIES[r.name])?.meta ?? {};
+    return {
+      name: r.name,
+      enabled: r.enabled,
+      known: r.known,
+      appliesTo: meta.kinds ?? [],
+      summary: meta.summary ?? null,
+      satisfiedBy: meta.satisfiedBy ?? null,
+      config: r.config,
+      updated_at: r.updated_at,
+    };
+  };
+  if (sub === "list") {
+    const store = openStore();
+    try {
+      console.log(JSON.stringify(store.capability.list().map((r) => view(store, r)), null, 2));
+    } finally {
+      store.close();
+    }
+    return;
+  }
+  if (!["set", "provision"].includes(sub)) fail("usage: winch capability (list|set|provision) …");
+  if (!name) fail(`usage: winch capability ${sub} <name> …`);
+  if (!CAPABILITIES[name]) fail(`unknown capability: ${name} (known: ${Object.keys(CAPABILITIES).join(", ")})`);
+  const { values } = parseArgs({
+    args: subRest,
+    options: {
+      enabled: { type: "boolean" },
+      disabled: { type: "boolean" },
+      config: { type: "string" },
+      item: { type: "string" },
+    },
+  });
+  if (sub === "provision") {
+    if (!values.item) fail("usage: winch capability provision <name> --item ID");
+    const store = openStore();
+    let layer;
+    try {
+      layer = store.capability.provision(name, values.item);
+    } catch (e) {
+      store.close();
+      fail(`winch: ${e.message}`);
+    }
+    store.close();
+    console.log(JSON.stringify(layer, null, 2));
+    return;
+  }
+  if (values.enabled && values.disabled) fail("winch: choose one of --enabled or --disabled");
+  const config = values.config === undefined ? undefined : loadConfig(values);
+  if (config !== undefined && (config === null || typeof config !== "object" || Array.isArray(config))) {
+    fail("winch: --config must be a JSON object");
+  }
+  const enabled = values.enabled ? true : values.disabled ? false : undefined;
+  if (enabled === undefined && config === undefined) {
+    fail("winch: capability set needs --enabled, --disabled or --config");
+  }
+  const store = openStore();
+  let row;
+  try {
+    row = store.capability.set(name, { enabled, config });
+  } catch (e) {
+    store.close();
+    fail(`winch: ${e.message}`);
+  }
+  const out = view(store, row);
+  store.close();
+  console.log(JSON.stringify(out, null, 2));
+}
