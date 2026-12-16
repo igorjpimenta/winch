@@ -39,6 +39,9 @@ Every package keeps its own `package.json`, README and tests. Unit tests mirror
 the package path under `test/unit/plugins/adapters/<name>/winch/` or
 `test/unit/plugins/server/<name>/winch/` per [Tests](../test/AGENTS.md).
 Release lines and publish order are in [Releases](../docs/releases.md).
+Build invariants and procedures live in [AGENTS.md](AGENTS.md), with class
+guides in [adapters/AGENTS.md](adapters/AGENTS.md) and
+[server/AGENTS.md](server/AGENTS.md).
 
 A server plugin is a separate layer from a capability: a capability owns an
 item layer and its registry toggle, while a server plugin contributes

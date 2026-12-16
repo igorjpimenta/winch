@@ -8,6 +8,7 @@ exact `@igorjpimenta/winch` dependency.
 
 See [Plugins](../README.md) for the two-class overview and
 [Harness adapters](../adapters/README.md) for host-side adapters.
+Contributor and agent invariants: [AGENTS.md](AGENTS.md).
 
 A server plugin is a separate layer from a capability: a capability owns an
 item layer and its registry toggle, while a server plugin contributes

@@ -8,6 +8,7 @@ sessions and report usage.
 
 See [Plugins](../README.md) for the two-class overview and
 [Server plugins](../server/README.md) for manifest-loaded plugins.
+Contributor and agent invariants: [AGENTS.md](AGENTS.md).
 
 | adapter | package | package README |
 |---|---|---|
