@@ -363,13 +363,17 @@ jobs:
             echo "$PKG@$VERSION is unused on the registry"
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Install exact core dependency and run tests
+      - name: Install exact core dependency
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm ci --ignore-scripts --no-audit --no-fund
-          npm test
         env:
           NODE_AUTH_TOKEN: ""
+      - name: Run tests
+        working-directory: ${{ github.workspace }}
+        run: |
+          npm ci
+          npm test
       - name: Publish (trusted publishing; silly so a failed exchange is visible)
         if: steps.gate.outputs.skip != 'true'
         run: npm publish --provenance --tag ${{ steps.channel.outputs.tag }} --loglevel silly

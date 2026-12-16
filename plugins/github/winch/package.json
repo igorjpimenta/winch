@@ -20,6 +20,7 @@
     "index.js",
     "core.js",
     "migrations.js",
+    "schema.js",
     "tokens.js",
     "oauth.js",
     "cli.js",
@@ -28,6 +29,7 @@
     "pr.js",
     "sync.js",
     "poll.js",
+    ".migrations/",
     "README.md"
   ],
   "main": "index.js",

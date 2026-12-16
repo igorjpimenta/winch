@@ -129,7 +129,10 @@ No tag, epic release, `Release:` marker or `release.shipped` event exists in v1.
 | file | holds |
 |---|---|
 | `index.js` | plugin export, version/core check, registration and `diagnose` |
-| `migrations.js` | plugin-owned `github_*` migrations |
+| `schema.js` | Drizzle schema for the `github_*` tables |
+| `drizzle.config.js` | drizzle-kit config generating `.migrations/` from `schema.js` |
+| `.migrations/` | generated SQL, `meta/_journal.json` and snapshots |
+| `migrations.js` | reads the `.migrations` journal into ordered migrations for the core runner |
 | `tokens.js` | key parsing, AES-256-GCM encryption, token rows and credential state |
 | `oauth.js` | authorize URL, loopback callback, code exchange, account lookup, login flow |
 | `cli.js` | `winch plugins github login\|status\|logout` |

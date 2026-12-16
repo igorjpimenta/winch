@@ -77,6 +77,13 @@ Core owns the `plugin_migrations` ledger (`plugin`, `migration_id`, `checksum`,
 tables. Migrations run after core migrations in id order inside a transaction
 per plugin, and a failed statement rolls back that plugin's pending set.
 
+Plugin packages use core's Drizzle migration layout: a Drizzle schema and
+`drizzle.config.js` generate SQL files, `meta/_journal.json` and snapshots under
+the package's `.migrations/` directory. The plugin's migration module reads that
+journal into ordered `{ id, sql }` entries and passes them to
+`registerMigrations`; the core runner applies them and records each SQL file's
+checksum in `plugin_migrations`.
+
 An applied migration is immutable: its SHA-256 checksum and position must match
 the declared prefix on every open. An unknown applied id, changed checksum,
 inserted earlier migration or downgraded declaration refuses startup.
@@ -130,7 +137,7 @@ started tasks and refuses the server command.
 
 A plugin package lives under `plugins/<name>/winch/` with its own CalVer
 version, exact `@igorjpimenta/winch` dependency, root export and README. Add
-its manifest install snippet and environment table to its README, keep
-provider-specific state in plugin-owned migrations, and document its interface
-here or in its package page. Release lines and publish order are in
-[Releases](../releases.md).
+its manifest install snippet and environment table to its README, define its
+tables in a Drizzle schema and generate them into its own `.migrations/`
+directory, and document its interface here or in its package page. Release
+lines and publish order are in [Releases](../releases.md).

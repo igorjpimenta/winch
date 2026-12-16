@@ -28,7 +28,7 @@ test("plugin metadata pins the literal version to migrations and core", () => {
   assert.equal(typeof plugin.register, "function");
   assert.equal(typeof plugin.diagnose, "function");
   assert.equal(VERSION, PLUGIN_VERSION);
-  assert.deepEqual(migrations.map((m) => m.id), ["001_github_tokens", "002_github_pull_requests", "003_github_sync"]);
+  assert.deepEqual(migrations.map((m) => m.id), ["0000_github_tokens", "0001_github_pull_requests", "0002_github_sync"]);
 });
 
 test("makePluginStore applies plugin migrations once and records them in plugin_migrations", async (t) => {
