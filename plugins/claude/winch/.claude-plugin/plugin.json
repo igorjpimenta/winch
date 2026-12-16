@@ -1,0 +1,43 @@
+{
+  "name": "winch",
+  "displayName": "Winch",
+  "version": "2026.12.15-beta.1",
+  "description": "Stamps agent and session identity on winch MCP calls, reports per-turn usage, starts a detached dispatch sidecar, and routes unresolved permissions and agent polls through winch HITL.",
+  "author": {
+    "name": "Igor Pimenta"
+  },
+  "repository": "https://github.com/igorjpimenta/winch",
+  "license": "MIT",
+  "userConfig": {
+    "harness": {
+      "type": "string",
+      "title": "Harness name",
+      "description": "Winch harness name for identity and dispatch. WINCH_HARNESS overrides this. Default: claude.",
+      "default": "claude"
+    },
+    "consumer_id": {
+      "type": "string",
+      "title": "Consumer id",
+      "description": "Stable dispatch consumer id shared by this harness's sidecars. WINCH_CONSUMER_ID overrides this. Default: <harness>:<hostname>."
+    },
+    "executor_id": {
+      "type": "string",
+      "title": "Executor id",
+      "description": "Unique executor id for this sidecar. WINCH_EXECUTOR_ID overrides this. Wake dispatch stays disarmed without one."
+    },
+    "dispatch_url": {
+      "type": "string",
+      "title": "Dispatch URL",
+      "description": "Winch dispatch server base URL. WINCH_DISPATCH_URL overrides this.",
+      "default": "http://127.0.0.1:38293"
+    },
+    "sidecar_port": {
+      "type": "number",
+      "title": "Sidecar port",
+      "description": "Loopback wake receiver port; 0 picks an ephemeral port. WINCH_CLAUDE_SIDECAR_PORT overrides this.",
+      "default": 0,
+      "min": 0,
+      "max": 65535
+    }
+  }
+}

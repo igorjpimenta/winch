@@ -1,0 +1,32 @@
+{
+  "name": "@igorjpimenta/winch-claude",
+  "version": "2026.12.15-beta.1",
+  "description": "Claude Code companion for winch: stamps agent and session identity on winch MCP calls, reports per-turn usage, runs a lockfile sidecar for dispatch wakes, and gates unresolved permissions and agent polls through winch HITL.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/igorjpimenta/winch.git",
+    "directory": "plugins/claude/winch"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "files": [
+    ".claude-plugin/plugin.json",
+    ".mcp.json",
+    "hooks/hooks.json",
+    "hooks/register.js",
+    "lib/config.js",
+    "lib/identity.js",
+    "lib/usage.js",
+    "lib/lock.js",
+    "lib/ensure-sidecar.js",
+    "lib/sidecar.js",
+    "lib/dispatch.js",
+    "lib/runner.js",
+    "README.md"
+  ],
+  "main": "hooks/register.js"
+}

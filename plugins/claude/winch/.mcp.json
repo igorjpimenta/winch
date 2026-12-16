@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "winch": {
+      "command": "winch",
+      "args": ["serve", "--mcp", "stdio"],
+      "env": {
+        "WINCH_HARNESS": "${user_config.harness}"
+      }
+    }
+  }
+}
