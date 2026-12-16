@@ -57,7 +57,7 @@ export default definePluginEntry({
       },
       hitlTimeoutMs: {
         type: "integer",
-        description: "How long before_tool_call waits for a winch decision (max 600000; host hook timeout still applies).",
+        description: "How long before_tool_call waits for a winch decision (ms, max 2147000000; OpenClaw hooks.timeoutMs policy overrides it and caps at 600000).",
       },
     },
   }),

@@ -72,8 +72,12 @@ test("gate is enabled only for wake children with configured tools and clamps th
   const enabled = createOpenClawHitl({ cfg: { hitlTools: ["exec"], hitlTimeoutMs: 50 }, env: WAKE_ENV });
   assert.equal(enabled.enabled, true);
   assert.equal(enabled.timeoutMs, 1000, "timeout floors at 1s");
-  const capped = createOpenClawHitl({ cfg: { hitlTools: ["exec"], hitlTimeoutMs: 10_000_000 }, env: WAKE_ENV });
-  assert.equal(capped.timeoutMs, 600000, "timeout caps at the host 10 minute limit");
+  const longer = createOpenClawHitl({ cfg: { hitlTools: ["exec"], hitlTimeoutMs: 10_000_000 }, env: WAKE_ENV });
+  assert.equal(longer.timeoutMs, 10_000_000, "waits can exceed the config policy 10 minute ceiling");
+  const capped = createOpenClawHitl({ cfg: { hitlTools: ["exec"], hitlTimeoutMs: 3_000_000_000 }, env: WAKE_ENV });
+  assert.equal(capped.timeoutMs, 2_147_000_000, "timeout caps at OpenClaw's timer ceiling");
+  const defaulted = createOpenClawHitl({ cfg: { hitlTools: ["exec"] }, env: WAKE_ENV });
+  assert.equal(defaulted.timeoutMs, 2_147_000_000);
 });
 
 test("winch tools, ask_user, and unmatched tools are never gated", async () => {

@@ -223,9 +223,12 @@ once; interactive sessions keep OpenCode's native prompts.
 **OpenClaw** (`@igorjpimenta/winch-openclaw`) gates configured wake-child tools
 listed in `hitlTools` (exact names or `*` globs; winch tools and `ask_user` are
 never gated) through a `before_tool_call` hook. Allow lets the call through;
-deny returns `{block: true, blockReason}`. The wait is bounded by the host hook
-timeout (`hitlTimeoutMs`, clamped to 1s–600000ms); timeout, host abort, or a
-bridge failure cancels the pending row and blocks the call (fail closed).
+deny returns `{block: true, blockReason}`. The wait is bounded by `hitlTimeoutMs`
+(clamped to 1s–2147000000ms, OpenClaw's timer ceiling; practical no-timeout).
+OpenClaw's `plugins.entries.<id>.hooks.timeoutMs` / `.timeouts.before_tool_call`
+policy overrides it and caps at 600000ms, and the agent run timeout still ends
+the turn. Timeout, host abort, or a bridge failure cancels the pending row and
+blocks the call (fail closed).
 OpenClaw exposes no hook for native `ask_user` or host-managed approvals, so
 those stay in the OpenClaw UI. Set `hitlTools` to `[]` (the default) to leave
 the plugin's permission hook off.

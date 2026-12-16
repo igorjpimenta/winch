@@ -7,7 +7,9 @@
 import { isWinchTool } from "./meta.js";
 import { DEFAULT_DISPATCH_URL } from "./dispatch.js";
 
-const MAX_HOOK_TIMEOUT_MS = 600000;
+// OpenClaw's clampTimerTimeoutMs caps hook timers at 2147e6 ms; stay below it
+// so the local fail-closed timer fires before the host race.
+const MAX_HOOK_TIMEOUT_MS = 2_147_000_000;
 
 export function isWakeChild(env = process.env) {
   return Boolean(

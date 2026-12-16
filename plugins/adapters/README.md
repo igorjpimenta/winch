@@ -114,9 +114,10 @@ gate tools named in `hitlTools` (exact names or `*` globs, default `[]`)
 through the dispatch server's HTTP HITL bridge (`POST /hitl/open`,
 `/hitl/wait`, `/hitl/cancel`). The gate runs in `before_tool_call`; allow
 passes through, deny blocks with `{block: true, blockReason}`. Waits are
-bounded by the host hook timeout (`hitlTimeoutMs`, clamp 1s–600000ms); timeout,
-host abort or bridge failure cancels the pending row and blocks the call (fail
-closed). Winch tools and `ask_user` are never gated; OpenClaw exposes no hook
+bounded by `hitlTimeoutMs` (clamp 1s–2147000000ms, OpenClaw's timer ceiling);
+timeout, host abort or bridge failure cancels the pending row and blocks the
+call (fail closed). OpenClaw's `hooks.timeoutMs` policy overrides it and caps
+at 600000ms. Winch tools and `ask_user` are never gated; OpenClaw exposes no hook
 for native `ask_user` or host approvals, so those stay host-local. Operators
 decide rows with `winch permission list|allow|deny`.
 
