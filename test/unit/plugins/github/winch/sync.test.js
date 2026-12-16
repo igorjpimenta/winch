@@ -8,9 +8,9 @@ import {
   emptyOutcomes,
   listGitHubRepos,
   syncRepo,
-} from "../sync.js";
-import { HOST, evaluateCredentials, parseTokenKey, writeTokenRow } from "../tokens.js";
-import { attachArtifact } from "../core.js";
+} from "../../../../../plugins/github/winch/sync.js";
+import { HOST, evaluateCredentials, parseTokenKey, writeTokenRow } from "../../../../../plugins/github/winch/tokens.js";
+import { attachArtifact } from "../../../../../plugins/github/winch/core.js";
 import {
   TOKEN_KEY,
   fakeFetch,

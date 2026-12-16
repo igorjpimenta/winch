@@ -1,13 +1,13 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadPlugins } from "../../../../src/plugins/loader.js";
-import { createStore } from "../../../../src/store/index.js";
+import { loadPlugins } from "../../../../../src/plugins/loader.js";
+import { createStore } from "../../../../../src/store/index.js";
 
 export const PLUGIN_VERSION = "2026.12.16-beta.1";
 export const TOKEN_KEY = "1111111111111111111111111111111111111111111111111111111111111111";
-export const PLUGIN_DIR = path.resolve(import.meta.dirname, "..");
-export const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
+export const PLUGIN_DIR = path.resolve(import.meta.dirname, "../../../../../plugins/github/winch");
+export const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../..");
 
 export function withEnv(t, patch = {}) {
   const previous = new Map();

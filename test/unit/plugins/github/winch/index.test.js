@@ -2,11 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import plugin, { diagnose, version } from "../index.js";
-import { VERSION } from "../../../../src/index.js";
-import { PLUGIN_VERSION, migrations } from "../migrations.js";
-import { acquireLease, readSyncLease } from "../poll.js";
-import { HOST, parseTokenKey, writeTokenRow } from "../tokens.js";
+import plugin, { diagnose, version } from "../../../../../plugins/github/winch/index.js";
+import { VERSION } from "../../../../../src/index.js";
+import { PLUGIN_VERSION, migrations } from "../../../../../plugins/github/winch/migrations.js";
+import { acquireLease, readSyncLease } from "../../../../../plugins/github/winch/poll.js";
+import { HOST, parseTokenKey, writeTokenRow } from "../../../../../plugins/github/winch/tokens.js";
 import {
   TOKEN_KEY,
   makePluginStore,
@@ -142,7 +142,7 @@ test("diagnose tolerates a corrupt database file and missing github_tokens table
     disabled: false, reason: null, connected: false,
   });
   const empty = path.join(dir, "empty.sqlite");
-  const { createStore } = await import("../../../../src/store/index.js");
+  const { createStore } = await import("../../../../../src/store/index.js");
   const store = createStore({ dbPath: empty });
   assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath: empty }), {
     disabled: false, reason: null, connected: false,
@@ -152,7 +152,7 @@ test("diagnose tolerates a corrupt database file and missing github_tokens table
 
 test("core doctor reports disabled credential state informationally without failing version checks", async (t) => {
   const { home, dbPath } = await makePluginStore(t);
-  const { runDoctor } = await import("../../../../src/plugins/doctor.js");
+  const { runDoctor } = await import("../../../../../src/plugins/doctor.js");
   const plain = await runDoctor({ home, dbPath, env: {}, coreVersion: VERSION });
   assert.equal(plain.ok, true, JSON.stringify(plain));
   const cred = plain.checks.find((c) => c.kind === "credential");

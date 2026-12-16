@@ -13,8 +13,8 @@ import {
   stripMarkerLines,
   upsertPullRequestRow,
   validatePrArgs,
-} from "../pr.js";
-import { HOST, evaluateCredentials, parseTokenKey, writeTokenRow } from "../tokens.js";
+} from "../../../../../plugins/github/winch/pr.js";
+import { HOST, evaluateCredentials, parseTokenKey, writeTokenRow } from "../../../../../plugins/github/winch/tokens.js";
 import {
   TOKEN_KEY,
   bindGithubTask,

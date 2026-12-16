@@ -11,8 +11,8 @@ import {
   readSyncLease,
   releaseLease,
   startPollTask,
-} from "../poll.js";
-import { HOST, parseTokenKey, writeTokenRow } from "../tokens.js";
+} from "../../../../../plugins/github/winch/poll.js";
+import { HOST, parseTokenKey, writeTokenRow } from "../../../../../plugins/github/winch/tokens.js";
 import {
   TOKEN_KEY,
   bindGithubTask,

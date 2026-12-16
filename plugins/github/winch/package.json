@@ -33,8 +33,5 @@
   "main": "index.js",
   "dependencies": {
     "@igorjpimenta/winch": "2026.12.16-beta.1"
-  },
-  "scripts": {
-    "test": "node --test test/*.test.js"
   }
 }

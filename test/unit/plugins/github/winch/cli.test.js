@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
-import { runGithubCommand } from "../cli.js";
-import { acquireLease } from "../poll.js";
-import { HOST, parseTokenKey, readTokenRow, writeTokenRow } from "../tokens.js";
+import { runGithubCommand } from "../../../../../plugins/github/winch/cli.js";
+import { acquireLease } from "../../../../../plugins/github/winch/poll.js";
+import { HOST, parseTokenKey, readTokenRow, writeTokenRow } from "../../../../../plugins/github/winch/tokens.js";
 import {
   PLUGIN_VERSION,
   TOKEN_KEY,

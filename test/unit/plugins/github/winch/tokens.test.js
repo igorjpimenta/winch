@@ -11,7 +11,7 @@ import {
   parseTokenKey,
   readTokenRow,
   writeTokenRow,
-} from "../tokens.js";
+} from "../../../../../plugins/github/winch/tokens.js";
 import { TOKEN_KEY, makePluginStore, withEnv } from "./_helpers.js";
 
 test("key parsing accepts 32-byte hex and base64 only", () => {

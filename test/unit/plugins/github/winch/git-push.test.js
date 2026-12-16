@@ -6,7 +6,7 @@ import {
   pushEnv,
   pushWithToken,
   redactTokenText,
-} from "../git-push.js";
+} from "../../../../../plugins/github/winch/git-push.js";
 
 const TOKEN = "gho_push_secret_token";
 

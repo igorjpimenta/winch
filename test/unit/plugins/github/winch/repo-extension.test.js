@@ -2,8 +2,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actions, githubRepoRead, verbs } from "../repo-extension.js";
-import { HOST, parseTokenKey, writeTokenRow } from "../tokens.js";
+import { actions, githubRepoRead, verbs } from "../../../../../plugins/github/winch/repo-extension.js";
+import { HOST, parseTokenKey, writeTokenRow } from "../../../../../plugins/github/winch/tokens.js";
 import {
   TOKEN_KEY,
   bindGithubTask,

@@ -11,8 +11,8 @@ import {
   parseClientCredentials,
   resolveRedirectUri,
   runLoginFlow,
-} from "../oauth.js";
-import { evaluateCredentials, parseTokenKey, readTokenRow } from "../tokens.js";
+} from "../../../../../plugins/github/winch/oauth.js";
+import { evaluateCredentials, parseTokenKey, readTokenRow } from "../../../../../plugins/github/winch/tokens.js";
 import { TOKEN_KEY, makePluginStore, response, tempDir, withEnv } from "./_helpers.js";
 
 function freePort() {
