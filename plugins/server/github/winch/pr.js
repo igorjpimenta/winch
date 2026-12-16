@@ -221,7 +221,7 @@ export async function openPullRequest({
   if (!parsed) throw new Error(`pr_open: unsupported host for ${row.repo_id} — only github.com is supported`);
   if (!row.branch) throw new Error(`pr_open: ${itemId} has no bound branch`);
   if (row.state !== "ready" || !row.path || !existsSync(path.join(row.path, ".git"))) {
-    throw new Error(`pr_open: ${itemId} has no ready worktree — run repo checkout first`);
+    throw new Error(`pr_open: ${itemId} has no ready worktree — run capability repo checkout first`);
   }
   const epicId = task.epic_id;
   if (!epicId) throw new Error(`pr_open: task ${itemId} has no epic to mark`);

@@ -387,6 +387,7 @@ directory. [Capabilities](docs/capabilities/README.md).
 | `capability list` | list capability toggles and settings |
 | `capability set <name> [--enabled\|--disabled] [--config JSON\|PATH]` | toggle a capability or replace its settings (the write side of the registry) |
 | `capability provision <name> --item ID` | create the layer an item is missing, without waiting for a claim |
+| `capability repo <verb> …` | repo capability commands: `bind`, `show`, `list`, `check`, `checkout`, `prune`, `remote add\|list` |
 
 ## Deploy (any server)
 

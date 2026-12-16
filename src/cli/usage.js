@@ -24,15 +24,15 @@ export const USAGE = `usage: winch <command>
   capability set <name> [--enabled|--disabled] [--config JSON|PATH]
                                            toggle a capability or replace its settings
   capability provision <name> --item ID    create a layer the item is missing
-  repo bind (--item|--story|--epic) ID --remote URL|KEY [--base B] [--branch N] [--force]
+  capability repo bind (--item|--story|--epic) ID --remote URL|KEY [--base B] [--branch N] [--force]
                                            bind tasks to a remote; no clone happens here
-  repo show --item ID                      what one task is bound to, and whether a worktree exists
-  repo list [--item|--story|--epic ID] [--remote KEY]
+  capability repo show --item ID           what one task is bound to, and whether a worktree exists
+  capability repo list [--item|--story|--epic ID] [--remote KEY]
                                            every binding, with the live tree and dirty state
-  repo check (--item|--story|--epic) ID    resolve the remote and base without cloning
-  repo checkout (--item|--story|--epic) ID [--force]
+  capability repo check (--item|--story|--epic) ID  resolve the remote and base without cloning
+  capability repo checkout (--item|--story|--epic) ID [--force]
                                            clone or fetch the shared clone, add the worktree
-  repo prune [--older-than-ms N] [--dry-run] [--force]
+  capability repo prune [--older-than-ms N] [--dry-run] [--force]
                                            delete clones no task is bound to; keeps unpushed work
-  repo remote add --remote URL             record a remote before any task exists
-  repo remote list                         repositories, their clones and unpushed branches`;
+  capability repo remote add --remote URL  record a remote before any task exists
+  capability repo remote list              repositories, their clones and unpushed branches`;

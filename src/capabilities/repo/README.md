@@ -62,7 +62,7 @@ clones it again instead of trusting the row.
 
 ```mermaid
 flowchart TD
-  A["repo checkout"] --> B{"clone exists?"}
+  A["capability repo checkout"] --> B{"clone exists?"}
   B -->|no| C["git clone --bare"]
   B -->|yes| D["git fetch --prune"]
   C --> D
@@ -114,15 +114,15 @@ the rows below are what is specific to `repo`.
 
 | surface | call | does | access | network |
 |---|---|---|---|---|
-| CLI | `winch repo remote add --remote URL` | records a repository before any task exists | write | no |
-| CLI | `winch repo remote list` | every clone: `exists`, checkouts, unpushed branches, `adoptable` | read | no |
-| CLI | `winch repo bind --item ID --remote URL\|KEY [--base B] [--branch N]` | writes both rows; never clones | write | no |
-| CLI | `winch repo bind --story\|--epic ID …` | the same for a whole slice | write | no |
-| CLI | `winch repo check --item\|--story\|--epic ID` | resolves the remote and base with `ls-remote` | read | yes |
-| CLI | `winch repo checkout --item\|--story\|--epic ID [--force]` | the only thing that clones | write | yes |
-| CLI | `winch repo show --item ID` | the same read the wake uses | read | no |
-| CLI | `winch repo list [--item\|--story\|--epic ID] [--remote KEY]` | per item: disk truth, `dirty`, unpushed branches, `adoptable` | read | no |
-| CLI | `winch repo prune [--older-than-ms N] [--dry-run] [--force]` | deletes clones nothing points at | write | no |
+| CLI | `winch capability repo remote add --remote URL` | records a repository before any task exists | write | no |
+| CLI | `winch capability repo remote list` | every clone: `exists`, checkouts, unpushed branches, `adoptable` | read | no |
+| CLI | `winch capability repo bind --item ID --remote URL\|KEY [--base B] [--branch N]` | writes both rows; never clones | write | no |
+| CLI | `winch capability repo bind --story\|--epic ID …` | the same for a whole slice | write | no |
+| CLI | `winch capability repo check --item\|--story\|--epic ID` | resolves the remote and base with `ls-remote` | read | yes |
+| CLI | `winch capability repo checkout --item\|--story\|--epic ID [--force]` | the only thing that clones | write | yes |
+| CLI | `winch capability repo show --item ID` | the same read the wake uses | read | no |
+| CLI | `winch capability repo list [--item\|--story\|--epic ID] [--remote KEY]` | per item: disk truth, `dirty`, unpushed branches, `adoptable` | read | no |
+| CLI | `winch capability repo prune [--older-than-ms N] [--dry-run] [--force]` | deletes clones nothing points at | write | no |
 | MCP tool | `backlog_capability_read({ name: "repo", itemId })` | this item's data block | read | no |
 | MCP tool | `backlog_capability_read` verb `read` / `list` / `check` | row, rows with disk truth, remote base probe | read | `check` only |
 | MCP tool | `backlog_capability_describe({ capability: "repo"[, verb] })` | verbs, or one verb's `args` JSON Schema | read | no |
@@ -226,7 +226,7 @@ read. See [plugins/server/github/winch/README.md](../../../plugins/server/github
 | file | holds |
 |---|---|
 | `src/capabilities/repo/index.js` | `meta` and the layer assembly |
-| `src/capabilities/repo/cli.js` | `winch repo` command handler |
+| `src/capabilities/repo/cli.js` | `winch capability repo` command handler |
 | `src/capabilities/repo/actions.js` | one handler per declared verb |
 | `src/capabilities/repo/settings.js` | config, `repoRoot`, clone directory, `validate` |
 | `src/capabilities/repo/scope.js` | task selection (`item`/`story`/`epic`), workspace ownership |

@@ -12,7 +12,7 @@ This file is the build procedure and the invariants behind it.
 | `src/capabilities/<name>/index.js` | `meta` and the layer's entry point |
 | `src/capabilities/<name>/<concern>.js` | one concern of the layer behind its own factory |
 | `src/capabilities/<name>/actions.js` | one `actions[verb]` handler per `meta.verbs` entry |
-| `src/capabilities/<name>/cli.js` | the capability's own CLI namespace, when it has one |
+| `src/capabilities/<name>/cli.js` | the capability's own `winch capability <name>` namespace, when it has one |
 | `src/capabilities/<name>/README.md` | the page, in the nine sections below |
 | `src/capabilities/index.js` | `CAPABILITIES`, the registry, the generic reads |
 | `src/store/capabilities.js` | toggles, settings, `provision` |
@@ -42,6 +42,7 @@ seam in the code, never a line count.
 | `drain({ at })`, `promote({ at })` | yes | the toggle, inside its transaction |
 | `read(itemId)` | yes, even without a layer | `capability_read`; return `{}` if there is nothing to report |
 | `actions` | when `meta.verbs` is non-empty | `capability_bind` / `_prepare` / `_admin` / `_read`; one handler per declared verb, returning the verb's value and throwing a `<name>:` refusal sentence |
+| `cli` | optional | `winch capability <name> …`; `src/cli/capability.js` dispatches to it |
 | `provision(itemId)` | optional | `capability provision`; omit it and the verb refuses with "no provision step" |
 | `closedActive(limit)`, `drop(itemId)` | when it has a layer | the close sweep |
 

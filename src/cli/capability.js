@@ -2,8 +2,11 @@ import { parseArgs } from "node:util";
 import { CAPABILITIES } from "../capabilities/index.js";
 import { fail, loadConfig } from "./runtime.js";
 
-export function runCapability({ rest, openStore }) {
-  const [sub, name, ...subRest] = rest;
+export async function runCapability({ rest, openStore }) {
+  const [sub, ...tail] = rest;
+  const capability = CAPABILITIES[sub];
+  if (capability?.cli) return capability.cli({ rest: tail, openStore });
+  const [name, ...subRest] = tail;
   const view = (store, r) => {
     const meta = (store.capability.modules?.[r.name] ?? CAPABILITIES[r.name])?.meta ?? {};
     return {

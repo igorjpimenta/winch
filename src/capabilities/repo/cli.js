@@ -4,13 +4,13 @@ import { fail } from "../../cli/runtime.js";
 export async function runRepo({ rest, openStore }) {
   const [sub, ...subRest] = rest;
   const REPO_VERBS = ["bind", "show", "list", "check", "checkout", "prune", "remote"];
-  if (!REPO_VERBS.includes(sub)) fail(`usage: winch repo (${REPO_VERBS.join("|")}) …`);
+  if (!REPO_VERBS.includes(sub)) fail(`usage: winch capability repo (${REPO_VERBS.join("|")}) …`);
 
   if (sub === "remote") {
     const [action, ...restRemote] = subRest;
-    if (!["add", "list"].includes(action)) fail("usage: winch repo remote (add --remote URL|list)");
+    if (!["add", "list"].includes(action)) fail("usage: winch capability repo remote (add --remote URL|list)");
     const { values } = parseArgs({ args: restRemote, options: { remote: { type: "string" } } });
-    if (action === "add" && !values.remote) fail("usage: winch repo remote add --remote URL");
+    if (action === "add" && !values.remote) fail("usage: winch capability repo remote add --remote URL");
     const store = openStore();
     try {
       const out = action === "add"
@@ -63,9 +63,9 @@ export async function runRepo({ rest, openStore }) {
     return;
   }
 
-  if (sub === "show" && !values.item) fail("winch repo show requires --item ID");
-  if (sub !== "list" && !hasScope) fail(`winch repo ${sub} requires --item, --story or --epic`);
-  if (sub === "bind" && !values.remote) fail("winch repo bind requires --remote URL|KEY");
+  if (sub === "show" && !values.item) fail("winch capability repo show requires --item ID");
+  if (sub !== "list" && !hasScope) fail(`winch capability repo ${sub} requires --item, --story or --epic`);
+  if (sub === "bind" && !values.remote) fail("winch capability repo bind requires --remote URL|KEY");
   if (sub === "bind" && values.branch) {
     // The convention is what phase 3 will discover by name; a custom branch
     // is allowed and takes that guarantee with it.

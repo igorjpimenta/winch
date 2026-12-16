@@ -54,7 +54,7 @@ function requireCheckedOutGitHubRepo(store, itemId) {
     throw new Error(`unsupported host for ${row.repo_id} — only github.com is supported`);
   }
   if (row.state !== "ready" || !row.path || !existsSync(path.join(row.path, ".git"))) {
-    throw new Error(`${itemId} has no ready worktree — run repo checkout first`);
+    throw new Error(`${itemId} has no ready worktree — run capability repo checkout first`);
   }
   if (!row.branch) throw new Error(`${itemId} has no bound branch`);
   return { task, row, ...parsed };
