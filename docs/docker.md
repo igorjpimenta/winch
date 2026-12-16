@@ -43,7 +43,7 @@ refuses), stores only the SHA-256 hash in SQLite, and prints the `wmcp_...`
 secret once. The server reloads profile changes on a one-second poll without a
 restart; invalid edits are rejected with a `.rejected` copy and the previous
 `.last-good` policy keeps serving. See
-[Profiles and tokens](capabilities.md#profiles-and-tokens).
+[Profiles and tokens](profiles.md).
 
 The dispatch server is a separate process and is not started by the default
 entrypoint. Run it against the same volume with an explicit command, publish
