@@ -10,14 +10,14 @@ apart:
 
 Optional plugins extend existing capabilities through a separate layer; the
 plugin host contract, manifest and `winch doctor` live in
-[Plugins](plugins.md).
+[Plugins](../plugins/README.md).
 
 ## Available capabilities
 
 | capability | applies to | adds | layer table | config | mechanics |
 |---|---|---|---|---|---|
-| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](../src/capabilities/workspace/README.md) |
-| `repo` | tasks | a worktree of a bound repository, inside that directory; one shared clone per repository | `repo_checkouts` (+ `repos`) | `repoRoot` | [repo](../src/capabilities/repo/README.md) |
+| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](../../src/capabilities/workspace/README.md) |
+| `repo` | tasks | a worktree of a bound repository, inside that directory; one shared clone per repository | `repo_checkouts` (+ `repos`) | `repoRoot` | [repo](../../src/capabilities/repo/README.md) |
 
 Each capability's mechanics live beside its module, in
 `src/capabilities/<name>/README.md`. This page covers only what is common to

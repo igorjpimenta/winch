@@ -52,7 +52,7 @@ The optional GitHub plugin publishes on its own beta line as
 compatibility; `winch doctor --fix` installs missing or mismatched npm entries
 at the exact pin. Install, login, verbs and boundaries:
 [plugins/github/winch/README.md](plugins/github/winch/README.md); plugin host
-contract, manifest and doctor: [Plugins](docs/plugins.md).
+contract, manifest and doctor: [Plugins](docs/plugins/README.md).
 
 From source instead: `npm install`, then `./bin/winch.js <command>` - or
 `npm link` for a global `winch`.
@@ -346,7 +346,7 @@ by winch, at a path derived from the item id. Rows live in `workspaces`
 receiver reads the path with `backlog_capability_read` or
 `GET /capabilities/workspace`. Switching the capability off drains live layers
 without deleting them, and the next dispatch sweep drops a closed task's row and
-directory. [Capabilities](docs/capabilities.md).
+directory. [Capabilities](docs/capabilities/README.md).
 
 ## Documentation
 
@@ -355,8 +355,8 @@ directory. [Capabilities](docs/capabilities.md).
 | Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
-| Capability registry, layers, capability read | [Capabilities](docs/capabilities.md) |
-| Plugin manifest, migrations, extensions and doctor | [Plugins](docs/plugins.md) |
+| Capability registry, layers, capability read | [Capabilities](docs/capabilities/README.md) |
+| Plugin manifest, migrations, extensions and doctor | [Plugins](docs/plugins/README.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 

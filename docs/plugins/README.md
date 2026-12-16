@@ -10,13 +10,13 @@ does not contain provider-specific plugin code.
 The harness companion packages (`@igorjpimenta/winch-openclaw`,
 `@igorjpimenta/winch-opencode`) are host-side adapters rather than
 manifest-loaded server plugins. Their identity and dispatch contract lives in
-[plugins/README.md](../plugins/README.md).
+[plugins/README.md](../../plugins/README.md).
 
 ## Available plugins
 
 | plugin | package | contributes | release line | mechanics |
 |---|---|---|---|---|
-| `github` | `@igorjpimenta/winch-github` | `repo` `prepare` verbs `push`, `pr_open`, `sync`; local-only `github` block in the `repo` read | `winch-github-<calver>` | [GitHub plugin](../plugins/github/winch/README.md) |
+| `github` | `@igorjpimenta/winch-github` | `repo` `prepare` verbs `push`, `pr_open`, `sync`; local-only `github` block in the `repo` read | `winch-github-<calver>` | [GitHub plugin](../../plugins/github/winch/README.md) |
 
 ## Manifest
 
@@ -133,4 +133,4 @@ version, exact `@igorjpimenta/winch` dependency, root export and README. Add
 its manifest install snippet and environment table to its README, keep
 provider-specific state in plugin-owned migrations, and document its interface
 here or in its package page. Release lines and publish order are in
-[Releases](releases.md).
+[Releases](../releases.md).
