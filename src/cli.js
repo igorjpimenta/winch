@@ -10,12 +10,14 @@ import { createStore } from "./store/index.js";
 import { readyTasks } from "./ready-queue.js";
 import { tick } from "./watcher.js";
 import { shipRelease } from "./release.js";
-import { collectPRs, applyMergeOutcomes, closeHitlAndFreeParents, isHitlChild } from "./merges.js";
+import { collectPRs, applyMergeOutcomes } from "./merges.js";
 import { startMcpServer } from "./mcp.js";
 import { startDispatchServer } from "./webhook/server.js";
 import { declaredFromEnv } from "./identity.js";
 import { HUMAN_AGENT } from "./reserved.js";
 import { resolveDbPath } from "./paths.js";
+import { listHitl } from "./operator/views.js";
+import { resolveHitl, webhookTest, webhookRevoke } from "./operator/actions.js";
 
 export { resolveDbPath };
 
@@ -141,37 +143,7 @@ export async function runCli(argv) {
       });
       const store = openStore(loadConfig(values));
       try {
-        const want = values.status ?? null;
-        const rows = store.item.list({ kind: "task" })
-          .filter((t) => isHitlChild(t))
-          .filter((t) => (want ? t.status === want : t.status !== "done" && t.status !== "cancelled"))
-          .map((t) => {
-            const artifacts = store.artifact.listFor(t.id);
-            const parents = store.dep.listIncoming(t.id)
-              .map((e) => store.task.get(e.from_id))
-              .filter(Boolean)
-              .map((p) => ({ id: p.id, title: p.title, status: p.status }));
-            // artifacts.uri is globally unique — a PR attached before spawn
-            // sits on the parent; surface both so the reviewer finds the link.
-            const parentUris = new Set(artifacts.map((a) => a.uri));
-            for (const p of store.dep.listIncoming(t.id)) {
-              for (const a of store.artifact.listFor(p.from_id)) {
-                if (!parentUris.has(a.uri)) {
-                  artifacts.push({ ...a, via: p.from_id });
-                  parentUris.add(a.uri);
-                }
-              }
-            }
-            return {
-              taskId: t.id,
-              title: t.title,
-              status: t.status,
-              acceptance: t.acceptance,
-              artifacts: artifacts.map((a) => ({ kind: a.kind, uri: a.uri, label: a.label, via: a.via })),
-              parents,
-            };
-          });
-        console.log(JSON.stringify(rows, null, 2));
+        console.log(JSON.stringify(listHitl(store, { status: values.status ?? null }), null, 2));
       } finally {
         store.close();
       }
@@ -188,27 +160,26 @@ export async function runCli(argv) {
       if (!taskId) fail("usage: winch resolve <taskId> [--note <text>]");
       const store = openStore(loadConfig(values));
       try {
-        const task = store.task.get(taskId);
-        if (!task) fail(`winch resolve: not found: ${taskId}`);
-        if (!isHitlChild(task)) {
-          fail(`winch resolve: ${taskId} is not a HITL child (assignee ${task.assignee_agent ?? "none"}) — only human-assigned review children resolve here`);
+        let out;
+        try {
+          out = resolveHitl(store, {
+            taskId,
+            note: values.note ?? null,
+            actor: "operator",
+            allowTerminal: true,
+          });
+        } catch (err) {
+          if (err.code === "not_found") fail(`winch resolve: not found: ${taskId}`, 2);
+          if (/is not a HITL child/.test(err.message)) {
+            const task = store.task.get(taskId);
+            fail(`winch resolve: ${taskId} is not a HITL child (assignee ${task?.assignee_agent ?? "none"}) — only human-assigned review children resolve here`, 2);
+          }
+          fail(`winch resolve: ${err.message}`, 2);
         }
-        if (task.status === "done" || task.status === "cancelled") {
-          console.log(JSON.stringify({ ok: true, task: { id: task.id, status: task.status }, doneTasks: [], alreadyResolved: true }, null, 2));
-          return;
-        }
-        const note = values.note ?? "resolved by operator";
-        const out = closeHitlAndFreeParents(store, task.id, {
-          actor: "operator",
-          resultSummary: note,
-          note: `hitl resolved: ${note}`,
-        });
-        console.log(JSON.stringify({
-          ok: true,
-          task: { id: task.id, status: store.task.get(task.id)?.status },
-          doneTasks: out.doneTasks,
-          freedParents: out.resumed,
-        }, null, 2));
+        const payload = out.alreadyResolved
+          ? { ok: true, task: out.task, doneTasks: out.doneTasks, alreadyResolved: true }
+          : { ok: true, task: out.task, doneTasks: out.doneTasks, freedParents: out.freedParents };
+        console.log(JSON.stringify(payload, null, 2));
       } finally {
         store.close();
       }
@@ -471,31 +442,21 @@ export async function runCli(argv) {
           const topic = (values.topic ?? "dispatch").trim();
           const id = values.id ?? values.executor;
           if (!topic || !id) fail("winch webhook revoke requires --id E");
-          const removed = store.webhook.remove({ topic, id });
-          if (!removed) fail(`no webhook endpoint for ${topic}/${id}`, 1);
-          console.log(JSON.stringify({ revoked: `${topic}/${id}` }));
+          try {
+            console.log(JSON.stringify(webhookRevoke(store, { topic, id })));
+          } catch (err) {
+            fail(err.message, 1);
+          }
           return;
         }
         const topic = (values.topic ?? "dispatch").trim();
         const id = values.id ?? values.executor;
-        const rows = store.webhook.list({ topic, harness: values.harness ?? null })
-          .filter((r) => !id || r.id === id);
-        if (!rows.length) fail(`no webhook endpoint for ${topic}${id ? `/${id}` : ""}`, 1);
-        const results = await Promise.all(rows.map(async (row) => {
-          const timeoutMs = row.timeoutMs ?? store.config.webhookTimeoutMs ?? 3000;
-          try {
-            const res = await fetch(row.url, {
-              method: "POST",
-              headers: { "content-type": "application/json", authorization: `Bearer ${row.bearer}` },
-              body: JSON.stringify({ type: "ping", topic: row.topic, id: row.id, harness: row.harness, executorId: row.executorId, at: Date.now() }),
-              signal: AbortSignal.timeout(timeoutMs),
-            });
-            const text = await res.text().catch(() => "");
-            return { topic: row.topic, id: row.id, harness: row.harness, executorId: row.executorId, url: row.url, ok: res.ok, status: res.status, body: text.slice(0, 500) };
-          } catch (err) {
-            return { topic: row.topic, id: row.id, harness: row.harness, executorId: row.executorId, url: row.url, ok: false, status: 0, error: String(err?.message ?? err) };
-          }
-        }));
+        let results;
+        try {
+          results = await webhookTest(store, { topic, harness: values.harness ?? null, id });
+        } catch (err) {
+          fail(err.message, 1);
+        }
         console.log(JSON.stringify(results, null, 2));
         if (results.some((r) => !r.ok)) process.exitCode = 1;
       } finally {

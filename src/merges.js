@@ -9,7 +9,16 @@
 // open HITL children close first, the PR attaches as a `pr` artifact, then
 // waiting parents cascade to done once deps resolve.
 
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { depsResolved } from "./deps.js";
+
+const execFileP = promisify(execFile);
+
+export async function defaultAsyncExec(cmd, args, opts = {}) {
+  const { stdout } = await execFileP(cmd, args, { encoding: "utf8", ...opts });
+  return stdout;
+}
 
 export function parseMarkers(body = "") {
   const out = { epicId: null, taskId: null, version: null };
@@ -252,6 +261,144 @@ export function applyMergeOutcomes(store, prs, { exec = null, cwd = process.cwd(
     }
   }
   return out;
+}
+
+//
+// Async variant used by the operator HTTP server: the only awaited operation
+// is the optional `git tag`, so the CLI stays synchronous while in-process
+// repo actions do not block the event loop.
+export async function applyMergeOutcomesAsync(store, prs, { exec = defaultAsyncExec, cwd = process.cwd(), dryRun = false } = {}) {
+  const out = { doneTasks: [], reopenedTasks: [], closedEpics: [], tagged: [], skipped: [] };
+  for (const pr of prs) {
+    const markers = parseMarkers(pr.body);
+    const state = String(pr.state ?? "").toUpperCase();
+    if (!markers.epicId && !markers.taskId) continue;
+
+    const task = markers.taskId ? store.task.get(markers.taskId) : null;
+    const epic = markers.epicId ? store.epic.get(markers.epicId) : null;
+    if (epic && task && task.epic_id !== epic.id) {
+      out.skipped.push(`pr#${pr.number}:task-epic-mismatch`);
+      continue;
+    }
+
+    if (state === "MERGED") {
+      if (task) {
+        const children = openHitlChildren(store, task.id);
+        const parents = isHitlChild(task) ? hitlParents(store, task.id) : [];
+        const needsWork = task.status !== "done" || children.length > 0;
+        if (needsWork) {
+          const displaced = task.status === "in_progress" && task.assignee_agent ? ` (displaced ${task.assignee_agent})` : "";
+          if (!dryRun) {
+            attachPrArtifact(store, (children[0] ?? task).id, pr, dryRun);
+            for (const c of children) {
+              if (c.status !== "done") {
+                store.task.update(c.id, {
+                  status: "done",
+                  result_summary: `merged via PR #${pr.number}: ${pr.title}`,
+                  actor: "merge-detector",
+                  note: `merged: PR #${pr.number}`,
+                });
+                out.doneTasks.push(c.id);
+              }
+            }
+            if (task.status !== "done") {
+              store.task.update(task.id, {
+                status: "done",
+                result_summary: `merged via PR #${pr.number}: ${pr.title}`,
+                actor: "merge-detector",
+                note: `merged: PR #${pr.number}${displaced}`,
+              });
+              out.doneTasks.push(task.id);
+            }
+            store.task.resumeDependencyWaits();
+            const waiting = new Map();
+            for (const p of parents) waiting.set(p.id, p);
+            for (const c of children) {
+              for (const p of hitlParents(store, c.id)) waiting.set(p.id, p);
+            }
+            for (const p of waiting.values()) {
+              const cur = store.task.get(p.id);
+              if (!cur || cur.status === "done" || cur.status === "cancelled" || cur.status === "in_progress") continue;
+              if (!depsResolved(store, cur.id)) continue;
+              store.task.update(cur.id, {
+                status: "done",
+                result_summary: `closed via HITL child (PR #${pr.number})`,
+                actor: "merge-detector",
+                note: `closed via HITL child: PR #${pr.number}`,
+              });
+              out.doneTasks.push(cur.id);
+              store.task.resumeDependencyWaits();
+            }
+          } else {
+            if (task.status !== "done") out.doneTasks.push(task.id);
+            for (const c of children) out.doneTasks.push(c.id);
+            for (const p of parents) out.doneTasks.push(p.id);
+          }
+        }
+      }
+      if (markers.epicId && markers.version) {
+        if (epic && epic.status !== "done") {
+          if (!dryRun) store.epic.update(epic.id, { status: "done", actor: "merge-detector", note: `release ${markers.version}` });
+          out.closedEpics.push(epic.id);
+        }
+        const releaseTask = task;
+        const releaseNote = `release shipped: ${markers.version}`;
+        const already = releaseTask
+          ? store.event.listFor(releaseTask.id).some((e) => e.note === releaseNote)
+          : null;
+        if (!releaseTask) out.skipped.push(`release:${markers.version} (no release task)`);
+        if (exec) {
+          if (!out.tagged.includes(markers.version)) {
+            if (!dryRun) {
+              try { await exec("git", ["tag", markers.version], { cwd, encoding: "utf8", stdio: "ignore" }); } catch { out.skipped.push(`tag:${markers.version}`); continue; }
+            }
+            out.tagged.push(markers.version);
+          }
+          if (releaseTask && !already && !dryRun) {
+            const cur = store.task.get(releaseTask.id);
+            store.event.append({
+              itemId: releaseTask.id, fromStatus: cur.status, toStatus: cur.status,
+              kind: "release.shipped", actor: "merge-detector", note: releaseNote,
+            });
+          }
+        } else if (releaseTask && !already) {
+          out.skipped.push(`release:${markers.version} (no tag executor)`);
+        }
+      }
+    } else if (state === "CLOSED") {
+      if (task) {
+        const reopenable = task.status === "in_progress" || task.status === "review"
+          || (task.status === "blocked" && task.gate_type);
+        if (reopenable) {
+          const dissolved = task.status === "blocked" && task.gate_type;
+          if (!dryRun) {
+            store.task.update(task.id, {
+              status: task.assignee_agent ? "ready" : "backlog",
+              gate_type: null, blocked_at: null,
+              actor: "merge-detector",
+              note: dissolved ? `gate dissolved: closed unmerged PR #${pr.number}` : `closed unmerged: PR #${pr.number}`,
+            });
+          }
+          out.reopenedTasks.push(task.id);
+        }
+      }
+    } else {
+      out.skipped.push(`pr#${pr.number}:${state || "unknown"}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Pull PR rows via gh in `cwd`. exec is injectable; returns parsed JSON.
+ */
+export async function collectPRsAsync({ exec = defaultAsyncExec, cwd = process.cwd(), limit = 100 } = {}) {
+  const raw = await exec(
+    "gh",
+    ["pr", "list", "--state", "merged", "--state", "closed", "--limit", String(limit), "--json", "number,title,body,state,url"],
+    { cwd, encoding: "utf8" }
+  );
+  return JSON.parse(raw);
 }
 
 /**

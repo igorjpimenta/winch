@@ -2,7 +2,15 @@
 // that carries the backlog markers the merge detector keys on (`Backlog:
 // <item-id>`, optional `Backlog-Task: <task-id>`, optional `Release: vX.Y.Z`).
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileP = promisify(execFile);
+
+async function defaultAsyncExec(cmd, args, opts = {}) {
+  const { stdout } = await execFileP(cmd, args, { encoding: "utf8", ...opts });
+  return stdout;
+}
 
 export function renderReleaseNotes(store, epicId) {
   const epic = store.epic.get(epicId);
@@ -73,6 +81,39 @@ export function shipRelease(store, { epicId, taskId = null, version = null, base
     "--title", `docs(release): ${epic.title}`,
     "--body", body,
   ]).trim();
+  return { prUrl, branch, notes, notesPath };
+}
+
+export async function shipReleaseAsync(store, { epicId, taskId = null, version = null, base = "main", cwd = process.cwd(), exec = defaultAsyncExec } = {}) {
+  const epic = store.epic.get(epicId);
+  if (!epic) throw new Error(`epic not found: ${epicId}`);
+  const slug = epicId.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const branch = `release/${slug}`;
+  const notes = renderReleaseNotes(store, epicId);
+  const marker = [`Backlog: ${epicId}`];
+  if (taskId) marker.push(`Backlog-Task: ${taskId}`);
+  if (version) marker.push(`Release: ${version}`);
+  const notesPath = `RELEASE-NOTES-${epicId}.md`;
+
+  const sh = async (cmd, args) => exec(cmd, args, { cwd, encoding: "utf8" });
+  try { await sh("git", ["checkout", base]); } catch { /* fresh branch from current HEAD */ }
+  await sh("git", ["checkout", "-B", branch]);
+  await sh("bash", ["-c", `cat > ${notesPath} <<'RELEASE_NOTES_EOF'\n${notes}\nRELEASE_NOTES_EOF`]);
+  await sh("git", ["add", notesPath]);
+  await sh("git", ["commit", "-m", `docs(release): ${epic.title}`]);
+  await sh("git", ["push", "-u", "origin", branch, "--force-with-lease"]);
+  const body = [
+    notes,
+    "",
+    "---",
+    marker.join(" · "),
+    "_Opened by winch release automation; merge closes the loop with the merge detector._",
+  ].join("\n");
+  const prUrl = (await sh("gh", [
+    "pr", "create", "--base", base, "--head", branch,
+    "--title", `docs(release): ${epic.title}`,
+    "--body", body,
+  ])).trim();
   return { prUrl, branch, notes, notesPath };
 }
 
