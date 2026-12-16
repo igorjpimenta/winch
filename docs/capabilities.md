@@ -237,8 +237,16 @@ of four generic MCP tools, so a new capability adds no tool definition:
 | `backlog_capability_prepare` | class `prepare` (network) | `checkout` | `provision` |
 | `backlog_capability_admin` | class `admin` | `prune`, `remote_add` | none |
 
-Every call runs the same gate order: declared verb and class match the tool,
-then the deployment toggle (`capability is off`), then ownership for
-item-scoped verbs (`read`/`bind`/`prepare` need the item assigned to the
-caller; admin-tool operations are not item-scoped), then argument validation
-against the same schema `describe` returns.
+Every capability call passes the same gates in order. The first refusal stops
+the call before the capability's action handler runs:
+
+1. **Verb and class** — the declared verb must exist and belong to the calling
+   tool's class (`backlog_capability_admin` also admits `bind`).
+2. **Toggle** — the capability must be enabled, or the call is refused with
+   `capability is off`.
+3. **Ownership** — item-scoped verbs (`read`/`bind`/`prepare`) require an
+   `itemId`, and that item must be assigned to the caller. Admin operations are
+   not item-scoped.
+4. **Arguments** — the payload must match the verb's schema from
+   `backlog_capability_describe`: no unknown keys, and all required fields,
+   types, and enum values satisfied.
