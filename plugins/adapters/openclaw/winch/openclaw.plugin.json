@@ -37,6 +37,15 @@
       "winchConsumerId": {
         "type": "string",
         "description": "Stable consumer id shared by this gateway's executors. Default: harness:hostname."
+      },
+      "hitlTools": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Wake-child tool names (exact or * glob) gated through winch permissions; native ask_user and winch tools are never gated."
+      },
+      "hitlTimeoutMs": {
+        "type": "integer",
+        "description": "How long before_tool_call waits for a winch decision (max 600000; host hook timeout still applies)."
       }
     }
   }

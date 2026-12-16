@@ -160,7 +160,7 @@ test("current setup reports usage from session.step.ended, not message.updated",
       },
       event: {
         subscribe: async function* ({ types, signal }) {
-          assert.deepEqual(types, ["session.step.ended"]);
+          assert.deepEqual(types, ["session.step.ended", "form.created", "form.replied", "form.cancelled"]);
           yield { type: "session.step.ended", data: {
             sessionID: "ses_current", assistantMessageID: "msg_current", finish: "stop",
             tokens: { input: 10, output: 5, cache: { read: 3, write: 0 } }, cost: 0.2,

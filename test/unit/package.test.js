@@ -145,16 +145,16 @@ test("claude plugin ships no legacy hook, collector, settings patch or transcrip
 });
 
 test("the opencode adapter ships every module it imports", () => {
-  const dir = path.join(root, "plugins/opencode/winch");
+  const dir = path.join(root, "plugins/adapters/opencode/winch");
   const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
   assert.equal(pkg.name, "@igorjpimenta/winch-opencode");
-  assertPackageImportsShip(dir, pkg, ["index.js", "hooks.js", "dispatch.js", "resume.js", "usage.js", "identity.js"]);
+  assertPackageImportsShip(dir, pkg, ["index.js", "hooks.js", "dispatch.js", "resume.js", "usage.js", "identity.js", "hitl.js"]);
 });
 
 test("the openclaw adapter ships every module it imports", () => {
-  const dir = path.join(root, "plugins/openclaw/winch");
+  const dir = path.join(root, "plugins/adapters/openclaw/winch");
   const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
-  assertPackageImportsShip(dir, pkg, ["index.js", "meta.js", "dispatch.js", "wake.js", "usage.js"]);
+  assertPackageImportsShip(dir, pkg, ["index.js", "meta.js", "dispatch.js", "wake.js", "usage.js", "hitl.js"]);
 });
 
 test("the publish workflow carries the claude release line", () => {

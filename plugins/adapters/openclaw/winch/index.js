@@ -3,6 +3,7 @@ import { buildWinchMeta } from "./meta.js";
 import { createWakeGuard, postSettle, registerReceiver, startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
 import { accumulateUsage, carriesItemId, llmOutputUsage, remember, reportReplyUsage } from "./usage.js";
 import { buildWake } from "./wake.js";
+import { createOpenClawHitl } from "./hitl.js";
 import { hostname } from "node:os";
 
 // One process, several plugin instances: they reconcile the same core, so the
@@ -49,6 +50,15 @@ export default definePluginEntry({
         type: "string",
         description: "OpenClaw CLI entry used to start a wake session (default: the shim beside the gateway entry).",
       },
+      hitlTools: {
+        type: "array",
+        items: { type: "string" },
+        description: "Wake-child tool names (exact or * glob) gated through winch permissions; native ask_user and winch tools are never gated.",
+      },
+      hitlTimeoutMs: {
+        type: "integer",
+        description: "How long before_tool_call waits for a winch decision (max 600000; host hook timeout still applies).",
+      },
     },
   }),
   register: (api) => {
@@ -56,6 +66,7 @@ export default definePluginEntry({
     const harness = cfg.winchHarness ?? process.env.WINCH_HARNESS ?? "openclaw";
     const consumerId = cfg.winchConsumerId ?? process.env.WINCH_CONSUMER_ID ?? `${harness}:${hostname()}`;
     const executorId = cfg.winchExecutorId ?? process.env.WINCH_EXECUTOR_ID ?? null;
+    const hitl = createOpenClawHitl({ cfg, harness, consumerId, logger: api.logger });
     // Only sessions that have made a winch call are bound to an item, so only
     // those carry usage the server can attribute.
     const engaged = new Set();
@@ -68,6 +79,9 @@ export default definePluginEntry({
         if (stamp && carriesItemId(stamp.params)) remember(engaged, stamp.params._meta.winch.session);
         return stamp;
       });
+      if (hitl.enabled) {
+        api.on("before_tool_call", (event, ctx) => hitl.gateToolCall(event, ctx), { timeoutMs: hitl.timeoutMs });
+      }
       api.on("llm_output", (event, ctx) => {
         const snap = llmOutputUsage(event, ctx);
         if (snap) accumulateUsage(runs, snap);

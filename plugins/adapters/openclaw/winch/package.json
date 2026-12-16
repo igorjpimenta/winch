@@ -18,6 +18,7 @@
     "meta.js",
     "dispatch.js",
     "wake.js",
+    "hitl.js",
     "openclaw.plugin.json",
     "README.md",
     "usage.js"

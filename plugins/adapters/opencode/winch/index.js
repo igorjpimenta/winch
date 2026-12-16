@@ -3,6 +3,7 @@ import { stampWinchEvent } from "./identity.js";
 import { startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
 import { carriesItemId, infoFromStepEnded, isFinalAssistant, remember, reportAssistantUsage } from "./usage.js";
 import { buildWakeArgs, buildWakeEnv, isInvalidSessionSignal, rebindWakeAlias } from "./resume.js";
+import { attachOpenCodeHitl } from "./hitl.js";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os, { hostname } from "node:os";
@@ -236,6 +237,16 @@ export default {
       // rather than trusting whatever the model wrote there.
       if (stampWinchEvent(event, agent, consumerId, executorId) && carriesItemId(event.input)) remember(engaged, event.sessionID);
     });
+    const hitl = await attachOpenCodeHitl({
+      ctx,
+      cfg,
+      harness,
+      consumerId,
+      agents,
+      env: process.env,
+      logger: console,
+    });
+    let disposeEvents = null;
     if (typeof ctx.event?.subscribe === "function") {
       const controller = new AbortController();
       // The current host has no message.* events: it validates subscription types and
@@ -245,7 +256,18 @@ export default {
       const models = new Map();
       void (async () => {
         try {
-          for await (const event of ctx.event.subscribe({ types: ["session.step.ended"], signal: controller.signal })) {
+          for await (const event of ctx.event.subscribe({
+            types: ["session.step.ended", "form.created", "form.replied", "form.cancelled"],
+            signal: controller.signal,
+          })) {
+            if (event?.type === "form.created") {
+              hitl?.onFormCreated?.(event.data?.form);
+              continue;
+            }
+            if (event?.type === "form.replied" || event?.type === "form.cancelled") {
+              hitl?.onFormSettled?.(event.data);
+              continue;
+            }
             if (event?.type !== "session.step.ended") continue;
             const data = event.data ?? {};
             if (!data.sessionID || !engaged.has(data.sessionID)) continue;
@@ -264,7 +286,15 @@ export default {
           }
         } catch { /* subscription closed */ }
       })();
-      return () => controller.abort();
+      disposeEvents = () => controller.abort();
+    } else if (hitl) {
+      console.warn("winch: event subscription unavailable; OpenCode poll forms cannot be bridged");
+    }
+    if (disposeEvents || hitl) {
+      return () => {
+        disposeEvents?.();
+        hitl?.dispose?.();
+      };
     }
   },
   async server() {
