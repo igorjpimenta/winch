@@ -189,7 +189,7 @@ tree.
 When the GitHub plugin is loaded, the same `data` block also carries the
 plugin's local-only `github` block (connection/disabled state, `github.com`
 owner/repo, latest PR row and last sync time); it never calls the network on a
-read. See [plugins/github/winch/README.md](../../../plugins/github/winch/README.md).
+read. See [plugins/server/github/winch/README.md](../../../plugins/server/github/winch/README.md).
 
 ## Failures
 

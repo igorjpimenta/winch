@@ -137,7 +137,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: plugins/openclaw/winch
+        working-directory: plugins/adapters/openclaw/winch
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -217,7 +217,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: plugins/opencode/winch
+        working-directory: plugins/adapters/opencode/winch
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -296,7 +296,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: plugins/github/winch
+        working-directory: plugins/server/github/winch
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -337,7 +337,7 @@ jobs:
           set -euo pipefail
           CORE_DEP="$(node -p "require('./package.json').dependencies['@igorjpimenta/winch']")"
           if [ -z "$CORE_DEP" ] || [ "$CORE_DEP" = "undefined" ]; then
-            echo "::error::plugins/github/winch/package.json has no exact @igorjpimenta/winch dependency"
+            echo "::error::plugins/server/github/winch/package.json has no exact @igorjpimenta/winch dependency"
             exit 1
           fi
           if ! npm view "@igorjpimenta/winch@$CORE_DEP" version >/dev/null 2>&1; then

@@ -9,8 +9,10 @@ fan every work-making transition out to consumers, so a harness wakes agents
 from the queue instead of polling it.
 
 Winch is harness-agnostic: the server contains no harness-specific code. The
-adapters under `plugins/` are optional and installed per harness; the MCP
-contract itself is the only integration surface.
+harness adapters under `plugins/adapters/` are optional and installed per
+harness, and the server plugins under `plugins/server/` are optional packages
+loaded from winch's manifest; the MCP contract itself is the only integration
+surface.
 
 - **Spec in the records** - goal, acceptance criteria, dependencies, tags all written once by the planner.
 - **Atomic claim** - CAS under a lease; highest-priority ready task selected when no id is given.
@@ -51,8 +53,9 @@ The optional GitHub plugin publishes on its own beta line as
 `winch doctor` checks manifest pins, installed/exported versions and core
 compatibility; `winch doctor --fix` installs missing or mismatched npm entries
 at the exact pin. Install, login, verbs and boundaries:
-[plugins/github/winch/README.md](plugins/github/winch/README.md); plugin host
-contract, manifest and doctor: [Plugins](docs/plugins/README.md).
+[plugins/server/github/winch/README.md](plugins/server/github/winch/README.md);
+plugin classes: [Plugins](plugins/README.md); manifest and doctor:
+[Server plugins](plugins/server/README.md).
 
 From source instead: `npm install`, then `./bin/winch.js <command>` - or
 `npm link` for a global `winch`.
@@ -115,7 +118,7 @@ channel: either `_meta.winch` (`{ agent, session, harness }`) or flat
 `winch_agent` / `winch_session` arguments - halves never splice across
 channels. Mutating calls without a full pair refuse; the adapters do this
 stamping automatically. Full contract, per-dimension table and adapter setup:
-[plugins/README.md](plugins/README.md).
+[plugins/adapters/README.md](plugins/adapters/README.md).
 
 ## Dispatch
 
@@ -356,7 +359,7 @@ directory. [Capabilities](docs/capabilities/README.md).
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Capability registry, layers, capability read | [Capabilities](docs/capabilities/README.md) |
-| Plugin manifest, migrations, extensions and doctor | [Plugins](docs/plugins/README.md) |
+| Plugin classes, manifest, migrations, extensions and doctor | [Plugins](plugins/README.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 
@@ -473,7 +476,7 @@ calling harness's companion plugin (`_meta.winch`), which overwrites
 unconditionally, so model-supplied meta cannot impersonate an agent. A call
 whose agent or session is unstamped fails loudly instead of minting a default
 key. Full contract, per-dimension table and harness adapter setup snippets:
-[plugins/README.md](plugins/README.md).
+[plugins/adapters/README.md](plugins/adapters/README.md).
 
 ## Configuration
 

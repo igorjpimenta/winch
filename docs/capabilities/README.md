@@ -10,7 +10,7 @@ apart:
 
 Optional plugins extend existing capabilities through a separate layer; the
 plugin host contract, manifest and `winch doctor` live in
-[Plugins](../plugins/README.md).
+[Server plugins](../../plugins/server/README.md).
 
 ## Available capabilities
 

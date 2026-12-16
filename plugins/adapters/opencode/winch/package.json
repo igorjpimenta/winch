@@ -1,0 +1,27 @@
+{
+  "name": "@igorjpimenta/winch-opencode",
+  "version": "2026.12.14-beta.1",
+  "description": "OpenCode companion for winch: stamps agent and session identity on winch tool calls, receives HTTP dispatch wakes, reports LLM usage, and reconciles assigned in-progress work. No SDK dependency — a plain id/setup/server export.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/igorjpimenta/winch.git",
+    "directory": "plugins/adapters/opencode/winch"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "hooks.js",
+    "identity.js",
+    "dispatch.js",
+    "usage.js"
+  ],
+  "main": "index.js"
+}

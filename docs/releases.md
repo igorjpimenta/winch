@@ -49,7 +49,7 @@ A package that has never been on npmjs — including `@igorjpimenta/winch-github
 on its first beta — needs one interactive publish before any of that: the
 exchange answers `package not found`, so the tag workflow cannot create it.
 Run `npm publish --tag beta` from the package directory (repo root for core,
-`plugins/github/winch` for the GitHub plugin) with 2FA, then
+`plugins/server/github/winch` for the GitHub plugin) with 2FA, then
 `npm trust github <pkg> --repo igorjpimenta/winch --file publish.yml
 --allow-publish`. npm also tags a package's first publish `latest`, so point
 `beta` at it and drop `latest`:
