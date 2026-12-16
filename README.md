@@ -51,7 +51,8 @@ The optional GitHub plugin publishes on its own beta line as
 `winch doctor` checks manifest pins, installed/exported versions and core
 compatibility; `winch doctor --fix` installs missing or mismatched npm entries
 at the exact pin. Install, login, verbs and boundaries:
-[plugins/github/winch/README.md](plugins/github/winch/README.md).
+[plugins/github/winch/README.md](plugins/github/winch/README.md); plugin host
+contract, manifest and doctor: [Plugins](docs/plugins.md).
 
 From source instead: `npm install`, then `./bin/winch.js <command>` - or
 `npm link` for a global `winch`.
@@ -355,6 +356,7 @@ directory. [Capabilities](docs/capabilities.md).
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Capability registry, layers, capability read | [Capabilities](docs/capabilities.md) |
+| Plugin manifest, migrations, extensions and doctor | [Plugins](docs/plugins.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 

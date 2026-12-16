@@ -8,6 +8,10 @@ apart:
   capability this deployment has touched;
 - the **layer** — the per-item data the capability owns, in its own table.
 
+Optional plugins extend existing capabilities through a separate layer; the
+plugin host contract, manifest and `winch doctor` live in
+[Plugins](plugins.md).
+
 ## Available capabilities
 
 | capability | applies to | adds | layer table | config | mechanics |
@@ -19,20 +23,6 @@ Each capability's mechanics live beside its module, in
 `src/capabilities/<name>/README.md`. This page covers only what is common to
 all of them: the registry, the layer lifecycle, the item contract and the read
 surfaces.
-
-### Plugin extensions
-
-A plugin loaded from `~/.winch/plugins.json` (exact CalVer pins, checked by
-`winch doctor [--fix]`) can extend an existing capability through the core
-registration API without adding a new capability. The optional GitHub plugin
-`@igorjpimenta/winch-github` extends `repo` with the `prepare` verbs `push`,
-`pr_open` and `sync`, and adds a local-only `github` block to the `repo` read
-(`connected`, `host`, `owner`, `repo`, `pr`, `lastSyncedAt`, `disabled`,
-`reason`). Plugin tables are created by plugin-owned migrations recorded in
-core `plugin_migrations`. Credential failures disable only the plugin — its
-verbs refuse `plugin disabled: <reason>` and the read reports that reason
-while core `repo` verbs and reads keep working. Release/tag automation is not
-part of core or plugins in v1.
 
 ## The registry
 

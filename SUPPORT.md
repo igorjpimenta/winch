@@ -18,6 +18,8 @@ Before opening an issue, search existing issues and read the docs:
   routing, recovery, and CLI
 - [`docs/capabilities.md`](docs/capabilities.md) — capability registry,
   workspaces, and repo capabilities
+- [`docs/plugins.md`](docs/plugins.md) — plugin manifest, loading, migrations,
+  capability extensions, and `winch doctor`
 - [`docs/docker.md`](docs/docker.md) — running winch on a host persistently
 - [`docs/releases.md`](docs/releases.md) — release lines and publishing
 - [`plugins/README.md`](plugins/README.md) — harness adapter setup
