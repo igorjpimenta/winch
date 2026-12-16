@@ -142,7 +142,6 @@ export function createOpenClawHitl({
       timedOut = true;
       controller.abort();
     }, Math.max(1, effectiveTimeoutMs - 500));
-    timer.unref?.();
 
     let openedId = null;
     let decision = null;
