@@ -17,7 +17,7 @@ import { declaredFromEnv } from "./identity/index.js";
 import { HUMAN_AGENT } from "./identity/reserved.js";
 import { resolveDbPath } from "./store/paths.js";
 import { CAPABILITIES } from "./capabilities/index.js";
-import { defaultProfilesPath, loadProfilesForCli } from "./capabilities/profiles.js";
+import { defaultProfilesPath, loadProfilesForCli } from "./profiles/index.js";
 
 export { resolveDbPath };
 

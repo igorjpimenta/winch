@@ -9,20 +9,20 @@ tokens that select one profile. The user-facing contract is
 
 | path | holds |
 |---|---|
-| `src/capabilities/profiles.js` | public surface; keep exports stable |
-| `src/capabilities/profiles/common.js` | paths, `ProfileError`, value helpers |
-| `src/capabilities/profiles/yaml.js` | strict YAML parsing and key/line diagnostics |
-| `src/capabilities/profiles/constraints.js` | `allow`/`deny`/`allowValues`/`denyValues` validation |
-| `src/capabilities/profiles/tools.js` | tool globs, class admission, verb grants, wildcard expansion |
-| `src/capabilities/profiles/compile.js` | root shape, `extends`, snapshot compilation |
-| `src/capabilities/profiles/lifecycle.js` | accept/reject, last-good fallback, CLI loader, watcher |
-| `src/capabilities/profiles/README.md` | profiles and token contract |
-| `src/capabilities/access.js` | request scope, visibility and constraint evaluation |
+| `src/profiles/index.js` | public surface; keep exports stable |
+| `src/profiles/common.js` | paths, `ProfileError`, value helpers |
+| `src/profiles/yaml.js` | strict YAML parsing and key/line diagnostics |
+| `src/profiles/constraints.js` | `allow`/`deny`/`allowValues`/`denyValues` validation |
+| `src/profiles/tools.js` | tool globs, class admission, verb grants, wildcard expansion |
+| `src/profiles/compile.js` | root shape, `extends`, snapshot compilation |
+| `src/profiles/lifecycle.js` | accept/reject, last-good fallback, CLI loader, watcher |
+| `src/profiles/README.md` | profiles and token contract |
+| `src/profiles/access.js` | request scope, visibility and constraint evaluation |
 | `src/store/mcp-tokens.js` | hashed token store (`mcp_tokens`) |
 | `src/mcp/http.js` | bearer auth, per-request profile token resolution, HTTP 403 denials |
 | `src/tools/capability.js` | capability verb dispatch and ownership gates |
-| `test/unit/src/capabilities/profiles.test.js` | compile, inheritance, lifecycle and watcher |
-| `test/unit/src/capabilities/access.test.js` | visibility, constraint reasons, ownership bypass |
+| `test/unit/src/profiles/profiles.test.js` | compile, inheritance, lifecycle and watcher |
+| `test/unit/src/profiles/access.test.js` | visibility, constraint reasons, ownership bypass |
 | `test/unit/src/store/mcp-tokens.test.js` | token hashing, resolve and revocation |
 | `test/unit/src/mcp/http.test.js` | startup, auth, filtering, denials and reload |
 | `test/unit/src/tools/capability.test.js` | capability dispatch through profile access |

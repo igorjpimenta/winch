@@ -341,7 +341,7 @@ directory. [Capabilities](src/capabilities/README.md).
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Capability registry, layers, capability read | [Capabilities](src/capabilities/README.md) |
-| MCP profiles, profile tokens and HTTP tool scoping | [Profiles and tokens](src/capabilities/profiles/README.md) |
+| MCP profiles, profile tokens and HTTP tool scoping | [Profiles and tokens](src/profiles/README.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 
@@ -393,7 +393,7 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
   with `winch mcp token add --profile <name>`; tokens are stored hashed in
   SQLite, carry exactly one profile, and revoke immediately. Denied `tools/call`
   requests answer HTTP 403 JSON-RPC `-32003 forbidden` with a distinct
-  `data.reason`. See [Profiles and tokens](src/capabilities/profiles/README.md).
+  `data.reason`. See [Profiles and tokens](src/profiles/README.md).
 - Terminate TLS in front (Caddy / Traefik / ingress); point harnesses at
   `https://<host>/mcp` with the bearer, profile token, and `X-Winch-Harness`
   headers - the same contract as `serve --mcp http` locally. LangGraph needs

@@ -33,12 +33,12 @@ import {
   fullAccess,
   resolveAccess,
   visibleTools,
-} from "../capabilities/access.js";
+} from "../profiles/access.js";
 import { checkVerbAdmission } from "../tools/capability.js";
 import {
   createProfilesManager,
   defaultProfilesPath,
-} from "../capabilities/profiles.js";
+} from "../profiles/index.js";
 import { PROFILE_TOKEN_RE as TOKEN_RE } from "../store/mcp-tokens.js";
 
 const FORBIDDEN_CODE = -32003;

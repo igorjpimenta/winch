@@ -6,7 +6,7 @@ import path from "node:path";
 import http from "node:http";
 import { createStore } from "../../../../src/store/index.js";
 import { startMcpHttpServer } from "../../../../src/mcp/http.js";
-import { lastGoodPath } from "../../../../src/capabilities/profiles.js";
+import { lastGoodPath } from "../../../../src/profiles/index.js";
 import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
 
 const BEARER = "test-bearer";

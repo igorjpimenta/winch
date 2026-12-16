@@ -1,6 +1,6 @@
 import { ok, err } from "./shared.js";
 import { CAPABILITIES } from "../capabilities/index.js";
-import { checkCapabilityAccess, canBypassOwnership } from "../capabilities/access.js";
+import { checkCapabilityAccess, canBypassOwnership } from "../profiles/access.js";
 
 const CLASS_TOOL = {
   read: "backlog_capability_read",

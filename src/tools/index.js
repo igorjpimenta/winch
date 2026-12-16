@@ -9,7 +9,7 @@ import { assertCleanTriple } from "../identity/index.js";
 import { resolveRequestConfig } from "../config.js";
 import { TOOL_DEFS } from "./definitions.js";
 import { err } from "./shared.js";
-import { accessAllowsTool, checkToolAccess } from "../capabilities/access.js";
+import { accessAllowsTool, checkToolAccess } from "../profiles/access.js";
 import { createCapabilityTools } from "./capability.js";
 import { createClaimTools } from "./claim.js";
 import { createAcceptWakeTools } from "./accept-wake.js";

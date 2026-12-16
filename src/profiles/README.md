@@ -130,9 +130,8 @@ an absent start. Sessions read the current snapshot on each request.
   serving; `.last-good` uses the original accepted bytes if the active write did
   not land.
 
-The implementation lives in `src/capabilities/profiles.js` and its modules
-under `src/capabilities/profiles/` (YAML parsing, constraints, tool compilation,
-extends/compile orchestration, lifecycle, watcher), `src/capabilities/access.js`
-(scope and constraint evaluation), `src/store/mcp-tokens.js` (hashed token
-store), and `src/mcp/http.js` (authentication, per-request access, HTTP 403
-denials).
+The implementation lives in `src/profiles/` (YAML parsing, constraints, tool
+compilation, extends/compile orchestration, lifecycle, watcher, and request
+scope/constraint evaluation in `access.js`), `src/store/mcp-tokens.js` (hashed
+token store), and `src/mcp/http.js` (authentication, per-request access, HTTP
+403 denials).

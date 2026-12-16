@@ -1,21 +1,21 @@
-// Public surface for user-shipped capability profiles. Implementation lives
-// in ./profiles/ split by concern.
+// Public surface for user-shipped profiles. Implementation lives in this
+// directory, split by concern.
 
 export {
   ProfileError,
   defaultProfilesPath,
   lastGoodPath,
   resolveProfilesPath,
-} from "./profiles/common.js";
+} from "./common.js";
 
 export {
   compileProfiles,
   compileProfilesText,
   parseProfiles,
-} from "./profiles/compile.js";
+} from "./compile.js";
 
 export {
   ProfilesManager,
   createProfilesManager,
   loadProfilesForCli,
-} from "./profiles/lifecycle.js";
+} from "./lifecycle.js";

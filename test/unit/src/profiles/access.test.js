@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compileProfilesText } from "../../../../src/capabilities/profiles.js";
+import { compileProfilesText } from "../../../../src/profiles/index.js";
 import {
   canBypassOwnership,
   checkCapabilityAccess,
@@ -9,7 +9,7 @@ import {
   fullAccess,
   resolveAccess,
   visibleTools,
-} from "../../../../src/capabilities/access.js";
+} from "../../../../src/profiles/access.js";
 import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
 
 const { snapshot } = compileProfilesText(`profiles:

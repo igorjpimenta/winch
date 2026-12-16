@@ -1,5 +1,5 @@
-import { CAPABILITIES } from "../index.js";
-import { TOOL_DEFS } from "../../tools/definitions.js";
+import { CAPABILITIES } from "../capabilities/index.js";
+import { TOOL_DEFS } from "../tools/definitions.js";
 import { isPlainObject } from "./common.js";
 import { frameError } from "./yaml.js";
 import { parseConstraint } from "./constraints.js";

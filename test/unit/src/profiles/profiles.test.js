@@ -9,7 +9,7 @@ import {
   defaultProfilesPath,
   lastGoodPath,
   loadProfilesForCli,
-} from "../../../../src/capabilities/profiles.js";
+} from "../../../../src/profiles/index.js";
 
 const FIXED = () => new Date("2026-12-15T15:03:00Z");
 
