@@ -237,11 +237,8 @@ of four generic MCP tools, so a new capability adds no tool definition:
 | `backlog_capability_prepare` | class `prepare` (network) | `checkout` | `provision` |
 | `backlog_capability_admin` | class `admin` | `prune`, `remote_add` | none |
 
-Every call runs the same gate order: tool visibility under the request's
-profile, declared verb and class match the tool, capability/verb and argument
-policy, the deployment toggle (`capability is off`), ownership for item-scoped
-verbs (`read`/`bind`/`prepare` need the item assigned to the caller unless the
-profile sets `bypassOwnership: true` or the request has full access), then
-argument validation against the same schema `describe` returns. Requests are
-scoped by the fixed `~/.winch/profiles.yaml` file and the request's profile
-token across every MCP tool; see [Profiles and tokens](profiles.md).
+Every call runs the same gate order: declared verb and class match the tool,
+then the deployment toggle (`capability is off`), then ownership for
+item-scoped verbs (`read`/`bind`/`prepare` need the item assigned to the
+caller; admin-tool operations are not item-scoped), then argument validation
+against the same schema `describe` returns.
