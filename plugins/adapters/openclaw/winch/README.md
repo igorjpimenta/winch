@@ -71,6 +71,8 @@ on each release; there is no npm dependency on the core server.
 | `winchConsumerId` | `WINCH_CONSUMER_ID` or `harness:hostname` | stable webhook identity |
 | `dispatchReconcileMs` | `30000` | recovery interval |
 | `dispatchOpenclawBin` | shim beside the gateway entry | CLI used to start a wake session |
+| `hitlTools` | `[]` | wake-child tool names (exact or `*` globs) gated through winch permissions; `ask_user` and winch tools are never gated |
+| `hitlTimeoutMs` | `600000` | how long `before_tool_call` waits for a winch decision; clamped to 1s–600000ms and bounded by the host hook timeout |
 
 Environment:
 
@@ -85,10 +87,26 @@ Environment:
 
 Requires OpenClaw ≥ 2026.5.18 (declared as `openclaw.install.minHostVersion`).
 
+## Permission gating (HITL)
+
+For wake children (`WINCH_WAKE_ITEM_ID` or `WINCH_WAKE_SESSION_ID`), tools
+named in `hitlTools` are intercepted by a `before_tool_call` hook and opened as
+winch permission rows through `POST /hitl/open` + `/hitl/wait` on
+`WINCH_DISPATCH_URL` (authenticated with `WINCH_DISPATCH_TOKEN` when set). Set
+`WINCH_HITL_ENABLED=0` or `hitlEnabled: false` to disable the gate.
+
+- Allow lets the tool call proceed; deny blocks it with the operator's reason.
+- A pre-ownership request denies immediately with no row.
+- Timeout, host abort, or a bridge failure cancels any pending row and blocks
+  the call (fail closed). Waits are capped by the host hook timeout
+  (`hitlTimeoutMs`, max 600000ms).
+- Winch tools and `ask_user` are never gated. OpenClaw exposes no hook for
+  native `ask_user` or host-managed approvals, so those remain in the host UI.
+
 ## Human artifacts (HITL)
 
-This plugin adds no HITL logic — the server owns it. What an OpenClaw session
-needs to know:
+The server owns the human review queue. What an OpenClaw session needs to
+know:
 
 - **Agents** get the PR protocol from the claim handoff's `receiverPrompt`:
   put `Backlog:` / `Backlog-Task:` in the PR body, attach with

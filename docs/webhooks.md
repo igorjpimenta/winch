@@ -172,10 +172,11 @@ Operator CLI contract:
 - **Deny** returns `{behavior:"deny", message, interrupt}`; the reason is
   optional and `interrupt` is `false` unless `--interrupt` is passed.
 - **Poll** `winch hitl answer <id>` accepts pending poll ids only (permission
-  ids are rejected). Answer keys must match question texts and values must
-  match offered option labels where options are given. It returns
-  `allow + updatedInput` with echoed `questions`, `answers`, and optional
-  `response`.
+  ids are rejected). Answer keys must match question text, header, or explicit
+  question `key`; values must match offered option labels unless the question
+  sets `custom: true`, in which case any non-empty string is accepted. It
+  returns `allow + updatedInput` with echoed `questions`, `answers`, and
+  optional `response`.
 - **Ownership lost during wait**: if a heartbeat finds the attempt or lease
   gone, the waiter closes the request as `cancelled` and returns deny with a
   stop instruction.
@@ -190,7 +191,44 @@ input JSON — one-shot, never a standing allow or answer.
 The Claude plugin's bundled `permission_prompt` MCP tool implements this path
 for wake children (`--permission-mode auto --permission-prompts host
 --permission-prompt-tool mcp__winch__permission_prompt`); its sidecar runs
-`winch hitl sweep` on an interval.
+`winch hitl sweep` on an interval. The dispatch server also runs the
+waiter-lost sweep on every dispatch sweep.
+
+### HTTP HITL bridge
+
+Adapters that cannot run an MCP permission tool use the authenticated HTTP
+endpoints on the dispatch server (`WINCH_DISPATCH_TOKEN`, when set):
+
+    POST /hitl/open    # {kind, harness, agentId, externalSessionId, consumerId?,
+                       #  toolUseId, toolName, input}
+    POST /hitl/wait    # {id} -> {decision}
+    POST /hitl/cancel  # {id, note?} -> settles a pending row as cancelled
+
+`/hitl/open` returns `{immediate: true, decision}` for pre-ownership denial or
+an unconsumed carried-over decision, otherwise `{id}` and `/hitl/wait` holds
+an indefinite long poll that heartbeats the waiter until the operator decides
+or ownership is lost. Closing the server or dropping the client connection
+aborts the long poll; the row stays decidable and the sweeper marks the waiter
+lost if it is not resumed.
+
+**OpenCode** (`@igorjpimenta/winch-opencode`) bridges wake children only
+(`WINCH_WAKE_ITEM_ID` or `WINCH_WAKE_SESSION_ID`): `permission.hook("evaluate")`
+turns `effect: "ask"` permission events into winch permission rows and maps
+allow/deny back to `event.effect`, while `metadata.kind === "question"` forms
+become winch polls and their operator answers are delivered through
+`ctx.session.form.reply` (deny/cancel calls `form.cancel`). The `question`
+action's own permission check is allowed so the form bridge owns that decision
+once; interactive sessions keep OpenCode's native prompts.
+
+**OpenClaw** (`@igorjpimenta/winch-openclaw`) gates configured wake-child tools
+listed in `hitlTools` (exact names or `*` globs; winch tools and `ask_user` are
+never gated) through a `before_tool_call` hook. Allow lets the call through;
+deny returns `{block: true, blockReason}`. The wait is bounded by the host hook
+timeout (`hitlTimeoutMs`, clamped to 1s–600000ms); timeout, host abort, or a
+bridge failure cancels the pending row and blocks the call (fail closed).
+OpenClaw exposes no hook for native `ask_user` or host-managed approvals, so
+those stay in the OpenClaw UI. Set `hitlTools` to `[]` (the default) to leave
+the plugin's permission hook off.
 
 ## Live enqueue
 

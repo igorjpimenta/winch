@@ -109,6 +109,17 @@ claude plugin install winch@winch --config executor_id=<unique-id>
 
 ## openclaw
 
+**HITL**: wake children (`WINCH_WAKE_ITEM_ID` / `WINCH_WAKE_SESSION_ID`) can
+gate tools named in `hitlTools` (exact names or `*` globs, default `[]`)
+through the dispatch server's HTTP HITL bridge (`POST /hitl/open`,
+`/hitl/wait`, `/hitl/cancel`). The gate runs in `before_tool_call`; allow
+passes through, deny blocks with `{block: true, blockReason}`. Waits are
+bounded by the host hook timeout (`hitlTimeoutMs`, clamp 1s–600000ms); timeout,
+host abort or bridge failure cancels the pending row and blocks the call (fail
+closed). Winch tools and `ask_user` are never gated; OpenClaw exposes no hook
+for native `ask_user` or host approvals, so those stay host-local. Operators
+decide rows with `winch permission list|allow|deny`.
+
 Setup verified against the existing extension wiring: every loaded extension
 id is listed in `openclaw.json` → `plugins.allow` (e.g. `browser-lease`), and
 extensions are discovered from `~/.openclaw/extensions/<id>/` — openclaw.json
@@ -241,6 +252,16 @@ attempt or epoch gets `stale_claim`, and only an expired lease returns the item
 to `ready` for a normal wake and claim.
 
 ## opencode
+
+**HITL**: wake children (`WINCH_WAKE_ITEM_ID` / `WINCH_WAKE_SESSION_ID`) bridge
+OpenCode's permission `evaluate` hook and question forms into winch HITL rows.
+`effect: "ask"` permissions open winch permission rows and map allow/deny back
+to `event.effect`; `metadata.kind === "question"` forms become winch polls and
+answers are delivered via `ctx.session.form.reply` (deny/cancel calls
+`form.cancel`). The `question` action's own permission check is allowed so the
+form bridge owns that decision once. Interactive sessions (no wake env) keep
+OpenCode's native prompts. Operators decide with
+`winch permission list|allow|deny` and `winch hitl answer <id>`.
 
 opencode's `tool.execute.before` hook can mutate the outgoing call's `args`
 but cannot reach request `_meta` (its MCP path sends only name + arguments).

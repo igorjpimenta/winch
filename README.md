@@ -209,8 +209,10 @@ An adapter attaches to an existing order; it never creates work.
 
 **OpenClaw** - `@igorjpimenta/winch-openclaw` stamps `_meta.winch`,
 checkpoints on turn end, resumes from the latest checkpoint, receives dispatch
-wakes at `POST /api/winch/dispatch`, and reconciles `in_progress` attempts
-after a restart.
+wakes at `POST /api/winch/dispatch`, reconciles `in_progress` attempts after a
+restart, and can gate configured wake-child tools through winch permissions
+(`hitlTools`, exact names or `*` globs) with the host hook timeout failing
+closed. Native `ask_user` and host-managed approvals stay in OpenClaw's UI.
 
     openclaw plugins install npm:@igorjpimenta/winch-openclaw@beta
 
@@ -277,10 +279,12 @@ Or via the CLI:
     opencode plugin add @igorjpimenta/winch-opencode
 
 The agent uses the winch MCP tools directly; the plugin stamps identity, reports
-turn usage, and listens for dispatch wakes on a loopback endpoint, starting a
+turn usage, listens for dispatch wakes on a loopback endpoint, and starts a
 claimable session with `opencode run`. Resume wakes continue the stored native
 session by id; only an explicit invalid-session signal starts a fresh one,
-rebound to the same winch session through the alias map.
+rebound to the same winch session through the alias map. Wake children also
+bridge unresolved permission `ask` events and `question` forms into winch
+HITL rows; interactive sessions keep OpenCode's native prompts.
 
 **Claude Code** - `@igorjpimenta/winch-claude` runs in-process mods on Claude
 Code ≥ 2.1.287, stamps the whole agent+session pair on every winch MCP call,
@@ -412,7 +416,7 @@ directory. [Capabilities](docs/capabilities/README.md).
 | `next` | list the current ready queue (agent work only — human HITL children are excluded) |
 | `hitl [--status S]` | list `{hitl, permissions, polls}`: human review children (artifacts and parents), unresolved tool permissions, and agent polls |
 | `hitl answer <id> --answers-json JSON [--response TEXT]` | answer a pending agent poll by id (permission ids rejected; keys and labels validated) |
-| `hitl sweep` | mark quiet pending permission/poll waiters waiter-lost (used by the Claude sidecar) |
+| `hitl sweep` | mark quiet pending permission/poll waiters waiter-lost (run by the Claude sidecar and the dispatch server sweep) |
 | `permission list\|allow\|deny <id> [--note N] [--interrupt]` | decide pending tool permissions; allow returns the exact original input, deny carries an optional reason and `interrupt: false` unless `--interrupt` |
 | `resolve <taskId> [--note N]` | operator closes a HITL child; frees parents parked on it |
 | `doctor [--fix]` | diagnose plugin manifest pins/installed versions; `--fix` installs exact pinned packages |
