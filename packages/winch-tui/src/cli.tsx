@@ -32,7 +32,6 @@ async function main() {
     baseUrl: args.url,
     token: args.token,
     agent: args.agent,
-    repo: args.repo,
     session,
   };
   const reloadConfig = () => {
@@ -42,7 +41,6 @@ async function main() {
         baseUrl: fresh.url,
         token: fresh.token,
         agent: fresh.agent,
-        repo: fresh.repo,
         session,
       };
     } catch {

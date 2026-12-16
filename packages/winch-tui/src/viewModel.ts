@@ -38,6 +38,7 @@ export function rowsForQueues(snapshot, subTab) {
       updatedAt: row.updatedAt,
       assigneeAgent: row.assigneeAgent ?? row.assigned ?? null,
       assigneeHarness: row.assigneeHarness ?? null,
+      tags: asArray(row.tags),
       capabilities: asArray(row.capabilities),
       attemptCount: row.attemptCount ?? 0,
       storyId: row.storyId ?? null,
@@ -49,7 +50,7 @@ export function rowsForQueues(snapshot, subTab) {
       raw: row,
       searchText: [
         row.id, row.title, row.status, row.assigneeAgent, row.assigneeHarness,
-        asArray(row.capabilities).join(" "), row.storyTitle, row.epicTitle,
+        asArray(row.tags).join(" "), asArray(row.capabilities).join(" "), row.storyTitle, row.epicTitle,
         asArray(row.parents).map((p) => `${p.id} ${p.title}`).join(" "),
         asArray(row.artifacts).map((a) => `${a.label ?? ""} ${a.uri ?? ""}`).join(" "),
       ].join(" "),
@@ -73,6 +74,7 @@ export function rowsForQueues(snapshot, subTab) {
     updatedAt: row.updatedAt,
     assigneeAgent: row.assigneeAgent ?? row.assigned ?? null,
     assigneeHarness: row.assigneeHarness ?? null,
+    tags: asArray(row.tags),
     capabilities: asArray(row.capabilities),
     attemptCount: row.attemptCount ?? 0,
     rank: row.rank ?? index + 1,
@@ -89,7 +91,7 @@ export function rowsForQueues(snapshot, subTab) {
     raw: row,
     searchText: [
       row.id, row.title, row.status, row.assigneeAgent, row.assigneeHarness,
-      asArray(row.capabilities).join(" "), row.storyTitle, row.epicTitle,
+      asArray(row.tags).join(" "), asArray(row.capabilities).join(" "), row.storyTitle, row.epicTitle,
     ].join(" "),
   }));
 }
@@ -144,7 +146,7 @@ function buildBacklogRows(snapshot, tabState) {
   const rows: any[] = [];
   const nodeText = (node) => [
     node.id, node.kind, node.title, node.status,
-    node.assigneeAgent, node.assigneeHarness, asArray(node.capabilities).join(" "),
+    node.assigneeAgent, node.assigneeHarness, asArray(node.tags).join(" "), asArray(node.capabilities).join(" "),
   ].join(" ");
   const selfMatches = (node) => (hasFilter ? matchText(nodeText(node), filter) : false);
   const statusMatches = (status) => {
@@ -163,6 +165,7 @@ function buildBacklogRows(snapshot, tabState) {
     priority: node.priority,
     assigneeAgent: node.assigneeAgent ?? node.assigned ?? null,
     assigneeHarness: node.assigneeHarness ?? null,
+    tags: asArray(node.tags),
     capabilities: asArray(node.capabilities),
     attemptCount: node.attemptCount ?? 0,
     gateType: node.gateType ?? null,
@@ -612,16 +615,13 @@ export function actionDescriptors(nav, snapshots) {
     if (row.kind === "task" && row.status !== "in_progress") add("assign", "Assign / unassign", "a", avail());
     else if (row.status === "in_progress") add("assign", "Assign / unassign", "a", dis("in_progress tasks cannot be reassigned"));
     else add("assign", "Assign / unassign", "a", dis("select a task in Queues"));
-    add("merge-detect", "Merge-detect", "m", avail());
-    if (row.epicId) add("release-epic", "Release epic", "R", avail(), { ...row, epicId: row.epicId });
-    else add("release-epic", "Release epic", "R", dis("selected task has no epic"));
+    add("capability-verb", "Run capability verb", "c", avail());
   } else {
     const reason = view === "queues" ? "no row selected" : "select a task in Queues";
     add("hitl-resolve", "Resolve HITL", "r", dis(view === "queues" ? "no row selected" : "select a HITL child in Queues › HITL"), null);
     add("resume", "Resume gate", "g", dis(reason), null);
     add("assign", "Assign / unassign", "a", dis(view === "queues" ? "no row selected" : "select a task in Queues"), null);
-    add("merge-detect", "Merge-detect", "m", dis(view === "queues" ? "no row selected" : "select a row in Queues"), null);
-    add("release-epic", "Release epic", "R", dis(view === "queues" ? "no row selected" : "select a Queues row with an epic"), null);
+    add("capability-verb", "Run capability verb", "c", dis(view === "queues" ? "no row selected" : "select a row in Queues"), null);
   }
 
   if (view === "dispatch" && subTab === "endpoints" && row) {

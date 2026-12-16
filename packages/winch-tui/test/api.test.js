@@ -23,9 +23,10 @@ test("every REST request carries the operator bearer and identity headers", asyn
   await api.getDispatch(50);
   await api.getActivity(10, 20);
   await api.getEvents(5, 200);
+  await api.getCapabilities();
   await api.search("foo bar", 5);
   await api.postAction("assign", { id: "T-1", agent: "builder" });
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 8);
   for (const call of calls) {
     assert.equal(call.headers.authorization, "Bearer tok_secret");
     assert.equal(call.headers["x-winch-operator-agent"], "operator");
@@ -38,11 +39,12 @@ test("every REST request carries the operator bearer and identity headers", asyn
   assert.equal(calls[2].url, "http://127.0.0.1:38292/operator/dispatch?deliveryLimit=50");
   assert.equal(calls[3].url, "http://127.0.0.1:38292/operator/activity?usageLimit=10&attemptLimit=20");
   assert.equal(calls[4].url, "http://127.0.0.1:38292/operator/events?since=5&limit=200");
-  assert.equal(calls[5].url, "http://127.0.0.1:38292/operator/search?q=foo+bar&limit=5");
-  assert.equal(calls[6].url, "http://127.0.0.1:38292/operator/actions/assign");
-  assert.equal(calls[6].method, "POST");
-  assert.equal(calls[6].headers["content-type"], "application/json");
-  assert.deepEqual(JSON.parse(calls[6].body), { id: "T-1", agent: "builder" });
+  assert.equal(calls[5].url, "http://127.0.0.1:38292/operator/capabilities");
+  assert.equal(calls[6].url, "http://127.0.0.1:38292/operator/search?q=foo+bar&limit=5");
+  assert.equal(calls[7].url, "http://127.0.0.1:38292/operator/actions/assign");
+  assert.equal(calls[7].method, "POST");
+  assert.equal(calls[7].headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(calls[7].body), { id: "T-1", agent: "builder" });
 });
 
 test("SSE stream uses headers, not query tokens, and Last-Event-ID when provided", async () => {
@@ -61,14 +63,14 @@ test("SSE stream uses headers, not query tokens, and Last-Event-ID when provided
 });
 
 test("operator API error shape maps status/code/message/extra", async () => {
-  const { fetchImpl } = recorder(() => jsonResponse(409, { error: { code: "action_in_progress", message: "repo lock held", action: "merge-detect" } }));
+  const { fetchImpl } = recorder(() => jsonResponse(409, { error: { code: "refused", message: "repo: capability is off", verb: "bind" } }));
   const api = createApiClient({ baseUrl: "http://127.0.0.1:38292", token: "t", agent: "op", session: "s", fetchImpl });
-  await assert.rejects(() => api.postAction("merge-detect", {}), (err) => {
+  await assert.rejects(() => api.postAction("capability-verb", { capability: "repo", verb: "bind" }), (err) => {
     assert.ok(err instanceof OperatorApiError);
     assert.equal(err.status, 409);
-    assert.equal(err.code, "action_in_progress");
-    assert.equal(err.message, "repo lock held");
-    assert.deepEqual(err.extra, { action: "merge-detect" });
+    assert.equal(err.code, "refused");
+    assert.equal(err.message, "repo: capability is off");
+    assert.deepEqual(err.extra, { verb: "bind" });
     return true;
   });
 });

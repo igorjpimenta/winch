@@ -115,7 +115,6 @@ test("startup missing token screen retries through reloadConfig into ready conso
         token: "tok_env",
         agent: "operator",
         session: "ses_test",
-        repo: null,
       };
     },
   });

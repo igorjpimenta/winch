@@ -63,6 +63,7 @@ Read endpoints:
 | `GET /operator/activity?usageLimit=200&attemptLimit=200` | `{ cursor, liveAttempts, attempts, sessions, usage, usageSummary }`; liveAttempts is the complete live set; history and usage are bounded |
 | `GET /operator/search?q=TEXT&limit=20` | `{ cursor, query, limit, items }`; `q` 1–100 chars, `limit` 1–50; case-insensitive ID/title match; active items before terminal, then updated descending; metadata only |
 | `GET /operator/events?since=N&limit=200` | `{ cursor, events }`; envelopes after cursor `N`; limit default 200, cap 1000 |
+| `GET /operator/capabilities` | `{ cursor, capabilities }`; each capability has `name`, `enabled`, `appliesTo`, `summary`, and sorted `verbs` with `verb`, `class`, `network`, `summary`, `args` schema |
 | `GET /operator/stream?since=N` | SSE stream (see below) |
 
 Action endpoints (`POST /operator/actions/<action>`) return
@@ -72,25 +73,30 @@ Action endpoints (`POST /operator/actions/<action>`) return
 |---|---|---|
 | `hitl-resolve` | `{ taskId, note? }` | closes a non-terminal HITL child and frees parked parents; note defaults to `resolved by operator` |
 | `resume` | `{ taskId }` | resumes a blocked/resumable gate |
-| `assign` | `{ id, agent, harness?, capabilities? }` | tasks only; blank/null `agent` unassigns; `human` maps to `human` / `human_in_the_loop`; non-human assignment requires `harness`; capabilities replace tags; in-progress reassign refused; returns `warning: { code: "no_route" }` when no route matches |
+| `assign` | `{ id, agent, harness?, tags? }` | tasks only; blank/null `agent` unassigns; `human` maps to `human` / `human_in_the_loop`; non-human assignment requires `harness`; `tags` replaces assignment tags; in-progress reassign refused; returns `warning: { code: "no_route" }` when no route matches |
 | `webhook-test` | `{ topic?, harness?, id? }` | pings matching endpoints; result is `{ ok: true, allOk, results }` where failed targets are rows with `ok: false`; bearer never returned |
 | `webhook-revoke` | `{ topic?, id }` | removes one endpoint; topic defaults to `dispatch` |
-| `merge-detect` | `{ repoPath, dryRun? }` | previews by default; `dryRun: false` applies merged/closed PR outcomes |
-| `release-epic` | `{ repoPath, epicId, taskId?, version?, base? }` | creates release notes, branch and PR; returns PR URL |
+| `capability-verb` | `{ capability, verb, itemId?, args? }` | invokes a declared capability or plugin verb after validating capability, verb, enabled state, item and args schema; returns the verb handler result |
 
-`repoPath` is a path on the **winch daemon host** — the TUI host path is not
-used. It must be an absolute existing directory whose canonical path is the
-root of a git worktree; otherwise the route returns `400 invalid_repo_path`.
-`merge-detect` and `release-epic` are serialized per canonical repo path:
-a concurrent repo action returns `409 action_in_progress` naming the action
-holding the lock. Git/gh work runs asynchronously in the daemon process, so
-MCP, SSE and `/health` remain responsive; a client disconnect does not cancel
-it.
+`capability-verb` is the generic repo/plugin action surface: there are no
+hardcoded merge or release actions on the operator API. The daemon looks up
+the capability module registered in the store, checks that the verb is
+declared in its metadata, that the capability is enabled, that item-scoped
+verbs received an existing `itemId`, and that `args` satisfy the verb's
+declared schema. The handler receives the operator identity
+(`harness: "winch-tui"`, agent/session headers) and the verb class. Unknown
+capabilities return `404 not_found`; malformed or undeclared verbs and args
+return `400 invalid_args`; disabled capabilities and handler refusals return
+`409 refused`. Repo and GitHub plugin verbs are item/worktree-scoped; `GET
+/operator/capabilities` is the machine-readable catalog of enabled state,
+verbs, and args schemas. Long-running verbs execute asynchronously in the
+daemon process, so MCP, SSE and `/health` remain responsive; a client
+disconnect does not cancel it.
 
-Error codes: `400 invalid_body` / `invalid_args` / `invalid_repo_path`,
+Error codes: `400 invalid_body` / `invalid_args` / `invalid_identity`,
 `401 unauthorized`, `403 forbidden`, `404 not_found`, `405 method_not_allowed`,
-`409 refused` / `action_in_progress`, `502 external_tool_failed`,
-`503 operator_disabled` / `audit_unavailable`, `500 internal_error`.
+`409 refused`, `503 operator_disabled` / `audit_unavailable`,
+`500 internal_error`.
 
 ## SSE stream
 
@@ -130,7 +136,8 @@ Every `POST /operator/actions/*` attempt appends JSONL records to
   with the outcome while the start line remains as evidence.
 - Records include `at`, `requestId`, `phase`, `actor`, `agent`, `session`,
   `action`, target/args, `status`, `code`, `durationMs`, and summary. Keys
-  matching authorization/bearer/token/secret/password/cookie are stripped.
+  matching authorization/bearer/token/secret/password/cookie are stripped,
+  and credentials embedded in `http(s)://user:pass@host` URLs are removed.
 - No rotation is built in; rotate or truncate with external tooling.
 
 ## TUI package
@@ -147,7 +154,7 @@ From a checkout:
 cd packages/winch-tui
 bun install
 bun run build
-WINCH_OPERATOR_TOKEN=... ./bin/winch-tui.js --url http://127.0.0.1:38292 --repo /srv/winch-repo
+WINCH_OPERATOR_TOKEN=... ./bin/winch-tui.js --url http://127.0.0.1:38292
 ```
 
 Published install (when available): `npm install -g @igorjpimenta/winch-tui`.
@@ -159,7 +166,6 @@ Configuration is environment/flags only, with no config file:
 | `WINCH_OPERATOR_TOKEN` | required operator bearer; never accepted as a CLI flag |
 | `WINCH_OPERATOR_AGENT` | optional agent label for `X-Winch-Operator-Agent` (default `operator`) |
 | `--url <base>` | daemon base URL (default `http://127.0.0.1:38292`; no query, fragment or credentials) |
-| `--repo <path>` | default daemon-host repo path for merge/release modals; does not replace `repoPath` validation |
 
 Each TUI run generates a random session id sent as `X-Winch-Operator-Session`.
 Missing token, unreachable daemon, `401`, `400 invalid_identity`, or
@@ -184,7 +190,7 @@ with selection intact.
 |---|---|
 | Global (root) | `Ctrl+P` command palette (fuzzy view/sub-tab/action/utility/item jumps via `/operator/search`), `?` help, `q` quit, `Ctrl+C` cancel dialog/input (quit only at root), `Ctrl+R` retry failed fetches/reconnect stream |
 | Navigation | `1`–`5` views, `[`/`]` cycle sub-tabs, `j`/`k` or arrows move, `PgUp`/`PgDn`/`Home`/`End`, `Tab` focus/detail, `Enter` open detail, `Alt+←`/`Alt+→` jump history (cap 50), `/` filter, `s` cycle status filter, `x` clear filters |
-| Queues | `r` resolve HITL (optional note), `g` resume gate (confirm), `a` assign/unassign task, `m` merge-detect, `R` release-epic |
+| Queues | `r` resolve HITL (optional note), `g` resume gate (confirm), `a` assign/unassign task (tags), `c` run a capability verb (repo/plugin) |
 | Backlog | `h`/`l` or left/right fold/expand, `e` epic picker, `t` toggle terminal items |
 | Dispatch | `w` test selected endpoint (per-target results; failures offer revoke), `W` revoke with confirmation |
 | Activity | Inspect live attempts, attempts/history, usage totals |
@@ -195,8 +201,11 @@ Action forms are confirmation steps; repeat submission is blocked per
 action+target while a request is in flight. `Esc` may return to the console
 while the daemon request continues; completion toasts and SSE updates follow.
 Failures stay verbatim in the dialog, or in a persistent banner if the dialog
-was dismissed. Merge-detect previews first (`dryRun: true`) and applying is a
-second confirmation.
+was dismissed. The capability dialog lists verbs from the bootstrap
+`/operator/capabilities` snapshot, prefills the selected row's id as `itemId`,
+takes a JSON object for `args`, and validates required fields and JSON syntax
+before posting; the daemon validates the capability/verb schema, enabled
+state, item, and args.
 
 ### Runtime notes and limits
 

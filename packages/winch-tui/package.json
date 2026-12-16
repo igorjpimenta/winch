@@ -23,6 +23,7 @@
   },
   "scripts": {
     "build": "bun scripts/build.mjs",
+    "prepack": "bun run build",
     "test": "node --test test/*.test.js && bun test test/*.spec.tsx",
     "start": "bun src/cli.tsx"
   },
@@ -34,10 +35,5 @@
     "@opentui/core": "0.9.18",
     "@opentui/solid": "0.9.18",
     "solid-js": "^1.9.12"
-  },
-  "devDependencies": {
-    "@babel/core": "^7.29.7",
-    "@babel/preset-typescript": "^7.27.1",
-    "babel-preset-solid": "^1.9.16"
   }
 }

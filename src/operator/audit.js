@@ -11,7 +11,12 @@ export function resolveAuditPath(store, env = process.env) {
   return path.join(path.dirname(store.dbPath), "operator-audit.jsonl");
 }
 
+function stripUrlCredentials(value) {
+  return value.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1");
+}
+
 export function stripSecrets(value) {
+  if (typeof value === "string") return stripUrlCredentials(value);
   if (value == null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map(stripSecrets);
   const out = {};

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { createStore } from "../../../../src/store/index.js";
-import { startMcpHttpServer } from "../../../../src/mcp-http.js";
+import { startMcpHttpServer } from "../../../../src/mcp/http.js";
 import { createOperatorStream } from "../../../../src/operator/stream.js";
 
 let dir, dbPath, store, srv, base;

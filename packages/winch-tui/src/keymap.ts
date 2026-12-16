@@ -153,8 +153,7 @@ export const KEY_DEFINITIONS: KeyDefinition[] = [
   { id: "queue.resolve", layer: "root", keys: ["r"], display: "r", label: "resolve", description: "Resolve the selected HITL child", group: "Queues", hint: true },
   { id: "queue.resume", layer: "root", keys: ["g"], display: "g", label: "resume", description: "Resume a blocked gate", group: "Queues", hint: true },
   { id: "queue.assign", layer: "root", keys: ["a"], display: "a", label: "assign", description: "Assign or unassign the selected task", group: "Queues", hint: true },
-  { id: "queue.merge", layer: "root", keys: ["m"], display: "m", label: "merge", description: "Run merge-detect for a repo path", group: "Queues", hint: true },
-  { id: "queue.release", layer: "root", keys: ["shift+r"], display: "R", label: "release", description: "Release an epic from a repo path", group: "Queues", hint: true },
+  { id: "queue.capability", layer: "root", keys: ["c"], display: "c", label: "capability", description: "Run a capability verb (repo, plugins)", group: "Queues", hint: true },
 
   { id: "backlog.toggleFold", layer: "root", keys: ["h", "left", "l", "right"], display: "h/l", label: "fold", description: "Fold or expand the selected tree node", group: "Backlog", hint: true },
   { id: "backlog.epic", layer: "root", keys: ["e"], display: "e", label: "epic", description: "Pick an epic filter", group: "Backlog", hint: true },

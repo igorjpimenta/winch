@@ -50,6 +50,15 @@ localhost-only unless `--host` says otherwise:
 It also sweeps expired managed leases on `WINCH_DISPATCH_SWEEP_MS`. Disabled
 rows are retained for audit; manual rows are never swept.
 
+One pump serves a store. The server takes an exclusive `serve.lock` beside the
+database and refuses to start while a live pid holds it:
+
+    winch: another dispatch pump is serving this store (pid 47389); stop it first
+
+A lock left by a dead process is replaced on the next start. Two pumps are not
+merely wasteful: each hands off the same attempt, and the receiver sees a start
+wake and a resume wake with different dedupe keys, so both spawn a child.
+
 Management endpoints accept `Authorization: Bearer $WINCH_DISPATCH_TOKEN` when
 that variable is set. A non-loopback `--host` refuses to start without it.
 
@@ -72,8 +81,8 @@ empty usage object returns `400`. The row links `item_id` (NOT NULL),
 `turnRef` is unique per `(harness, agent_id, external_session_id)`, so retries
 are idempotent and a duplicate returns `{"duplicate":true}`. A session is bound
 to its item at claim and on any item-touching call; `backlog_accept_wake`
-carries only an admission id, so on its own it does not bind. This endpoint
-replaces the former WebSocket usage frame.
+carries only an admission id, so on its own it does not bind. This endpoint is
+the only write path for usage rows.
 
 ### Trigger points
 
@@ -242,8 +251,9 @@ epic creator), and `epic.completed` (to the epic creator).
   `pending` for retry); the admission row becomes `active` when the item is
   claimed and closes when the item closes.
 - A failed delivery, an expired offer, or a wake that is never claimed
-  requeues with exponential backoff. The relay claims rows with a delivery
-  lease, so two servers cannot send the same row concurrently. Offer TTL,
+  requeues with exponential backoff. The pump claims each row with a delivery
+  lease, so a retry never overlaps an in-flight send; one pump serves a store
+  (see [Serving](#serving)). Offer TTL,
   delivery backoff, attempts, per-harness cap and global cap are in
   [Configuration](configuration.md).
 
@@ -284,11 +294,19 @@ Winch POSTs this JSON body:
       "harness": "openclaw",
       "agent": "worker",
       "eventId": 42,
+      "capabilities": ["workspace"],
       "offerExpiresAt": 1730000000000,
       "execution": "active",
       "leaseEpoch": 0,
       "at": 1729999880000
     }
+
+`capabilities` names the capabilities that apply to this item, never their
+data. A task gets `["workspace"]` while the capability is on, and a draining
+task keeps it until close; the delivery provisions the layer before the wake
+leaves. An empty list means nothing applies to this item: a planner wake on a
+kind the capability does not cover, or a task with no layer because the
+capability is off. To read one, see [capabilities](capabilities/README.md).
 
 The receiver should verify the bearer, keep the request bounded, and return 2xx
 once the wake is queued locally. The receiver is the attempt's owner and is the

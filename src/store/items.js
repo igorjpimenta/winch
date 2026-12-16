@@ -1,11 +1,12 @@
 // The recursive item tree: create/get/list/tree/update, soft drop/restore,
 // tags, and kind lookups. Facades (epic/story/task) add domain rules on top.
 
-import { newItemId } from "../ids.js";
-import { resolveAssignmentPair } from "../reserved.js";
-import { EXECUTION_KINDS, ITEM_KINDS } from "../schema.js";
+import { newItemId } from "./ids.js";
+import { resolveAssignmentPair } from "../identity/reserved.js";
+import { EXECUTION_KINDS, ITEM_KINDS } from "./schema.js";
+import { describeUnmet, validateDeclarations } from "../capabilities/index.js";
 
-export function createItemApi({ core }) {
+export function createItemApi({ core, apis }) {
   const {
     db, now, jsonIn, ITEM_SELECT, decorate, getRow, listRows, appendEvent,
     kindForTransition, STATUSES_BY_KIND, DEFAULT_STATUS, ITEM_TERMINAL,
@@ -43,6 +44,12 @@ export function createItemApi({ core }) {
         if (kind === "task" && parent.kind !== "story" && parent.kind !== "task") throw new Error(`task parent must be a story or task: ${parentId}`);
       }
       const t = input.createdAt ?? now();
+      const wantWorkspace = kind === "task" && apis.capability.enabled("workspace");
+      const hadWorkspace = wantWorkspace ? Boolean(apis.workspace.get(id)) : false;
+      // A story declares for the tasks it will fan out into, so what must
+      // accept the name is the child kind.
+      const declared = validateDeclarations(kind === "story" ? "task" : kind, input.capabilities);
+      let workspaceDir = null;
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare(`
@@ -63,9 +70,14 @@ export function createItemApi({ core }) {
           assigneeHarness, assigneeAgent,
           t, ITEM_TERMINAL.has(status) ? t : null, null,
         );
-        for (const tag of input.capabilities ?? []) {
+        if (wantWorkspace) workspaceDir = apis.workspace.create({ itemId: id, at: t }).path;
+        for (const tag of input.tags ?? []) {
           db.prepare("INSERT OR IGNORE INTO item_tags(item_id, tag, source, created_at) VALUES (?, ?, ?, ?)")
             .run(id, String(tag), input.tagSource ?? "assign", t);
+        }
+        for (const name of declared) {
+          db.prepare("INSERT OR IGNORE INTO item_capabilities(item_id, name, source, created_at) VALUES (?, ?, ?, ?)")
+            .run(id, String(name), input.capabilitySource ?? "plan", t);
         }
         if (input.emit !== false) {
           appendEvent({
@@ -80,6 +92,12 @@ export function createItemApi({ core }) {
         }
         // Birth is always the default (backlog); an assignee on the create
         // call is an assignment, so it moves the item to ready immediately.
+        // Readiness promises every declared layer exists, whichever branch
+        // produces it: an explicit `ready` or an assignment at birth.
+        if (status === "ready" || (assigned && status === "backlog")) {
+          const missing = apis.capability?.unmet?.(id) ?? [];
+          if (missing.length) throw new Error(`${id} cannot be ready: ${describeUnmet(missing)}`);
+        }
         if (assigned && status === "backlog") {
           db.prepare("UPDATE item_state SET revision=revision+1, status='ready', updated_at=? WHERE item_id=?").run(t, id);
           if (input.emit !== false) {
@@ -97,6 +115,7 @@ export function createItemApi({ core }) {
         db.exec("COMMIT");
       } catch (err) {
         db.exec("ROLLBACK");
+        if (workspaceDir && !hadWorkspace) apis.workspace.removeDir(workspaceDir);
         throw err;
       }
       return itemApi.get(id, { includeDeleted: true });
@@ -136,6 +155,9 @@ export function createItemApi({ core }) {
       if (!STATUSES_BY_KIND[existing.kind].includes(status)) throw new Error(`invalid ${existing.kind} status: ${status}`);
       const executionKind = patch.executionKind ?? existing.execution_kind;
       if (!EXECUTION_KINDS.includes(executionKind)) throw new Error(`invalid execution_kind: ${executionKind}`);
+      const declared = patch.capabilities === undefined
+        ? null
+        : validateDeclarations(existing.kind === "story" ? "task" : existing.kind, patch.capabilities);
       const t = patch.updatedAt ?? now();
       const next = {
         title: patch.title ?? existing.title,
@@ -195,11 +217,24 @@ export function createItemApi({ core }) {
            WHERE item_id=?
         `).run(status, JSON.stringify(next.state_json ?? {}), next.assignee_harness, next.assignee_agent,
           t, next.closed_at, next.deleted_at, id);
-        if (patch.capabilities !== undefined) {
+        if (patch.tags !== undefined) {
           db.prepare("DELETE FROM item_tags WHERE item_id=?").run(id);
-          for (const tag of patch.capabilities ?? []) {
+          for (const tag of patch.tags ?? []) {
             db.prepare("INSERT OR IGNORE INTO item_tags(item_id, tag, source, created_at) VALUES (?, ?, ?, ?)")
               .run(id, String(tag), patch.tagSource ?? "assign", t);
+          }
+        }
+        if (patch.capabilities !== undefined) {
+          db.prepare("DELETE FROM item_capabilities WHERE item_id=?").run(id);
+          for (const name of declared ?? []) {
+            db.prepare("INSERT OR IGNORE INTO item_capabilities(item_id, name, source, created_at) VALUES (?, ?, ?, ?)")
+              .run(id, String(name), patch.capabilitySource ?? "plan", t);
+          }
+          // Changing what a ready item needs re-opens the same question the
+          // assign gate asks; a new declaration cannot be a silent downgrade.
+          if (status === "ready") {
+            const missing = apis.capability?.unmet?.(id) ?? [];
+            if (missing.length) throw new Error(`${id} cannot be ready: ${describeUnmet(missing)}`);
           }
         }
         if (statusChanged || patch.event) {

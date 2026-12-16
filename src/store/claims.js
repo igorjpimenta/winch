@@ -2,7 +2,8 @@
 // direct assignment path. Claim and release each write the attempt and event
 // in the same BEGIN IMMEDIATE transaction.
 
-import { HUMAN_AGENT, HUMAN_HARNESS, resolveAssignmentPair } from "../reserved.js";
+import { HUMAN_AGENT, HUMAN_HARNESS, resolveAssignmentPair } from "../identity/reserved.js";
+import { describeUnmet } from "../capabilities/index.js";
 
 export function createClaimMethods({ core, apis }) {
   const {
@@ -77,7 +78,7 @@ export function createClaimMethods({ core, apis }) {
       }
     },
 
-    assign({ id, agentId = null, harness = null, actor = "system", capabilities }) {
+    assign({ id, agentId = null, harness = null, actor = "system", tags }) {
       const existing = apis.task.get(id);
       if (!existing) throw new Error(`task not found: ${id}`);
       const next = agentId === "" ? null : (agentId ?? null);
@@ -91,13 +92,20 @@ export function createClaimMethods({ core, apis }) {
       let status = existing.status;
       if (pair.agent == null && status === "ready") status = "backlog";
       else if (pair.agent != null && status === "backlog") status = "ready";
+      // Readiness promises the task's declared layers exist; a missing layer
+      // must fail here, where an operator can still provision it, not inside a
+      // session that already started in the fallback directory.
+      if (status === "ready") {
+        const missing = apis.capability?.unmet?.(id) ?? [];
+        if (missing.length) throw new Error(`${existing.id} cannot be ready: ${describeUnmet(missing)}`);
+      }
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare("UPDATE item_state SET revision=revision+1, status=?, assignee_harness=?, assignee_agent=?, updated_at=? WHERE item_id=?")
           .run(status, h, pair.agent, t, id);
-        if (capabilities !== undefined) {
+        if (tags !== undefined) {
           db.prepare("DELETE FROM item_tags WHERE item_id=?").run(id);
-          for (const tag of capabilities ?? []) {
+          for (const tag of tags ?? []) {
             db.prepare("INSERT OR IGNORE INTO item_tags(item_id, tag, source, created_at) VALUES (?, ?, ?, ?)")
               .run(id, String(tag), "assign", t);
           }

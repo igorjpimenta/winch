@@ -5,17 +5,15 @@ import { createSessionId } from "../src/session.ts";
 import { truncate, formatAge, formatDuration, formatCountdown, formatClock, formatTokens, formatCost, formatPair, formatList, statusGlyph, statusColor } from "../src/format.ts";
 import { fuzzyMatch, fuzzyFilter } from "../src/fuzzy.ts";
 
-test("parseArgs defaults, url normalization, repo prefill, env token/agent/session and flags", () => {
-  assert.deepEqual(parseArgs([], {}), { url: DEFAULT_URL, repo: null, token: "", agent: DEFAULT_AGENT, help: false, version: false, session: null });
-  const parsed = parseArgs(["--url", "http://127.0.0.1:4000/", "--repo", " /srv/repo ", "--help"], { WINCH_OPERATOR_TOKEN: "tok", WINCH_OPERATOR_AGENT: " alice ", WINCH_OPERATOR_SESSION: "ses_x" });
+test("parseArgs defaults, url normalization, env token/agent/session and flags", () => {
+  assert.deepEqual(parseArgs([], {}), { url: DEFAULT_URL, token: "", agent: DEFAULT_AGENT, help: false, version: false, session: null });
+  const parsed = parseArgs(["--url", "http://127.0.0.1:4000/", "--help"], { WINCH_OPERATOR_TOKEN: "tok", WINCH_OPERATOR_AGENT: " alice ", WINCH_OPERATOR_SESSION: "ses_x" });
   assert.equal(parsed.url, "http://127.0.0.1:4000");
-  assert.equal(parsed.repo, "/srv/repo");
   assert.equal(parsed.token, "tok");
   assert.equal(parsed.agent, "alice");
   assert.equal(parsed.session, "ses_x");
   assert.equal(parsed.help, true);
-  assert.equal(parseArgs(["--url=http://localhost:3", "--repo=/a"], {}).url, "http://localhost:3");
-  assert.equal(parseArgs(["--repo=/a"], {}).repo, "/a");
+  assert.equal(parseArgs(["--url=http://localhost:3"], {}).url, "http://localhost:3");
   assert.equal(parseArgs(["-v"], {}).version, true);
   assert.equal(parseArgs(["--version"], {}).version, true);
 });
@@ -27,12 +25,13 @@ test("parseArgs rejects tokens on argv, unknown flags, empty values and bad URLs
   assert.throws(() => parseArgs(["positional"], {}), /unexpected argument/);
   assert.throws(() => parseArgs(["--url"], {}), /requires a value/);
   assert.throws(() => parseArgs(["--url="], {}), /must not be empty/);
-  assert.throws(() => parseArgs(["--repo", "  "], {}), /must not be empty/);
+  assert.throws(() => parseArgs(["--repo", "/srv/repo"], {}), /unknown option/);
   assert.throws(() => normalizeBaseUrl("ftp://x"), /http or https/);
   assert.throws(() => normalizeBaseUrl("http://x/path?q=1"), /query or fragment/);
   assert.throws(() => normalizeBaseUrl("http://user:pass@x"), /credentials/);
   assert.equal(normalizeBaseUrl("https://example.test/prefix/"), "https://example.test/prefix");
   assert.match(usageText(), /WINCH_OPERATOR_TOKEN/);
+  assert.doesNotMatch(usageText(), /--repo/);
   assert.match(createSessionId(), /^ses_tui_[0-9a-f]{24}$/);
 });
 

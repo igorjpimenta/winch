@@ -151,6 +151,7 @@ export function createApiClient(config: ApiConfig) {
     getDispatch: (deliveryLimit = 100) => requestJson("GET", "/operator/dispatch", { query: { deliveryLimit } }),
     getActivity: (usageLimit = 200, attemptLimit = 200) => requestJson("GET", "/operator/activity", { query: { usageLimit, attemptLimit } }),
     getEvents: (since = 0, limit = 200) => requestJson("GET", "/operator/events", { query: { since, limit } }),
+    getCapabilities: () => requestJson("GET", "/operator/capabilities"),
     search: (q: string, limit = 20, opts: { signal?: AbortSignal } = {}) => requestJson("GET", "/operator/search", { query: { q, limit }, signal: opts.signal }),
     postAction: (action: string, body: unknown) => requestJson("POST", `/operator/actions/${encodeURIComponent(action)}`, { body }),
   };

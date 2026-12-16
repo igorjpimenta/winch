@@ -1,6 +1,6 @@
-import { readyTasks } from "../ready-queue.js";
-import { isHitlChild } from "../merges.js";
-import { kindForEvent, toEventMessage } from "../webhook/envelope.js";
+import { readyTasks } from "../readiness.js";
+import { isHitlChild } from "../hitl.js";
+import { kindForEvent, toEventMessage } from "../dispatch/envelope.js";
 import { operatorError } from "./errors.js";
 
 const TERMINAL = new Set(["done", "cancelled"]);
@@ -58,7 +58,9 @@ function nodeMeta(row) {
     assigneeAgent: row.assignee_agent ?? null,
     assigneeHarness: row.assignee_harness ?? null,
     assigned: row.assignee_agent ?? null,
+    tags: row.tags ?? [],
     capabilities: row.capabilities ?? [],
+    capabilitiesDeclared: row.capabilities_declared ?? [],
     gateType: row.gate_type ?? null,
     blockedAt: row.blocked_at ?? null,
     waitKind: row.wait_kind ?? null,
@@ -491,4 +493,30 @@ export function buildEvents(store, { since = null, limit = null } = {}) {
     cursor: cursorOf(store),
     events: rows.map((row) => toEventMessage(store, row, { includeArtifacts: true })),
   };
+}
+
+export function buildCapabilities(store) {
+  const modules = store.capability.modules ?? {};
+  const capabilities = Object.entries(modules)
+    .map(([name, module]) => {
+      const meta = module?.meta ?? {};
+      const verbs = Object.entries(meta.verbs ?? {})
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([verb, verbMeta]) => ({
+          verb,
+          class: verbMeta?.class ?? null,
+          network: Boolean(verbMeta?.network),
+          summary: verbMeta?.summary ?? null,
+          args: verbMeta?.args ?? null,
+        }));
+      return {
+        name,
+        enabled: store.capability.enabled(name),
+        appliesTo: meta.kinds ?? [],
+        summary: meta.summary ?? null,
+        verbs,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { cursor: cursorOf(store), capabilities };
 }

@@ -14,8 +14,8 @@ test("plan writes a whole demand into records and wires dependencies", async () 
       title: "Slugify",
       acceptance: "accent + punctuation handled",
       tasks: [
-        { title: "Build", description: "stdlib only, CLI", capabilities: ["build"] },
-        { title: "Test", description: "edge cases", capabilities: ["verify"], dependsOn: ["s0t0"] },
+        { title: "Build", description: "stdlib only, CLI", tags: ["build"] },
+        { title: "Test", description: "edge cases", tags: ["verify"], dependsOn: ["s0t0"] },
       ],
     }],
   });
@@ -28,7 +28,7 @@ test("plan writes a whole demand into records and wires dependencies", async () 
   assert.equal(h.store.story.get(body.stories[0].id).status, "backlog");
   assert.equal(h.store.task.get(build.id).status, "backlog");
   assert.equal(h.store.task.get(build.id).description, "stdlib only, CLI");
-  assert.deepEqual(h.store.task.get(build.id).capabilities, ["build"]);
+  assert.deepEqual(h.store.task.get(build.id).tags, ["build"]);
   const got = JSON.parse((await h.call("backlog_get", { id: verify.id })).content[0].text);
   assert.equal(got.dependencies[0].id, build.id);
   assert.equal(got.readiness.ready, false);
@@ -44,6 +44,59 @@ test("plan records who created the epic, and append reopens a closed one", async
   h.store.epic.update(body.epic.id, { status: "done" });
   await h.call("backlog_append", { epicId: body.epic.id, stories: [{ title: "late", tasks: [{ title: "fix" }] }] });
   assert.equal(h.store.epic.get(body.epic.id).status, "in_progress");
+});
+
+test("story capabilities default onto its tasks and are reported back", async () => {
+  const res = await h.call("backlog_plan", {
+    epic: { title: "Worktree work" },
+    stories: [{
+      title: "Edit the repo",
+      capabilities: ["workspace"],
+      tasks: [{ title: "first" }, { title: "second", capabilities: [] }],
+    }],
+  });
+  assert.equal(res.details.status, "ok");
+  const body = JSON.parse(res.content[0].text);
+  const [first, second] = body.stories[0].tasks;
+  assert.deepEqual(first.capabilities, ["workspace"]);
+  assert.deepEqual(second.capabilities, [], "an explicit empty list overrides the story default");
+  assert.deepEqual(h.store.task.get(first.id).capabilities_declared, ["workspace"]);
+  assert.deepEqual(h.store.story.get(body.stories[0].id).capabilities_declared, ["workspace"]);
+});
+
+test("a declaration the deployment cannot serve warns instead of failing the plan", async () => {
+  h.store.capability.set("repo", { enabled: false });
+  const res = await h.call("backlog_plan", {
+    epic: { title: "Needs a worktree" },
+    stories: [{ title: "S", tasks: [{ title: "edit", capabilities: ["repo"] }] }],
+  });
+  assert.equal(res.details.status, "ok");
+  const body = JSON.parse(res.content[0].text);
+  const warnings = body.warnings ?? [body.warning];
+  assert.ok(warnings.some((w) => w.code === "capability_unmet" && w.capabilities.includes("repo")));
+});
+
+test("an unknown capability rejects the plan before anything is written", async () => {
+  const before = h.store.db.prepare("SELECT COUNT(*) AS n FROM items").get().n;
+  const res = await h.call("backlog_plan", {
+    epic: { title: "nope" },
+    stories: [{ title: "S", tasks: [{ title: "t", capabilities: ["git-magic"] }] }],
+  });
+  assert.equal(res.details.reason, "rejected");
+  assert.match(res.content[0].text, /unknown capability: git-magic/);
+  assert.equal(h.store.db.prepare("SELECT COUNT(*) AS n FROM items").get().n, before);
+  assert.equal(h.store.db.prepare("SELECT COUNT(*) AS n FROM item_capabilities").get().n, 0);
+});
+
+test("an appended task inherits its story's declarations", async () => {
+  const planned = await h.call("backlog_plan", {
+    epic: { title: "E" },
+    stories: [{ title: "S", capabilities: ["workspace"], tasks: [{ title: "t" }] }],
+  });
+  const { stories } = JSON.parse(planned.content[0].text);
+  const res = await h.call("backlog_append", { storyId: stories[0].id, tasks: [{ title: "late" }] });
+  const body = JSON.parse(res.content[0].text);
+  assert.deepEqual(body.tasks[0].capabilities, ["workspace"]);
 });
 
 test("plan rejects a bad plan without leaving partial records", async () => {
@@ -71,7 +124,7 @@ test("append adds tasks to a story, unassigned, with an appended row", async () 
   const res = await h.call("backlog_append", {
     storyId: story.id,
     tasks: [
-      { title: "Handle CRLF input", description: "found while testing", capabilities: ["build"] },
+      { title: "Handle CRLF input", description: "found while testing", tags: ["build"] },
       { title: "Add regression test", dependsOn: ["a0"] },
     ],
   }, { harness: "test", agent: "tester", session: "s-append" });
@@ -124,7 +177,7 @@ test("drop refuses claimed work and keeps it untouched", async () => {
 test("drop cascades to a story's tasks and restore brings them back", async () => {
   const { story, task } = h.seedReadyTask();
   const second = h.store.task.create({ storyId: story.id, title: "dep", status: "ready", executionKind: "manual", assigned: "atlas", assigneeHarness: "test" });
-  const { addDep } = await import("../../../../src/deps.js");
+  const { addDep } = await import("../../../../src/store/deps/policy.js");
   assert.ok(addDep(h.store, second.id, task.id).ok);
   assert.equal((await h.call("backlog_drop", { id: story.id })).details.status, "ok");
   assert.equal(h.store.item.get(story.id, { includeDeleted: true }).status, "cancelled");

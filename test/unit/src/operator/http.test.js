@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { createStore } from "../../../../src/store/index.js";
-import { startMcpHttpServer } from "../../../../src/mcp-http.js";
-import { defaultAsyncExec } from "../../../../src/merges.js";
+import { startMcpHttpServer } from "../../../../src/mcp/http.js";
 
 const INIT = JSON.stringify({
   jsonrpc: "2.0",
@@ -214,6 +213,7 @@ test("read routes return snapshots with cursor, and errors map to structured sha
     "/operator/activity?usageLimit=5&attemptLimit=5",
     "/operator/search?q=Parent&limit=5",
     "/operator/events?since=0&limit=10",
+    "/operator/capabilities",
   ]) {
     const r = await request(base, p, { headers: h });
     assert.equal(r.status, 200, p);
@@ -222,6 +222,11 @@ test("read routes return snapshots with cursor, and errors map to structured sha
   const dispatch = await request(base, "/operator/dispatch", { headers: h });
   assert.ok(!dispatch.text.includes("webhook-secret-value"));
   assert.equal(dispatch.json.webhooks[0].bearerSet, true);
+  const caps = await request(base, "/operator/capabilities", { headers: h });
+  const repo = caps.json.capabilities.find((c) => c.name === "repo");
+  assert.equal(repo.enabled, true);
+  assert.ok(repo.verbs.some((v) => v.verb === "bind" && v.args?.required?.includes("remote")));
+  assert.ok(repo.verbs.some((v) => v.verb === "checkout" && v.class === "prepare"));
 
   const missingQ = await request(base, "/operator/search", { headers: h });
   assert.equal(missingQ.status, 400);
@@ -284,29 +289,28 @@ test("action POST: success, schema errors, HTML audit coverage for auth/validati
   assert.equal(lines.filter((l) => l.status === 401 && l.action === "resume" && l.phase === "start").length, 0);
 });
 
-test("slow repo action keeps /health responsive while in flight", async () => {
-  const { epic } = seedGraph();
+test("slow capability action keeps /health responsive while in flight", async () => {
+  await start();
+  const { parent: task } = seedGraph();
   let release;
   const gate = new Promise((r) => { release = r; });
   let entered;
   const started = new Promise((r) => { entered = r; });
-  const repoDir = path.join(dir, "repo");
-  await import("node:fs").then((fs) => fs.mkdirSync(repoDir));
-  await import("node:child_process").then(({ execFileSync }) => execFileSync("git", ["init", "-q"], { cwd: repoDir }));
-  const exec = async (cmd, args, opts) => {
-    if (cmd === "git" && args[0] === "rev-parse") return defaultAsyncExec(cmd, args, opts);
-    if (cmd === "gh" && args[0] === "pr" && args[1] === "list") {
-      entered();
-      await gate;
-      return "[]";
-    }
-    return "";
+  store.capability.modules.repo.meta.verbs.slow = {
+    class: "admin",
+    network: false,
+    summary: "slow test action",
+    args: { type: "object", additionalProperties: false, properties: {} },
   };
-  await start({ actionOptions: { exec } });
-  const pending = request(base, "/operator/actions/merge-detect", {
+  store.capability.modules.repo.actions.slow = async () => {
+    entered();
+    await gate;
+    return { itemId: task.id, done: true };
+  };
+  const pending = request(base, "/operator/actions/capability-verb", {
     method: "POST",
     headers: opHeaders(),
-    body: { repoPath: repoDir, dryRun: true },
+    body: { capability: "repo", verb: "slow", itemId: task.id },
   });
   await started;
   const t0 = Date.now();
@@ -314,16 +318,9 @@ test("slow repo action keeps /health responsive while in flight", async () => {
   const elapsed = Date.now() - t0;
   assert.equal(health.status, 200);
   assert.ok(elapsed < 150, `expected /health <150ms, got ${elapsed}`);
-  const second = await request(base, "/operator/actions/merge-detect", {
-    method: "POST",
-    headers: opHeaders(),
-    body: { repoPath: repoDir, dryRun: true },
-  });
-  assert.equal(second.status, 409);
-  assert.equal(second.json.error.code, "action_in_progress");
   release();
   const done = await pending;
   assert.equal(done.status, 200);
   assert.equal(done.json.ok, true);
-  assert.ok(epic);
+  assert.deepEqual(done.json.result, { itemId: task.id, done: true });
 });

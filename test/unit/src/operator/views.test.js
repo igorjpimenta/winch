@@ -36,7 +36,7 @@ function seedGraph() {
   const hitl = store.task.create({
     storyId: story.id, title: "Review & merge", status: "ready",
     assigned: "human", assigneeHarness: "human_in_the_loop",
-    capabilities: ["review"], executionKind: "gate",
+    executionKind: "gate",
   });
   store.dep.addRaw({ fromId: parent.id, toId: hitl.id });
   store.artifact.add({ itemId: parent.id, kind: "pr", uri: "https://example/pr/1", label: "PR #1" });
@@ -90,7 +90,7 @@ test("backlog tree carries nested epics/stories/tasks, deps, artifacts and recen
   assert.equal(data.epics[0].stories[0].id, story.id);
   const task = data.epics[0].stories[0].tasks.find((t) => t.id === parent.id);
   assert.ok(task);
-  assert.deepEqual(task.capabilities, []);
+  assert.deepEqual(task.capabilities, ["workspace"]);
   assert.equal(task.deps.outgoing.length, 1);
   assert.equal(task.deps.outgoing[0].resolved, false);
   assert.equal(task.artifacts.length, 1);

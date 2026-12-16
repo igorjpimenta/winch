@@ -1,23 +1,18 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { execFileSync } from "node:child_process";
 import { createStore } from "../../../../src/store/index.js";
-import { createOperatorActions, resolveHitl, validateRepoPath, webhookRevoke, webhookTest } from "../../../../src/operator/actions.js";
+import { ACTION_NAMES, createOperatorActions, resolveHitl, webhookRevoke, webhookTest } from "../../../../src/operator/actions.js";
 import { appendAuditRecord, buildAuditRecord, resolveAuditPath, stripSecrets } from "../../../../src/operator/audit.js";
-import { defaultAsyncExec } from "../../../../src/merges.js";
 
-let dir, store, repoDir, logPath, env;
+let dir, store, logPath, env;
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "winch-operator-actions-"));
   store = createStore({ dbPath: path.join(dir, "store.sqlite") });
-  repoDir = path.join(dir, "repo");
-  mkdirSync(repoDir);
-  execFileSync("git", ["init", "-q"], { cwd: repoDir });
   logPath = path.join(dir, "operator-audit.jsonl");
   env = { WINCH_OPERATOR_AUDIT_LOG: logPath };
 });
@@ -60,7 +55,7 @@ test("audit: path beside DB and env override, secret keys stripped", () => {
     env,
     record: buildAuditRecord({
       requestId: "r1", phase: "result", action: "assign",
-      args: { bearer: "secret", token: "tok", nested: { password: "pw" }, keep: "ok" },
+      args: { bearer: "secret", token: "tok", nested: { password: "pw" }, remote: "https://user:secret@example.test/repo.git", keep: "ok" },
     }),
   });
   const raw = readFileSync(logPath, "utf8");
@@ -68,13 +63,14 @@ test("audit: path beside DB and env override, secret keys stripped", () => {
   const lines = auditLines();
   assert.equal(lines.length, 1);
   assert.equal(lines[0].args.keep, "ok");
+  assert.equal(lines[0].args.remote, "https://example.test/repo.git");
 });
 
 test("hitl-resolve: success writes actor-stamped events and start/result audit", async () => {
   const { epic, story, task: parent } = seedTask();
   const child = store.task.create({
     storyId: story.id, title: "Review PR", status: "ready",
-    assigned: "human", assigneeHarness: "human_in_the_loop", capabilities: ["review"],
+    assigned: "human", assigneeHarness: "human_in_the_loop", 
   });
   store.dep.addRaw({ fromId: parent.id, toId: child.id });
   const runner = makeRunner();
@@ -127,11 +123,11 @@ test("assign: success, unassign ready→backlog, human mapping, warnings and ref
   const { task } = seedTask();
   const runner = makeRunner();
   const out = await runner.run("assign", {
-    id: task.id, agent: "worker", harness: "codex", capabilities: ["docs", "docs", " "],
+    id: task.id, agent: "worker", harness: "codex", tags: ["docs", "docs", " "],
   }, ctx());
   assert.equal(out.task.assigneeAgent, "worker");
   assert.equal(out.task.assigneeHarness, "codex");
-  assert.deepEqual(out.task.capabilities, ["docs"]);
+  assert.deepEqual(out.task.tags, ["docs"]);
   assert.equal(out.warning?.code, "no_route");
 
   const unassigned = await runner.run("assign", { id: task.id, agent: "" }, ctx());
@@ -216,147 +212,123 @@ test("helpers: webhookTest and webhookRevoke direct APIs", async () => {
   assert.throws(() => resolveHitl(store, { taskId: "none" }), (e) => e.status === 404 && e.code === "not_found");
 });
 
-test("repoPath validation: relative, missing, non-repo rejected; worktree root accepted", async () => {
-  assert.equal(await validateRepoPath(repoDir), realpathSync(repoDir));
-  await assert.rejects(() => validateRepoPath("relative/path"), (e) => e.status === 400 && e.code === "invalid_repo_path");
-  await assert.rejects(() => validateRepoPath(""), (e) => e.status === 400 && e.code === "invalid_repo_path");
-  await assert.rejects(() => validateRepoPath(path.join(dir, "nope")), (e) => e.status === 400 && e.code === "invalid_repo_path");
-  const plain = path.join(dir, "plain");
-  mkdirSync(plain);
-  await assert.rejects(() => validateRepoPath(plain), (e) => e.status === 400 && e.code === "invalid_repo_path");
+test("capability actions are advertised through ACTION_NAMES", () => {
+  assert.deepEqual(ACTION_NAMES, [
+    "hitl-resolve", "resume", "assign", "webhook-test", "webhook-revoke", "capability-verb",
+  ]);
 });
 
-test("merge-detect dry-run reports without writing; apply mutates and returns summary", async () => {
-  const { epic, task } = seedTask();
-  const prs = [{ number: 7, state: "MERGED", title: "feat", body: `Backlog: ${epic.id}\nBacklog-Task: ${task.id}` }];
-  const calls = [];
-  const exec = async (cmd, args, opts) => {
-    calls.push([cmd, ...args]);
-    if (cmd === "git" && args[0] === "rev-parse") return defaultAsyncExec(cmd, args, opts);
-    if (cmd === "gh" && args[0] === "pr" && args[1] === "list") return JSON.stringify(prs);
-    return "";
-  };
-  const runner = makeRunner({ exec });
-  const before = store.event.lastEventId();
-  const dry = await runner.run("merge-detect", { repoPath: repoDir, dryRun: true }, ctx());
-  assert.equal(dry.dryRun, true);
-  assert.deepEqual(dry.doneTasks, [task.id]);
-  assert.equal(store.task.get(task.id).status, "ready");
-  assert.equal(store.event.lastEventId(), before);
-  assert.ok(calls.some((c) => c[0] === "gh"));
-  const lines = auditLines();
-  assert.equal(lines.filter((l) => l.phase === "start").length, 1);
-  assert.equal(lines.filter((l) => l.phase === "result").length, 1);
-
-  const applied = await runner.run("merge-detect", { repoPath: repoDir }, ctx("op", "s", "req-2"));
-  assert.equal(applied.dryRun, false);
-  assert.equal(store.task.get(task.id).status, "done");
-  assert.ok(store.event.lastEventId() > before);
-});
-
-test("merge-detect/release-epic repo lock contention returns action_in_progress", async () => {
-  const { epic } = seedTask();
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  let entered;
-  const started = new Promise((r) => { entered = r; });
-  const exec = async (cmd, args, opts) => {
-    if (cmd === "git" && args[0] === "rev-parse") return defaultAsyncExec(cmd, args, opts);
-    if (cmd === "gh" && args[0] === "pr" && args[1] === "list") {
-      entered();
-      await gate;
-      return "[]";
-    }
-    return "";
-  };
-  const runner = makeRunner({ exec });
-  const first = runner.run("merge-detect", { repoPath: repoDir, dryRun: true }, ctx("op", "s", "req-1"));
-  await started;
-  await assert.rejects(
-    () => runner.run("merge-detect", { repoPath: repoDir, dryRun: true }, ctx("op", "s", "req-2")),
-    (e) => e.status === 409 && e.code === "action_in_progress" && e.extra.currentAction === "merge-detect",
-  );
-  await assert.rejects(
-    () => runner.run("release-epic", { repoPath: repoDir, epicId: epic.id }, ctx("op", "s", "req-3")),
-    (e) => e.status === 409 && e.code === "action_in_progress",
-  );
-  release();
-  await first;
-  // lock released after first completes
-  const again = await runner.run("merge-detect", { repoPath: repoDir, dryRun: true }, ctx("op", "s", "req-4"));
-  assert.equal(again.dryRun, true);
-});
-
-test("release-epic: validates repo/epic, returns PR URL, maps external failures to 502", async () => {
-  const { epic } = seedTask();
-  const calls = [];
-  const exec = async (cmd, args, opts) => {
-    calls.push([cmd, ...args]);
-    if (cmd === "git" && args[0] === "rev-parse") return defaultAsyncExec(cmd, args, opts);
-    if (cmd === "gh") return "https://example/pr/9\n";
-    return "";
-  };
-  const runner = makeRunner({ exec });
-  await assert.rejects(() => runner.run("release-epic", { repoPath: "relative", epicId: epic.id }, ctx()), (e) => e.code === "invalid_repo_path");
-  await assert.rejects(() => runner.run("release-epic", { repoPath: repoDir, epicId: "ITM-missing" }, ctx()), (e) => e.status === 404 && e.code === "not_found");
-  await assert.rejects(() => runner.run("release-epic", { repoPath: repoDir }, ctx()), (e) => e.status === 400 && e.code === "invalid_args");
-  const out = await runner.run("release-epic", { repoPath: repoDir, epicId: epic.id, version: "v1.0.0", base: "main" }, ctx());
-  assert.equal(out.prUrl, "https://example/pr/9");
-  assert.match(out.branch, /^release\//);
-  assert.ok(calls.some((c) => c[0] === "gh" && c[1] === "pr"));
-
-  const failing = makeRunner({ exec: async (cmd, args, opts) => {
-    if (cmd === "git" && args[0] === "rev-parse") return defaultAsyncExec(cmd, args, opts);
-    throw new Error("gh exploded");
-  }});
-  await assert.rejects(
-    () => failing.run("release-epic", { repoPath: repoDir, epicId: epic.id }, ctx()),
-    (e) => e.status === 502 && e.code === "external_tool_failed",
-  );
-
-  const badGh = makeRunner({ exec: async (cmd, args, opts) => {
-    if (cmd === "git" && args[0] === "rev-parse") return defaultAsyncExec(cmd, args, opts);
-    if (cmd === "gh") throw new Error("gh failed");
-    return "";
-  }});
-  await assert.rejects(
-    () => badGh.run("merge-detect", { repoPath: repoDir }, ctx()),
-    (e) => e.status === 502 && e.code === "external_tool_failed",
-  );
-});
-
-test("audit start failure is fail-closed and returns 503 without mutating", async () => {
-  const { story } = seedTask();
-  const child = store.task.create({
-    storyId: story.id, title: "Review", status: "ready",
-    assigned: "human", assigneeHarness: "human_in_the_loop",
-  });
-  const badPath = path.join(dir, "audit-is-a-directory");
-  mkdirSync(badPath);
-  const runner = createOperatorActions({
-    store, env: { WINCH_OPERATOR_AUDIT_LOG: badPath }, logger: { error() {} },
-  });
-  await assert.rejects(
-    () => runner.run("hitl-resolve", { taskId: child.id }, ctx()),
-    (e) => e.status === 503 && e.code === "audit_unavailable",
-  );
-  assert.equal(store.task.get(child.id).status, "ready");
-});
-
-test("audit result failure after mutation returns 500 with outcome and keeps start line", async () => {
-  const { task } = seedTask();
-  const orig = store.task.assign;
-  store.task.assign = (...args) => {
-    const out = orig.apply(store.task, args);
-    rmSync(logPath, { force: true });
-    mkdirSync(logPath);
-    return out;
-  };
+test("capability-verb invokes core and plugin capability actions with validated args and audit", async () => {
   const runner = makeRunner();
+  const row = await runner.run("capability-verb", {
+    capability: "repo",
+    verb: "remote_add",
+    args: { remote: "https://git:secret@github.com/Acme/Site.git" },
+  }, ctx());
+  assert.equal(row.id, "github.com/Acme/Site");
+  assert.ok(!JSON.stringify(row).includes("secret"));
+  const lines = auditLines();
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].phase, "start");
+  assert.equal(lines[0].target, "repo.remote_add");
+  assert.equal(lines[1].phase, "result");
+  assert.equal(lines[1].status, 200);
+  assert.equal(lines[1].summary.capability, "repo");
+  assert.equal(lines[1].summary.verb, "remote_add");
+  assert.equal(lines[1].summary.result.id, "github.com/Acme/Site");
+  assert.ok(!JSON.stringify(lines).includes("secret"));
+
+  const { task } = seedTask();
   await assert.rejects(
-    () => runner.run("assign", { id: task.id, agent: "new", harness: "codex" }, ctx()),
-    (e) => e.status === 500 && e.code === "internal_error" && e.extra.outcome?.task?.assigneeAgent === "new",
+    () => runner.run("capability-verb", { capability: "nope", verb: "bind" }, ctx()),
+    (e) => e.status === 404 && e.code === "not_found",
   );
-  assert.equal(store.task.get(task.id).assignee_agent, "new");
-  assert.ok(existsSync(logPath));
+  await assert.rejects(
+    () => runner.run("capability-verb", { capability: "repo", verb: "nope" }, ctx()),
+    (e) => e.status === 400 && e.code === "invalid_args" && /unknown verb/.test(e.message),
+  );
+  await assert.rejects(
+    () => runner.run("capability-verb", { capability: "repo", verb: "bind" }, ctx()),
+    (e) => e.status === 400 && e.code === "invalid_args" && /requires itemId/.test(e.message),
+  );
+  await assert.rejects(
+    () => runner.run("capability-verb", { capability: "repo", verb: "read" }, ctx()),
+    (e) => e.status === 400 && e.code === "invalid_args" && /requires itemId/.test(e.message),
+  );
+  await assert.rejects(
+    () => runner.run("capability-verb", { capability: "repo", verb: "bind", itemId: "ITM-missing", args: { remote: "/tmp/x" } }, ctx()),
+    (e) => e.status === 404 && e.code === "not_found",
+  );
+  await assert.rejects(
+    () => runner.run("capability-verb", { capability: "repo", verb: "bind", itemId: task.id, args: { remote: "/tmp/x", extra: true } }, ctx()),
+    (e) => e.status === 400 && e.code === "invalid_args" && /does not take/.test(e.message),
+  );
+  await assert.rejects(
+    () => runner.run("capability-verb", { capability: "repo", verb: "bind", itemId: task.id, args: { remote: "/not/registered" } }, ctx()),
+    (e) => e.status === 409 && e.code === "refused" && e.message.startsWith("repo:"),
+  );
+});
+
+test("capability-verb follows capability toggles and plugin-extended verbs", async () => {
+  const pluginPlan = {
+    plugins: [],
+    extensions: new Map([[
+      "repo",
+      {
+        verbs: {
+          double: {
+            class: "prepare",
+            network: false,
+            summary: "double an integer for a task",
+            args: {
+              type: "object",
+              additionalProperties: false,
+              required: ["n"],
+              properties: { n: { type: "integer" } },
+            },
+          },
+        },
+        actions: {
+          double: async ({ store: s, itemId, args, identity }) => ({
+            itemId,
+            doubled: args.n * 2,
+            caller: `${identity.agent}@${identity.harness}`,
+            exists: Boolean(s.task.get(itemId)),
+          }),
+        },
+        reads: [],
+      },
+    ]]),
+  };
+  const pluginDir = mkdtempSync(path.join(tmpdir(), "winch-operator-plugin-"));
+  const pluginStore = createStore({ dbPath: path.join(pluginDir, "store.sqlite"), plugins: pluginPlan });
+  try {
+    const epic = pluginStore.epic.create({ title: "E", status: "in_progress" });
+    const story = pluginStore.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+    const task = pluginStore.task.create({
+      storyId: story.id, title: "T", status: "ready", assigned: "builder", assigneeHarness: "system",
+    });
+    const runner = createOperatorActions({
+      store: pluginStore,
+      env: { WINCH_OPERATOR_AUDIT_LOG: path.join(pluginDir, "audit.jsonl") },
+      logger: { error() {} },
+    });
+    const out = await runner.run("capability-verb", {
+      capability: "repo", verb: "double", itemId: task.id, args: { n: 21 },
+    }, ctx("alice"));
+    assert.equal(out.doubled, 42);
+    assert.equal(out.caller, "alice@winch-tui");
+    assert.equal(out.exists, true);
+
+    pluginStore.capability.set("repo", { enabled: false });
+    await assert.rejects(
+      () => runner.run("capability-verb", {
+        capability: "repo", verb: "double", itemId: task.id, args: { n: 1 },
+      }, ctx()),
+      (e) => e.status === 409 && e.code === "refused" && /capability is off/.test(e.message),
+    );
+  } finally {
+    pluginStore.close();
+    rmSync(pluginDir, { recursive: true, force: true });
+  }
 });

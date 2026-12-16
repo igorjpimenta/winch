@@ -1,11 +1,21 @@
 {
   "name": "@igorjpimenta/winch",
-  "version": "2026.11.28-beta.2",
+  "version": "2026.12.16-beta.1",
   "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/igorjpimenta/winch.git"
+  },
+  "homepage": "https://igorjpimenta.github.io/winch/",
+  "bugs": {
+    "url": "https://github.com/igorjpimenta/winch/issues"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
@@ -24,7 +34,8 @@
   "scripts": {
     "test": "node --test",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "test:e2e:opencode": "node scripts/e2e-opencode.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
@@ -34,5 +45,10 @@
   },
   "devDependencies": {
     "drizzle-kit": "^0.31.11"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.4"
+    }
   }
 }

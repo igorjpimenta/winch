@@ -48,7 +48,7 @@ test("HITL resolve: form submits note, advances selection after removal, toasts 
   }
 });
 
-test("assign: validates non-human harness, submits capabilities, surfaces no_route warning banner", async () => {
+test("assign: validates non-human harness, submits tags, surfaces no_route warning banner", async () => {
   const server = createFakeServer({
     mutate: (s: any) => {
       s.queues.hitl = [];
@@ -63,7 +63,7 @@ test("assign: validates non-human harness, submits capabilities, surfaces no_rou
               status: "ready",
               assigneeAgent: body.agent,
               assigneeHarness: body.harness ?? null,
-              capabilities: body.capabilities ?? [],
+              tags: body.tags ?? [],
             },
             warning: { code: "no_route", message: "no dispatch route for builder@codex" },
           },
@@ -92,7 +92,7 @@ test("assign: validates non-human harness, submits capabilities, surfaces no_rou
       id: "T-10",
       agent: "builder",
       harness: "codex",
-      capabilities: ["code"],
+      tags: ["code"],
     });
     expect(app.frame()).toContain("no_route");
     expect(app.frame()).not.toContain("Assign / unassign task");
@@ -148,75 +148,69 @@ test("webhook failed result opens nested W revoke stack; Esc unwinds one dialog 
   }
 });
 
-test("merge-detect repo prefill, preview then apply confirmation posts dryRun true then false", async () => {
-  const server = createFakeServer({
-    mutate: (s: any) => {
-      s.queues.hitl = [];
-      s.queues.hitlTotal = 0;
-      s.actionHandler = async (action: string, body: any) => {
-        expect(action).toBe("merge-detect");
-        return {
-          ok: true,
-          result: {
-            dryRun: Boolean(body.dryRun),
-            repoPath: body.repoPath,
-            doneTasks: body.dryRun ? [] : [{ id: "T-10" }],
-            skipped: [{ id: "T-11" }],
-            reopenedTasks: [],
-            closedEpics: [],
-            tagged: [],
-          },
-        };
-      };
-    },
-  });
-  const app = await renderApp({ server, repo: "/srv/winch" });
+test("capability verb: catalog hints, form submits validated args and opens result dialog", async () => {
+  const server = createFakeServer({ mutate: (s: any) => { s.queues.hitl = []; s.queues.hitlTotal = 0; } });
+  const app = await renderApp({ server });
   try {
     await app.wait("Ready first");
-    await app.key("m");
-    await app.wait("Merge-detect preview");
-    expect(app.frame()).toContain("/srv/winch");
+    await app.key("c");
+    await app.wait("Run capability verb");
+    expect(app.frame()).toContain("repo: bind, remote_add");
+    expect(app.frame()).not.toContain("crepo");
+    await app.text("repo");
+    await app.tab();
+    await app.text("bind");
+    await app.tab();
+    await app.tab();
+    await app.key("backspace");
+    await app.key("backspace");
+    await app.text('{"remote":"https://example.test/repo.git"}');
     await app.enter();
-    await app.wait("Merge-detect preview");
-    await app.wait("apply merges");
-    expect(server.calls.actions[0].body).toEqual({ repoPath: "/srv/winch", dryRun: true });
-    await app.key("A", { shift: true });
-    await app.wait("Apply merge outcomes");
-    await app.enter();
-    await app.wait("Merge-detect applied");
-    expect(server.calls.actions[1].body).toEqual({ repoPath: "/srv/winch", dryRun: false });
-    expect(app.frame()).toContain("doneTasks: T-10");
+    await app.wait("Capability verb result");
+    await app.wait("repo.bind completed · T-10");
+    expect(server.calls.actions.length).toBe(1);
+    expect(server.calls.actions[0]).toEqual({
+      action: "capability-verb",
+      body: { capability: "repo", verb: "bind", itemId: "T-10", args: { remote: "https://example.test/repo.git" } },
+    });
+    expect(app.frame()).toContain("ran: repo.bind");
     await app.esc();
-    await app.waitGone("Merge-detect applied");
+    await app.waitGone("Capability verb result");
   } finally {
     await app.dispose();
   }
 });
 
-test("merge/action refusal errors stay in the dialog and persist as a banner after Esc", async () => {
+test("capability action refusal errors stay in the dialog and persist as a banner after Esc", async () => {
   const server = createFakeServer({
     mutate: (s: any) => {
+      s.queues.hitl = [];
+      s.queues.hitlTotal = 0;
       s.actionHandler = async () => {
-        const err: any = new Error("another repo action is in progress");
+        const err: any = new Error("repo: remote not registered");
         err.status = 409;
-        err.code = "action_in_progress";
+        err.code = "refused";
         throw err;
       };
     },
   });
   const app = await renderApp({ server });
   try {
-    await app.key("r");
-    await app.wait("parked parents:");
+    await app.wait("Ready first");
+    await app.key("c");
+    await app.wait("Run capability verb");
+    await app.text("repo");
+    await app.tab();
+    await app.text("bind");
     await app.enter();
-    await app.wait("action_in_progress (HTTP 409): another repo action is in progress");
-    expect(app.frame()).toContain("Resolve HITL");
+    await app.wait("refused (HTTP 409): repo: remote not registered");
+    expect(app.frame()).toContain("Run capability verb");
     await app.esc();
-    await app.wait("hitl-resolve failed");
+    await app.wait("capability-verb failed");
     await app.wait("Esc dismiss");
-    expect(app.frame()).toContain("action_in_progress (HTTP 409)");
+    expect(app.frame()).toContain("refused (HTTP 409)");
     await app.esc();
-    await app.waitGone("hitl-resolve failed");
+    await app.waitGone("capability-verb failed");
   } finally {
     await app.dispose();
   }
@@ -237,21 +231,29 @@ test("resume gate confirm posts resume for selected blocked task", async () => {
   }
 });
 
-test("merge-detect validates required and absolute repo paths before posting", async () => {
+test("capability verb validates required fields and JSON args before posting", async () => {
   const server = createFakeServer({ mutate: (s: any) => { s.queues.hitl = []; s.queues.hitlTotal = 0; } });
   const app = await renderApp({ server });
   try {
-    await app.key("m");
-    await app.wait("Merge-detect preview");
+    await app.wait("Ready first");
+    await app.key("c");
+    await app.wait("Run capability verb");
     await app.enter();
-    await app.wait("repoPath is required (path on the winch daemon host)");
+    await app.wait("capability is required");
     expect(server.calls.actions.length).toBe(0);
-    await app.text("relative/path");
+    await app.text("repo");
+    await app.tab();
+    await app.text("bind");
+    await app.tab();
+    await app.tab();
+    await app.key("backspace");
+    await app.key("backspace");
+    await app.text("not json");
     await app.enter();
-    await app.wait("repoPath must be an absolute path on the winch daemon host");
+    await app.wait("args must be valid JSON");
     expect(server.calls.actions.length).toBe(0);
     await app.esc();
-    await app.waitGone("Merge-detect preview");
+    await app.waitGone("Args (JSON object)");
   } finally {
     await app.dispose();
   }

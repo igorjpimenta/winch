@@ -1,14 +1,14 @@
 // delegate.js — hand work to another worker without changing the parent's
 // accountable assignee. The child is the worker's item; the parent stays with
 // the accountable and waits on the child.
-import { addDep } from "../deps.js";
-import { HUMAN_AGENT, HUMAN_HARNESS } from "../reserved.js";
+import { addDep } from "../store/deps/policy.js";
+import { HUMAN_AGENT, HUMAN_HARNESS } from "../identity/reserved.js";
 import { clampNote, err, ok } from "./shared.js";
 
 export function createDelegateTools({ store, logger }) {
   return {
     async backlog_delegate(args, identity, cfg) {
-      const parentId = args?.taskId ?? args?.id;
+      const parentId = args?.taskId;
       if (!parentId) return err("backlog_delegate: taskId is required", "rejected");
       const parent = store.task.get(parentId);
       if (!parent) return err(`backlog_delegate: task not found: ${parentId}`, "not_found");
@@ -98,7 +98,7 @@ export function createDelegateTools({ store, logger }) {
           status: "backlog",
           executionKind: args.executionKind ?? "manual",
           executionArgs: args.executionArgs,
-          capabilities: args.capabilities ?? parent.capabilities,
+          tags: args.tags ?? parent.tags,
           assigned: worker,
           assigneeHarness: worker === HUMAN_AGENT ? HUMAN_HARNESS : identity.harness,
           childKey,

@@ -6,6 +6,7 @@ import { createOperatorStream } from "./stream.js";
 import {
   buildActivity,
   buildBacklog,
+  buildCapabilities,
   buildDispatch,
   buildEvents,
   buildQueues,
@@ -121,6 +122,7 @@ export function createOperatorServer({
       since: queryValue(url, "since"),
       limit: queryValue(url, "limit"),
     }),
+    "/operator/capabilities": () => buildCapabilities(store),
   };
 
   async function handle(req, res, url) {

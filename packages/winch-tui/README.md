@@ -16,8 +16,7 @@ Published package:
 
 ```sh
 npm install -g @igorjpimenta/winch-tui
-WINCH_OPERATOR_TOKEN=... winch-tui --url http://127.0.0.1:38292 \
-  --repo /srv/winch-repo
+WINCH_OPERATOR_TOKEN=... winch-tui --url http://127.0.0.1:38292
 ```
 
 From this repo:
@@ -28,8 +27,8 @@ bun run build
 WINCH_OPERATOR_TOKEN=... ./bin/winch-tui.js --url http://127.0.0.1:38292
 ```
 
-Options: `--url <base>` (default `http://127.0.0.1:38292`), `--repo <daemon
-path>` prefill for merge/release modals, `--help`, `--version`.
+Options: `--url <base>` (default `http://127.0.0.1:38292`), `--help`,
+`--version`.
 `WINCH_OPERATOR_TOKEN` is read only from the environment (never a flag);
 `WINCH_OPERATOR_AGENT` optionally sets the agent label (default `operator`).
 Each run sends a random `X-Winch-Operator-Session` with the agent header.
@@ -43,13 +42,15 @@ Lands on `Queues › HITL` when `hitlTotal > 0`, else `Queues › Ready`.
   dialog/input (quit at root), `Ctrl+R` retry/reconnect.
 - Navigation: `1`–`5`, `[`/`]` sub-tabs, `j`/`k`, `Tab`/`Enter` detail,
   `Alt+←`/`Alt+→` jump history, `/` filter, `s` status, `x` clear.
-- Queues: `r` resolve HITL, `g` resume gate, `a` assign/unassign,
-  `m` merge-detect, `R` release-epic.
+- Queues: `r` resolve HITL, `g` resume gate, `a` assign/unassign (tags),
+  `c` run a capability verb (repo/plugin).
 - Backlog: `h`/`l` fold, `e` epic filter, `t` terminal toggle.
 - Dispatch: `w` test endpoint, `W` revoke with confirmation.
 - Events: `p` pause/resume, `f` follow, `Enter` event detail.
 
-`repoPath` is a daemon-host path and must be an absolute git worktree root.
+Capability verbs are validated by the daemon against
+`GET /operator/capabilities`; the dialog shows the loaded catalog, prefills
+the selected item id, and submits JSON object args.
 Full daemon API, identity, SSE, audit and action contracts:
 [`docs/operator-tui.md`](../../docs/operator-tui.md).
 

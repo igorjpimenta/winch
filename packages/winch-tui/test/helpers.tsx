@@ -19,6 +19,7 @@ function readyRow(over = {}) {
     executionKind: "agent",
     assigneeAgent: "builder",
     assigneeHarness: "codex",
+    tags: ["code"],
     capabilities: ["code"],
     attemptCount: 0,
     rank: 1,
@@ -52,6 +53,7 @@ function hitlRow(over = {}) {
     waitKind: "gate",
     assigneeAgent: "human",
     assigneeHarness: "human_in_the_loop",
+    tags: [],
     capabilities: [],
     attemptCount: 1,
     rank: 1,
@@ -208,6 +210,38 @@ export function makeState() {
         storyId: "S-1", epicId: "E-1", unblocked: [], task: null,
       },
     ],
+    capabilities: {
+      cursor: 101,
+      capabilities: [
+        {
+          name: "repo",
+          enabled: true,
+          appliesTo: ["task"],
+          summary: "repo worktree capabilities",
+          verbs: [
+            {
+              verb: "bind",
+              class: "bind",
+              network: false,
+              summary: "bind a worktree to a task",
+              args: {
+                type: "object",
+                additionalProperties: false,
+                required: ["remote"],
+                properties: { remote: { type: "string" } },
+              },
+            },
+            {
+              verb: "remote_add",
+              class: "admin",
+              network: false,
+              summary: "add a remote to a repo",
+              args: { type: "object", additionalProperties: false, required: ["remote"], properties: { remote: { type: "string" } } },
+            },
+          ],
+        },
+      ],
+    },
     searchItems: [],
     actionHandler: null,
     searchHandler: null,
@@ -218,7 +252,7 @@ export function createFakeServer(opts: any = {}) {
   const state = makeState();
   if (typeof opts.mutate === "function") opts.mutate(state);
   const calls = {
-    queues: 0, backlog: 0, dispatch: 0, activity: 0, events: 0, streams: 0,
+    queues: 0, backlog: 0, dispatch: 0, activity: 0, events: 0, capabilities: 0, streams: 0,
     searches: [],
     actions: [],
     streamOpts: [],
@@ -268,7 +302,7 @@ export function createFakeServer(opts: any = {}) {
           status: "ready",
           assigneeAgent: body.agent,
           assigneeHarness: body.agent ? body.harness ?? null : null,
-          capabilities: body.capabilities ?? [],
+          tags: body.tags ?? [],
         },
         warning: null,
       };
@@ -277,19 +311,12 @@ export function createFakeServer(opts: any = {}) {
       return { allOk: true, results: [{ ok: true, topic: body.topic ?? "dispatch", id: body.id, status: 200 }] };
     }
     if (action === "webhook-revoke") return { revoked: `${body.topic ?? "dispatch"}/${body.id}` };
-    if (action === "merge-detect") {
+    if (action === "capability-verb") {
       return {
-        dryRun: body.dryRun !== false,
-        repoPath: body.repoPath,
-        doneTasks: body.dryRun === false ? [{ id: "T-10" }] : [],
-        skipped: [{ id: "T-11" }],
-        reopenedTasks: [],
-        closedEpics: [],
-        tagged: [],
+        ...(body.itemId ? { itemId: body.itemId } : {}),
+        ran: `${body.capability}.${body.verb}`,
+        args: body.args ?? {},
       };
-    }
-    if (action === "release-epic") {
-      return { epicId: body.epicId, branch: `release/${body.epicId}`, prUrl: "https://example.test/pr/7", notesPath: "/tmp/notes.md" };
     }
     return {};
   }
@@ -315,6 +342,10 @@ export function createFakeServer(opts: any = {}) {
       calls.events += 1;
       const events = state.events.filter((e) => Number(e.id) > Number(since)).sort((a, b) => a.id - b.id).slice(0, limit);
       return { cursor: state.cursor, events: clone(events) };
+    },
+    async getCapabilities() {
+      calls.capabilities += 1;
+      return clone(state.capabilities);
     },
     async search(q, limit = 20, options = {}) {
       calls.searches.push({ q, limit, signal: options.signal });
@@ -383,7 +414,6 @@ export async function renderApp(opts: any = {}) {
     token: opts.token ?? "tok_test",
     agent: opts.agent ?? "operator",
     session: opts.session ?? "ses_test",
-    repo: opts.repo ?? null,
   };
   const appProps: any = {
     config,

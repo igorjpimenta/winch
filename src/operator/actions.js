@@ -1,11 +1,13 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { closeHitlAndFreeParents, isHitlChild, collectPRsAsync, applyMergeOutcomesAsync } from "../merges.js";
-import { shipReleaseAsync } from "../release.js";
-import { HUMAN_AGENT, HUMAN_HARNESS, resolveAssignmentPair } from "../reserved.js";
+import { closeHitlAndFreeParents, isHitlChild } from "../hitl.js";
+import { HUMAN_AGENT, HUMAN_HARNESS, resolveAssignmentPair } from "../identity/reserved.js";
 import { noRouteWarning } from "../tools/shared.js";
-import { defaultAsyncExec } from "../merges.js";
+import {
+  capabilityModule,
+  declaredVerbError,
+  validateVerbArgs,
+  verbRequiresItem,
+} from "../tools/capability.js";
 import { appendAuditRecord, buildAuditRecord } from "./audit.js";
 import { operatorError } from "./errors.js";
 
@@ -16,8 +18,7 @@ export const ACTION_NAMES = [
   "assign",
   "webhook-test",
   "webhook-revoke",
-  "merge-detect",
-  "release-epic",
+  "capability-verb",
 ];
 
 function requireString(value, name, { allowEmpty = false } = {}) {
@@ -38,17 +39,17 @@ function optionalString(value, name) {
   return trimmed === "" ? null : trimmed;
 }
 
-function parseCapabilities(value) {
+function parseTags(value) {
   if (value === undefined) return { provided: false, value: undefined };
   if (!Array.isArray(value) || value.some((v) => typeof v !== "string")) {
-    throw operatorError(400, "invalid_args", "capabilities must be an array of strings");
+    throw operatorError(400, "invalid_args", "tags must be an array of strings");
   }
-  const caps = [];
+  const tags = [];
   for (const raw of value) {
     const tag = raw.trim();
-    if (tag && !caps.includes(tag)) caps.push(tag);
+    if (tag && !tags.includes(tag)) tags.push(tag);
   }
-  return { provided: true, value: caps };
+  return { provided: true, value: tags };
 }
 
 export function resolveHitl(store, { taskId, note = null, actor = "operator", allowTerminal = false } = {}) {
@@ -151,36 +152,7 @@ export function webhookRevoke(store, { topic = "dispatch", id = null } = {}) {
   return { revoked: `${t}/${targetId}` };
 }
 
-export async function validateRepoPath(repoPath, { exec = defaultAsyncExec } = {}) {
-  if (typeof repoPath !== "string" || repoPath.trim() === "") {
-    throw operatorError(400, "invalid_repo_path", "repoPath is required");
-  }
-  if (!path.isAbsolute(repoPath)) {
-    throw operatorError(400, "invalid_repo_path", `repoPath must be absolute: ${repoPath}`);
-  }
-  let canonical;
-  try {
-    canonical = await fs.realpath(repoPath);
-    const stat = await fs.stat(canonical);
-    if (!stat.isDirectory()) throw new Error("not a directory");
-  } catch {
-    throw operatorError(400, "invalid_repo_path", `repoPath does not exist or is not a directory: ${repoPath}`);
-  }
-  try {
-    const top = String(await exec("git", ["rev-parse", "--show-toplevel"], { cwd: canonical, encoding: "utf8" })).trim();
-    if (!top) throw new Error("empty git toplevel");
-    const topCanonical = await fs.realpath(top);
-    if (topCanonical !== canonical) {
-      throw operatorError(400, "invalid_repo_path", `repoPath is not the git worktree root: ${canonical}`);
-    }
-  } catch (err) {
-    if (err?.code === "invalid_repo_path") throw err;
-    throw operatorError(400, "invalid_repo_path", `repoPath is not a git worktree root: ${repoPath}`);
-  }
-  return canonical;
-}
-
-function summarize(action, result) {
+function summarize(action, result, args = null) {
   switch (action) {
     case "hitl-resolve":
       return {
@@ -206,17 +178,13 @@ function summarize(action, result) {
       };
     case "webhook-revoke":
       return { revoked: result?.revoked ?? null };
-    case "merge-detect":
+    case "capability-verb":
       return {
-        dryRun: Boolean(result?.dryRun),
-        doneTasks: result?.doneTasks ?? [],
-        reopenedTasks: result?.reopenedTasks ?? [],
-        closedEpics: result?.closedEpics ?? [],
-        tagged: result?.tagged ?? [],
-        skipped: result?.skipped ?? [],
+        capability: args?.capability ?? null,
+        verb: args?.verb ?? null,
+        itemId: result?.itemId ?? args?.itemId ?? null,
+        result: result ?? null,
       };
-    case "release-epic":
-      return { prUrl: result?.prUrl ?? null, branch: result?.branch ?? null, epicId: result?.epicId ?? null };
     default:
       return null;
   }
@@ -230,6 +198,7 @@ function taskResult(row) {
     assigned: row.assignee_agent ?? null,
     assigneeAgent: row.assignee_agent ?? null,
     assigneeHarness: row.assignee_harness ?? null,
+    tags: row.tags ?? [],
     capabilities: row.capabilities ?? [],
   };
 }
@@ -283,11 +252,8 @@ export function createOperatorActions({
   store,
   logger,
   env = process.env,
-  exec = defaultAsyncExec,
   fetchImpl = fetch,
 } = {}) {
-  const repoLocks = new Map();
-
   async function prepare(action, body, ctx) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       throw operatorError(400, "invalid_args", "body must be a JSON object");
@@ -341,7 +307,7 @@ export function createOperatorActions({
           agent = trimmed === "" ? null : trimmed;
         }
         const harness = optionalString(body.harness, "harness");
-        const caps = parseCapabilities(body.capabilities);
+        const tags = parseTags(body.tags);
         const item = store.item.get(id);
         if (!item) throw operatorError(404, "not_found", `item not found: ${id}`);
         if (item.kind !== "task") {
@@ -368,7 +334,7 @@ export function createOperatorActions({
           id,
           agent,
           harness: targetHarness,
-          ...(caps.provided ? { capabilities: caps.value } : {}),
+          ...(tags.provided ? { tags: tags.value } : {}),
         };
         return {
           target: id,
@@ -381,7 +347,7 @@ export function createOperatorActions({
                 agentId: agent,
                 harness: targetHarness,
                 actor: ctx.actor,
-                ...(caps.provided ? { capabilities: caps.value } : {}),
+                ...(tags.provided ? { tags: tags.value } : {}),
               });
             } catch (err) {
               if (/in_progress|assignment requires a harness|reserved assignment/.test(String(err?.message ?? err))) {
@@ -424,83 +390,51 @@ export function createOperatorActions({
           execute: async () => webhookRevoke(store, { topic, id }),
         };
       }
-      case "merge-detect": {
-        if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
-          throw operatorError(400, "invalid_args", "dryRun must be a boolean");
+      case "capability-verb": {
+        const capability = requireString(body.capability, "capability");
+        const verb = requireString(body.verb, "verb");
+        const itemId = optionalString(body.itemId, "itemId");
+        if (body.args !== undefined && body.args !== null &&
+            (typeof body.args !== "object" || Array.isArray(body.args))) {
+          throw operatorError(400, "invalid_args", "args must be a JSON object");
         }
-        const dryRun = body.dryRun === true;
-        const canonical = await validateRepoPath(body.repoPath, { exec });
-        const existing = repoLocks.get(canonical);
-        if (existing) {
-          throw operatorError(
-            409,
-            "action_in_progress",
-            `repo action already in progress for ${canonical}: ${existing.action}`,
-            { currentAction: existing.action },
-          );
+        const module = capabilityModule(store, capability);
+        if (!module) throw operatorError(404, "not_found", `unknown capability: ${capability}`);
+        const verbMeta = module.meta?.verbs?.[verb];
+        if (!verbMeta) throw operatorError(400, "invalid_args", declaredVerbError(store, capability, verb));
+        if (!store.capability.enabled(capability)) {
+          throw operatorError(409, "refused", `${capability}: capability is off`);
         }
-        const lock = { action: "merge-detect", requestId: ctx.requestId };
-        repoLocks.set(canonical, lock);
+        if (verbRequiresItem(verb) && !itemId) {
+          throw operatorError(400, "invalid_args", `${capability}: ${verb} requires itemId`);
+        }
+        if (itemId && !store.item.get(itemId)) {
+          throw operatorError(404, "not_found", `item not found: ${itemId}`);
+        }
+        const checked = validateVerbArgs(capability, verb, verbMeta.args, body.args);
+        if (checked.error) throw operatorError(400, "invalid_args", checked.error);
+        const args = checked.args;
+        const run = module.actions?.[verb];
+        if (typeof run !== "function") {
+          throw operatorError(400, "invalid_args", `winch: no handler for ${capability} ${verb}`);
+        }
         return {
-          target: canonical,
-          auditArgs: { repoPath: canonical, dryRun },
-          cleanup: () => {
-            if (repoLocks.get(canonical) === lock) repoLocks.delete(canonical);
-          },
+          target: itemId ? `${capability}.${verb}:${itemId}` : `${capability}.${verb}`,
+          auditArgs: { capability, verb, ...(itemId ? { itemId } : {}), args },
           execute: async () => {
             try {
-              const prs = await collectPRsAsync({ exec, cwd: canonical });
-              const summary = await applyMergeOutcomesAsync(store, prs, { exec, cwd: canonical, dryRun });
-              return { ...summary, dryRun, repoPath: canonical };
-            } catch (err) {
-              if (err?.name === "OperatorError") throw err;
-              throw operatorError(502, "external_tool_failed", `merge-detect failed: ${err?.message ?? err}`);
-            }
-          },
-        };
-      }
-      case "release-epic": {
-        const epicId = requireString(body.epicId, "epicId");
-        const taskId = optionalString(body.taskId, "taskId");
-        const version = optionalString(body.version, "version");
-        const base = body.base == null ? "main" : requireString(body.base, "base");
-        const canonical = await validateRepoPath(body.repoPath, { exec });
-        const epic = store.epic.get(epicId);
-        if (!epic) throw operatorError(404, "not_found", `epic not found: ${epicId}`);
-        const existing = repoLocks.get(canonical);
-        if (existing) {
-          throw operatorError(
-            409,
-            "action_in_progress",
-            `repo action already in progress for ${canonical}: ${existing.action}`,
-            { currentAction: existing.action },
-          );
-        }
-        const lock = { action: "release-epic", requestId: ctx.requestId };
-        repoLocks.set(canonical, lock);
-        return {
-          target: canonical,
-          auditArgs: { repoPath: canonical, epicId, taskId, version, base },
-          cleanup: () => {
-            if (repoLocks.get(canonical) === lock) repoLocks.delete(canonical);
-          },
-          execute: async () => {
-            try {
-              const out = await shipReleaseAsync(store, {
-                epicId,
-                taskId,
-                version,
-                base,
-                cwd: canonical,
-                exec,
+              return await run({
+                store,
+                itemId,
+                args,
+                toolClass: verbMeta.class,
+                identity: { harness: "winch-tui", agent: ctx.agent ?? null, session: ctx.session ?? null },
+                toolName: "operator",
               });
-              return { prUrl: out.prUrl, branch: out.branch, notesPath: out.notesPath, epicId };
             } catch (err) {
               if (err?.name === "OperatorError") throw err;
-              if (/epic not found/.test(String(err?.message ?? err))) {
-                throw operatorError(404, "not_found", String(err?.message ?? err));
-              }
-              throw operatorError(502, "external_tool_failed", `release-epic failed: ${err?.message ?? err}`);
+              const message = String(err?.message ?? err);
+              throw operatorError(409, "refused", message.startsWith(`${capability}:`) ? message : `${capability}: ${message}`);
             }
           },
         };
@@ -628,7 +562,7 @@ export function createOperatorActions({
           status: 200,
           code: "ok",
           durationMs: Date.now() - startedAt,
-          summary: summarize(action, result),
+          summary: summarize(action, result, prepared.auditArgs),
         }),
       });
     } catch (err) {
@@ -645,6 +579,5 @@ export function createOperatorActions({
   return {
     actions: ACTION_NAMES,
     run,
-    repoLocks,
   };
 }

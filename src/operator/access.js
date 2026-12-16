@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { localRequest } from "../local-guard.js";
-import { isUsableLayer } from "../identity.js";
+import { isUsableLayer } from "../identity/index.js";
 import { operatorError } from "./errors.js";
 
 export function rawHeaderValues(req, name) {

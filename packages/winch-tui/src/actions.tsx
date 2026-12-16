@@ -2,7 +2,7 @@ import { Show } from "solid-js";
 import { DialogPrompt } from "./ui/DialogPrompt.tsx";
 import { DialogConfirm } from "./ui/DialogConfirm.tsx";
 import { DialogAlert } from "./ui/DialogAlert.tsx";
-import { formatCapabilitiesInput, describeActionResult } from "./actions.ts";
+import { formatTagsInput, describeActionResult } from "./actions.ts";
 
 export function formatActionError(err: any) {
   if (!err) return null;
@@ -71,7 +71,7 @@ export function makeAssignDialog(row: any) {
     fields: [
       { name: "agent", label: "Agent", value: row.assigneeAgent ?? "", placeholder: "builder — blank unassigns, human for review", hint: "blank = unassign" },
       { name: "harness", label: "Harness", value: row.assigneeHarness ?? "", placeholder: "required for non-human", hint: "required unless agent is human or blank" },
-      { name: "capabilities", label: "Capabilities", value: formatCapabilitiesInput(row.capabilities), placeholder: "comma-separated tags, e.g. review, docs", hint: "replaces tags" },
+      { name: "tags", label: "Tags", value: formatTagsInput(row.tags), placeholder: "comma-separated tags, e.g. docs, backend", hint: "replaces assignment tags" },
     ],
     focusIndex: 0,
     data: { id: row.id, title: row.title, status: row.status },
@@ -125,80 +125,33 @@ export function makeWebhookRevokeDialog(row: any, opts: { nested?: boolean } = {
   };
 }
 
-export function makeMergeDialog(opts: { row?: any; repoPath?: string | null } = {}) {
+export function makeCapabilityVerbDialog(opts: { row?: any; capabilities?: any; capability?: string; verb?: string; args?: string } = {}) {
   const row = opts.row;
+  const catalog = Array.isArray(opts.capabilities?.capabilities) ? opts.capabilities.capabilities : [];
+  const catalogLines = catalog.map((c: any) => {
+    const verbs = (c.verbs ?? []).map((v: any) => v.verb).join(", ") || "(no verbs)";
+    return `${c.enabled === false ? "off " : ""}${c.name}: ${verbs}`;
+  });
   return {
     type: "form",
-    action: "merge-detect",
-    title: "Merge-detect preview",
-    subtitle: "dry run",
+    action: "capability-verb",
+    title: "Run capability verb",
+    subtitle: row?.id ?? "capability",
     size: "large",
     infoLines: [
-      `repo action runs on the winch daemon host against an absolute existing git worktree root.`,
-      "The first request is a dry-run preview; applying is a second confirmation.",
+      "Invokes the same capability or plugin verb as the agent MCP tool after validating capability, verb, item, and args.",
+      ...(catalogLines.length ? ["available from /operator/capabilities:", ...catalogLines] : ["capability catalog unavailable — enter capability and verb from the daemon docs"]),
+      "args must be a JSON object matching the verb's declared args schema; itemId is required for item-scoped verbs.",
     ],
     fields: [
-      {
-        name: "repoPath",
-        label: "Repo path (path on winch daemon host)",
-        value: opts.repoPath ?? "",
-        placeholder: "/srv/winch-repo",
-        hint: "required · absolute",
-        required: true,
-      },
+      { name: "capability", label: "Capability", value: opts.capability ?? "", placeholder: catalog[0]?.name ?? "repo", hint: "e.g. repo or a plugin capability", required: true },
+      { name: "verb", label: "Verb", value: opts.verb ?? "", placeholder: "bind, read, pr_open …", hint: "declared verb name", required: true },
+      { name: "itemId", label: "Item ID (optional)", value: row?.id ?? "", placeholder: "ITM-... — required for item-scoped verbs", hint: "prefilled from selected row; blank for repo-level verbs" },
+      { name: "args", label: "Args (JSON object)", value: opts.args ?? "{}", placeholder: '{"remote":"https://github.com/acme/site.git"}', hint: "JSON object for the verb args schema" },
     ],
     focusIndex: 0,
-    data: { repoPath: opts.repoPath ?? "", taskId: row?.id ?? null, epicId: row?.epicId ?? null, title: row?.title ?? null, dryRun: true },
-    confirmLabel: "Preview (dry run)",
-    destructive: false,
-    pending: false,
-    error: null,
-    extraKeys: {},
-  };
-}
-
-export function makeMergeApplyConfirm(opts: { repoPath: string; row?: any }) {
-  return {
-    type: "confirm",
-    action: "merge-detect",
-    title: "Apply merge outcomes",
-    message: "Apply merge-detect for real? This updates item statuses from PR merge outcomes.",
-    lines: [
-      `repoPath ${opts.repoPath}`,
-      "Preview is advisory; the apply request re-collects PRs before mutating.",
-      "A repo lock blocks concurrent merge-detect/release-epic requests on the same repo (409 action_in_progress).",
-    ],
-    data: { repoPath: opts.repoPath, dryRun: false, taskId: opts.row?.id ?? null, epicId: opts.row?.epicId ?? null },
-    confirmLabel: "Apply merges",
-    destructive: true,
-    pending: false,
-    error: null,
-    extraKeys: {},
-  };
-}
-
-export function makeReleaseDialog(opts: { row?: any; repoPath?: string | null } = {}) {
-  const row = opts.row;
-  return {
-    type: "form",
-    action: "release-epic",
-    title: "Release epic",
-    subtitle: row?.epicId ?? "epic",
-    size: "large",
-    infoLines: [
-      `repo action runs on the winch daemon host against an absolute existing git worktree root.`,
-      "Creates the release branch/notes and opens a PR; the request is not auto-retried if the connection drops.",
-    ],
-    fields: [
-      { name: "repoPath", label: "Repo path (path on winch daemon host)", value: opts.repoPath ?? "", placeholder: "/srv/winch-repo", hint: "required · absolute", required: true },
-      { name: "epicId", label: "Epic ID", value: row?.epicId ?? "", placeholder: "ITM-...", hint: "required", required: true },
-      { name: "taskId", label: "Task ID (optional)", value: row?.id ?? "", placeholder: "defaults to epic selection", hint: "optional" },
-      { name: "version", label: "Version (optional)", value: "", placeholder: "e.g. 2026.12.0", hint: "optional" },
-      { name: "base", label: "Base branch", value: "main", placeholder: "main", hint: "defaults to main" },
-    ],
-    focusIndex: 0,
-    data: { repoPath: opts.repoPath ?? "", epicId: row?.epicId ?? null, taskId: row?.id ?? null, title: row?.title ?? null },
-    confirmLabel: "Release epic",
+    data: { capability: opts.capability ?? "", verb: opts.verb ?? "", itemId: row?.id ?? null, title: row?.title ?? null },
+    confirmLabel: "Run verb",
     destructive: true,
     pending: false,
     error: null,
@@ -226,56 +179,23 @@ export function makeWebhookTestResult(descriptor: any, result: any) {
   };
 }
 
-export function makeMergePreviewResult(descriptor: any, result: any) {
-  const described = describeActionResult("merge-detect", result, descriptor.data ?? {});
+export function makeCapabilityVerbResult(descriptor: any, result: any) {
+  const data = descriptor.data ?? {};
+  const described = describeActionResult("capability-verb", result, {
+    capability: data.capability ?? "",
+    verb: data.verb ?? "",
+    itemId: data.itemId ?? null,
+  });
   return {
     type: "result",
     action: null,
-    resultKind: "merge-preview",
-    title: "Merge-detect preview",
-    subtitle: "dry run",
+    resultKind: "capability-verb",
+    title: "Capability verb result",
+    subtitle: `${data.capability ?? "capability"}.${data.verb ?? "verb"}${data.itemId ? ` · ${data.itemId}` : ""}`,
     message: described.message,
     lines: described.lines,
     tone: "success",
-    data: { ...descriptor.data, result },
-    extraHints: [{ key: "A", label: "apply merges" }],
-    extraKeys: { A: "apply-merge", a: "apply-merge" },
-    pending: false,
-    error: null,
-  };
-}
-
-export function makeMergeApplyResult(descriptor: any, result: any) {
-  const described = describeActionResult("merge-detect", result, descriptor.data ?? {});
-  return {
-    type: "result",
-    action: null,
-    resultKind: "merge-applied",
-    title: "Merge-detect applied",
-    subtitle: "applied",
-    message: described.message,
-    lines: described.lines,
-    tone: "success",
-    data: { ...descriptor.data, result },
-    extraKeys: {},
-    pending: false,
-    error: null,
-  };
-}
-
-export function makeReleaseResult(descriptor: any, result: any) {
-  const described = describeActionResult("release-epic", result, descriptor.data ?? {});
-  return {
-    type: "result",
-    action: null,
-    resultKind: "release-epic",
-    title: "Release epic result",
-    subtitle: result?.epicId ?? descriptor.data?.epicId ?? "",
-    message: described.message,
-    lines: described.lines,
-    tone: "success",
-    data: { ...descriptor.data, result },
-    extraHints: [],
+    data: { ...data, result },
     extraKeys: {},
     pending: false,
     error: null,

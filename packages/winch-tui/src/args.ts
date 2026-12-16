@@ -5,7 +5,6 @@ const USAGE = `Usage: winch-tui [options]
 
 Options:
   --url <base>     winch daemon base URL (default ${DEFAULT_URL})
-  --repo <path>    default repo path on the winch daemon host for repo actions
   --help, -h       show this help
   --version, -v    show version
 
@@ -33,7 +32,6 @@ export function normalizeBaseUrl(raw) {
 
 export function parseArgs(argv = [], env = {}) {
   let url = DEFAULT_URL;
-  let repo = null;
   let help = false;
   let version = false;
   for (let i = 0; i < argv.length; i++) {
@@ -48,12 +46,6 @@ export function parseArgs(argv = [], env = {}) {
       url = normalizeBaseUrl(value);
     } else if (arg.startsWith("--url=")) {
       url = normalizeBaseUrl(arg.slice("--url=".length));
-    } else if (arg === "--repo") {
-      const value = argv[++i];
-      if (value === undefined) throw new Error("--repo requires a value");
-      repo = value;
-    } else if (arg.startsWith("--repo=")) {
-      repo = arg.slice("--repo=".length);
     } else if (arg === "--token" || arg.startsWith("--token=")) {
       throw new Error("tokens are read only from WINCH_OPERATOR_TOKEN, never from flags");
     } else if (arg.startsWith("-")) {
@@ -62,12 +54,10 @@ export function parseArgs(argv = [], env = {}) {
       throw new Error(`unexpected argument: ${arg}`);
     }
   }
-  if (repo != null && !repo.trim()) throw new Error("--repo must not be empty");
   const token = env.WINCH_OPERATOR_TOKEN ?? "";
   const agent = String(env.WINCH_OPERATOR_AGENT ?? "").trim() || DEFAULT_AGENT;
   return {
     url,
-    repo: repo ? repo.trim() : null,
     token,
     agent,
     help,

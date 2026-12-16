@@ -99,15 +99,15 @@ test("PALETTE: Ctrl+P fuzzy groups, disabled action, item search jump, history b
     await app.key("p", { ctrl: true });
     await app.wait("Command palette");
     expect(app.frame()).toContain("Go to");
-    await app.text("release");
+    await app.text("revoke");
     await app.sleep(120);
-    await app.wait("Release epic");
+    await app.wait("Revoke endpoint");
     expect(app.frame()).toContain("unavailable");
     await app.enter();
     // disabled entry did not open anything; palette remains
     expect(app.frame()).toContain("Command palette");
     // Clear query with repeated backspace and search for item title
-    for (let i = 0; i < 7; i++) await app.key("backspace");
+    for (let i = 0; i < 6; i++) await app.key("backspace");
     await app.text("first");
     await app.wait("Ready first");
     expect(app.frame()).toContain("ready");

@@ -1,4 +1,4 @@
-export function parseCapabilitiesInput(value) {
+export function parseTagsInput(value) {
   const raw = Array.isArray(value) ? value : String(value ?? "").split(/[,\n]/);
   const out = [];
   for (const part of raw) {
@@ -8,8 +8,8 @@ export function parseCapabilitiesInput(value) {
   return out;
 }
 
-export function formatCapabilitiesInput(caps) {
-  return Array.isArray(caps) ? caps.join(", ") : "";
+export function formatTagsInput(tags) {
+  return Array.isArray(tags) ? tags.join(", ") : "";
 }
 
 export function buildHitlResolveBody(form) {
@@ -37,11 +37,11 @@ export function buildAssignBody(form) {
   const agentRaw = String(form?.agent ?? "").trim();
   const agent = agentRaw ? agentRaw : null;
   const harness = String(form?.harness ?? "").trim();
-  const capabilities = form?.capabilities === undefined ? undefined : parseCapabilitiesInput(form.capabilities);
+  const tags = form?.tags === undefined ? undefined : parseTagsInput(form.tags);
   const body = { id, agent };
   if (agent && agent !== "human" && harness) body.harness = harness;
   else if (agent === "human") body.harness = "human_in_the_loop";
-  if (capabilities !== undefined) body.capabilities = capabilities;
+  if (tags !== undefined) body.tags = tags;
   return body;
 }
 
@@ -63,43 +63,45 @@ export function buildWebhookRevokeBody(form) {
   return body;
 }
 
-export function validateRepoPathField(repoPath) {
-  const value = String(repoPath ?? "").trim();
-  if (!value) return "repoPath is required (path on the winch daemon host)";
-  if (!value.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(value)) return "repoPath must be an absolute path on the winch daemon host";
-  return null;
-}
-
-export function validateMergeForm(form) {
+export function validateCapabilityVerbForm(form) {
   const errors = {};
-  const repoError = validateRepoPathField(form?.repoPath);
-  if (repoError) errors.repoPath = repoError;
+  const capability = String(form?.capability ?? "").trim();
+  const verb = String(form?.verb ?? "").trim();
+  if (!capability) errors.capability = "capability is required";
+  if (!verb) errors.verb = "verb is required";
+  const rawArgs = form?.args;
+  if (typeof rawArgs === "string") {
+    const text = rawArgs.trim();
+    if (text) {
+      try {
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          errors.args = "args must be a JSON object";
+        }
+      } catch {
+        errors.args = "args must be valid JSON";
+      }
+    }
+  } else if (rawArgs !== undefined && rawArgs !== null && (typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
+    errors.args = "args must be a JSON object";
+  }
   return { ok: Object.keys(errors).length === 0, errors };
 }
 
-export function buildMergeBody(form) {
-  return { repoPath: String(form?.repoPath ?? "").trim(), dryRun: form?.dryRun !== false };
-}
-
-export function validateReleaseForm(form) {
-  const errors = {};
-  const repoError = validateRepoPathField(form?.repoPath);
-  if (repoError) errors.repoPath = repoError;
-  if (!String(form?.epicId ?? "").trim()) errors.epicId = "epic is required";
-  return { ok: Object.keys(errors).length === 0, errors };
-}
-
-export function buildReleaseBody(form) {
-  const body = {
-    repoPath: String(form?.repoPath ?? "").trim(),
-    epicId: String(form?.epicId ?? "").trim(),
-  };
-  const taskId = String(form?.taskId ?? "").trim();
-  const version = String(form?.version ?? "").trim();
-  const base = String(form?.base ?? "").trim();
-  if (taskId) body.taskId = taskId;
-  if (version) body.version = version;
-  if (base) body.base = base;
+export function buildCapabilityVerbBody(form) {
+  const capability = String(form?.capability ?? "").trim();
+  const verb = String(form?.verb ?? "").trim();
+  const itemId = String(form?.itemId ?? "").trim();
+  const rawArgs = form?.args;
+  let args = {};
+  if (typeof rawArgs === "string") {
+    const text = rawArgs.trim();
+    if (text) args = JSON.parse(text);
+  } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+    args = rawArgs;
+  }
+  const body = { capability, verb, args };
+  if (itemId) body.itemId = itemId;
   return body;
 }
 
@@ -108,14 +110,14 @@ export function actionBusyKey(action, target) {
   if (target != null) {
     if (typeof target === "string") targetPart = target;
     else if (target.topic != null && target.id != null) targetPart = `${target.topic}/${target.id}`;
-    else targetPart = String(target.id ?? target.repoPath ?? target.taskId ?? "");
+    else targetPart = String(target.id ?? target.taskId ?? "");
   }
   return `${action}:${targetPart}`;
 }
 
 export function actionRefreshScopes(action) {
   if (action === "webhook-test" || action === "webhook-revoke") return ["dispatch"];
-  if (action === "merge-detect" || action === "release-epic") return ["queues", "backlog", "dispatch", "activity"];
+  if (action === "capability-verb") return ["queues", "backlog", "dispatch", "activity"];
   return ["queues", "backlog", "activity"];
 }
 
@@ -130,12 +132,30 @@ export function actionTargetOf(action, target) {
     case "webhook-test":
     case "webhook-revoke":
       return `${target.topic ?? "dispatch"}/${target.id ?? ""}`;
-    case "merge-detect":
-    case "release-epic":
-      return "repo";
+    case "capability-verb":
+      return `${target.capability ?? "capability"}.${target.verb ?? "verb"}${target.itemId ? `:${target.itemId}` : ""}`;
     default:
       return String(target.id ?? "");
   }
+}
+
+function payloadLines(value, limit = 12) {
+  if (value == null) return [];
+  if (typeof value !== "object") return [String(value)];
+  if (Array.isArray(value)) {
+    const json = JSON.stringify(value);
+    return [`[${value.length} item${value.length === 1 ? "" : "s"}] ${json.length > 200 ? `${json.slice(0, 199)}…` : json}`];
+  }
+  const out = [];
+  for (const [key, sub] of Object.entries(value)) {
+    if (out.length >= limit) {
+      out.push("…");
+      break;
+    }
+    const text = sub && typeof sub === "object" ? JSON.stringify(sub) : String(sub);
+    out.push(`${key}: ${text.length > 200 ? `${text.slice(0, 199)}…` : text}`);
+  }
+  return out;
 }
 
 export function describeActionResult(action, result, context = {}) {
@@ -182,7 +202,7 @@ export function describeActionResult(action, result, context = {}) {
         message: `Assigned ${id} → ${task.assigneeAgent}@${task.assigneeHarness}${warning ? ` · warning ${warning.code ?? "no_route"}` : ""}`,
         lines: [
           `task ${id} → ${task.assigneeAgent}@${task.assigneeHarness}`,
-          ...(task.capabilities?.length ? [`capabilities [${task.capabilities.join(", ")}]`] : []),
+          ...(task.tags?.length ? [`tags [${task.tags.join(", ")}]`] : []),
           ...(warning ? [`warning: ${warning.code ?? "warning"} — ${warning.message ?? "no dispatch route / harness subscription"}`] : []),
         ],
         warning,
@@ -214,41 +234,21 @@ export function describeActionResult(action, result, context = {}) {
         lines: [`revoked ${res.revoked ?? context.target ?? "endpoint"}`],
         warning: null,
       };
-    case "merge-detect": {
-      const dry = res.dryRun !== false;
-      const done = res.doneTasks ?? [];
-      const reopened = res.reopenedTasks ?? [];
-      const closed = res.closedEpics ?? [];
-      const tagged = res.tagged ?? [];
-      const skipped = res.skipped ?? [];
-      const prefix = dry ? "Merge preview" : "Merge applied";
+    case "capability-verb": {
+      const capability = context.capability ?? "";
+      const verb = context.verb ?? "";
+      const itemId = context.itemId ?? (res.itemId ?? "");
       return {
         kind: "success",
-        message: `${prefix}: ${done.length} mergeable, ${skipped.length} skipped, ${reopened.length} reopened`,
+        message: `${capability}.${verb} completed${itemId ? ` · ${itemId}` : ""}`,
         lines: [
-          `repo ${res.repoPath ?? context.repoPath ?? ""}`,
-          `dryRun ${String(dry)}`,
-          ...(done.length ? [`doneTasks: ${done.map((t: any) => t.id ?? t).join(", ")}`] : []),
-          ...(reopened.length ? [`reopenedTasks: ${reopened.map((t: any) => t.id ?? t).join(", ")}`] : []),
-          ...(closed.length ? [`closedEpics: ${closed.map((t: any) => t.id ?? t).join(", ")}`] : []),
-          ...(tagged.length ? [`tagged: ${tagged.map((t: any) => t.tag ?? t.version ?? String(t)).join(", ")}`] : []),
-          ...(skipped.length ? [`skipped: ${skipped.map((s: any) => s.id ?? s.reason ?? String(s)).join(", ")}`] : []),
+          `capability ${capability}${verb ? `.${verb}` : ""}`,
+          ...(itemId ? [`item ${itemId}`] : []),
+          ...payloadLines(res),
         ],
         warning: null,
       };
     }
-    case "release-epic":
-      return {
-        kind: "success",
-        message: `Release epic ${res.epicId ?? context.epicId ?? ""}: ${res.branch ?? "branch"}${res.prUrl ? ` · ${res.prUrl}` : ""}`,
-        lines: [
-          `epic ${res.epicId ?? context.epicId ?? ""}`,
-          `branch ${res.branch ?? "—"}`,
-          `PR ${res.prUrl ?? "—"}`,
-          ...(res.notesPath ? [`notes ${res.notesPath}`] : []),
-        ],
-        warning: null,
-      };
     default:
       return {
         kind: "success",

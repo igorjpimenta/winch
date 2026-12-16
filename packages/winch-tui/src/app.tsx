@@ -50,28 +50,22 @@ import {
   actionBusyKey,
   actionRefreshScopes,
   buildAssignBody,
+  buildCapabilityVerbBody,
   buildHitlResolveBody,
-  buildMergeBody,
-  buildReleaseBody,
   buildResumeBody,
   buildWebhookRevokeBody,
   buildWebhookTestBody,
   describeActionResult,
   validateAssignForm,
-  validateMergeForm,
-  validateReleaseForm,
+  validateCapabilityVerbForm,
 } from "./actions.ts";
 import {
   ActionModal,
   formatActionError,
   makeAssignDialog,
+  makeCapabilityVerbDialog,
+  makeCapabilityVerbResult,
   makeHitlResolveDialog,
-  makeMergeApplyConfirm,
-  makeMergeApplyResult,
-  makeMergeDialog,
-  makeMergePreviewResult,
-  makeReleaseDialog,
-  makeReleaseResult,
   makeResumeDialog,
   makeWebhookRevokeDialog,
   makeWebhookTestDialog,
@@ -191,6 +185,7 @@ export function App(props: any) {
     dispatch: null,
     activity: null,
     eventsFeed: null,
+    capabilities: null,
   });
   const [nav, setNav] = createSignal<any>(createNavState());
   const [streamState, setStreamState] = createSignal<any>({
@@ -294,11 +289,12 @@ export function App(props: any) {
     }
     try {
       const api = getApi();
-      const [queues, backlog, dispatch, activity] = await Promise.all([
+      const [queues, backlog, dispatch, activity, capabilities] = await Promise.all([
         api.getQueues(50),
         api.getBacklog(),
         api.getDispatch(100),
         api.getActivity(200, 200),
+        api.getCapabilities(),
       ]);
       const min = minSnapshotCursor({ queues, backlog, dispatch, activity });
       const eventsRes = await api.getEvents(feedSinceForWindow(min, 200), 200);
@@ -308,6 +304,7 @@ export function App(props: any) {
         dispatch,
         activity,
         eventsFeed: Array.isArray(eventsRes?.events) ? eventsRes.events : [],
+        capabilities: capabilities ?? { cursor: 0, capabilities: [] },
       };
       const landing = landingSubTab(queues);
       let initial = createNavState({ landingSubTab: landing });
@@ -898,9 +895,11 @@ export function App(props: any) {
   }
 
   function busyKeyFor(action: string, data: any, fields: any = {}) {
-    if (action === "merge-detect" || action === "release-epic") {
-      const repoPath = String(fields.repoPath ?? data?.repoPath ?? "").trim();
-      return actionBusyKey(action, repoPath || "repo");
+    if (action === "capability-verb") {
+      const capability = String(fields.capability ?? data?.capability ?? "").trim();
+      const verb = String(fields.verb ?? data?.verb ?? "").trim();
+      const itemId = String(fields.itemId ?? data?.itemId ?? "").trim();
+      return actionBusyKey(action, `${capability}.${verb}${itemId ? `:${itemId}` : ""}`);
     }
     if (action === "webhook-test" || action === "webhook-revoke") {
       const target = `${data?.topic ?? "dispatch"}/${data?.id ?? ""}`;
@@ -916,7 +915,6 @@ export function App(props: any) {
   }
 
   function makeActionDescriptor(action: string, target: any) {
-    const repoPath = cfg().repo ?? null;
     switch (action) {
       case "hitl-resolve":
         return makeHitlResolveDialog(target);
@@ -924,10 +922,8 @@ export function App(props: any) {
         return makeResumeDialog(target);
       case "assign":
         return makeAssignDialog(target);
-      case "merge-detect":
-        return makeMergeDialog({ row: target, repoPath });
-      case "release-epic":
-        return makeReleaseDialog({ row: target, repoPath });
+      case "capability-verb":
+        return makeCapabilityVerbDialog({ row: target, capabilities: snapshots().capabilities });
       case "webhook-test":
         return makeWebhookTestDialog(target);
       case "webhook-revoke":
@@ -946,8 +942,7 @@ export function App(props: any) {
     }
     const descriptor = makeActionDescriptor(action, target);
     if (!descriptor) return;
-    const isRepoAction = action === "merge-detect" || action === "release-epic";
-    if (!isRepoAction && isBusyTarget(action, descriptor.data ?? {})) {
+    if (isBusyTarget(action, descriptor.data ?? {})) {
       queueMicrotask(() => setModals((list) => [
         ...list,
         {
@@ -1015,11 +1010,11 @@ export function App(props: any) {
       return { ok: true, body: buildResumeBody({ taskId: data.taskId }), fields: vals, context: { taskId: data.taskId } };
     }
     if (action === "assign") {
-      const result = validateAssignForm({ id: data.id, agent: vals.agent, harness: vals.harness, capabilities: vals.capabilities });
+      const result = validateAssignForm({ id: data.id, agent: vals.agent, harness: vals.harness, tags: vals.tags });
       if (!result.ok) return { ok: false, errors: result.errors };
       return {
         ok: true,
-        body: buildAssignBody({ id: data.id, agent: vals.agent, harness: vals.harness, capabilities: vals.capabilities }),
+        body: buildAssignBody({ id: data.id, agent: vals.agent, harness: vals.harness, tags: vals.tags }),
         fields: vals,
         context: { id: data.id },
       };
@@ -1040,33 +1035,21 @@ export function App(props: any) {
         context: { topic: data.topic, id: data.id, target: `${data.topic ?? "dispatch"}/${data.id ?? ""}` },
       };
     }
-    if (action === "merge-detect") {
-      const repoPath = String(vals.repoPath ?? data.repoPath ?? "").trim();
-      const dryRun = data.dryRun !== false;
-      const result = validateMergeForm({ repoPath });
-      if (!result.ok) return { ok: false, errors: result.errors };
-      return {
-        ok: true,
-        body: buildMergeBody({ repoPath, dryRun }),
-        fields: { ...vals, repoPath },
-        context: { repoPath, dryRun },
-      };
-    }
-    if (action === "release-epic") {
+    if (action === "capability-verb") {
       const form = {
-        repoPath: vals.repoPath ?? data.repoPath ?? "",
-        epicId: vals.epicId ?? data.epicId ?? "",
-        taskId: vals.taskId ?? "",
-        version: vals.version ?? "",
-        base: vals.base ?? "",
+        capability: vals.capability ?? "",
+        verb: vals.verb ?? "",
+        itemId: vals.itemId ?? "",
+        args: vals.args ?? "",
       };
-      const result = validateReleaseForm(form);
+      const result = validateCapabilityVerbForm(form);
       if (!result.ok) return { ok: false, errors: result.errors };
+      const body = buildCapabilityVerbBody(form);
       return {
         ok: true,
-        body: buildReleaseBody(form),
+        body,
         fields: form,
-        context: { repoPath: form.repoPath, epicId: form.epicId, taskId: form.taskId },
+        context: { capability: body.capability, verb: body.verb, itemId: body.itemId ?? null },
       };
     }
     return { ok: false, errors: {} };
@@ -1096,20 +1079,6 @@ export function App(props: any) {
       }));
       return;
     }
-    const isRepoAction = action === "merge-detect" || action === "release-epic";
-    if (isRepoAction) {
-      const repoPath = prepared.context?.repoPath;
-      const conflict = Object.keys(busy()).find((k) => k.endsWith(`:${repoPath}`));
-      if (conflict) {
-        updateActionModal(entry.id, (d: any) => ({
-          ...d,
-          pending: false,
-          error: { code: "action_in_progress", message: `another repo action is in progress for ${repoPath}` },
-        }));
-        return;
-      }
-    }
-
     let nextSelectionKey: string | null = null;
     if (action === "hitl-resolve") {
       const beforeRows = visibleRows(nav(), snapshots());
@@ -1149,7 +1118,6 @@ export function App(props: any) {
         data: {
           ...(descriptor.data ?? {}),
           ...(prepared.context ?? {}),
-          ...(prepared.fields?.repoPath ? { repoPath: prepared.fields.repoPath } : {}),
         },
       };
       void refetchScopes(actionRefreshScopes(action));
@@ -1189,14 +1157,8 @@ export function App(props: any) {
       if (existing) updateActionModal(entry.id, () => nextDesc);
       return;
     }
-    if (action === "merge-detect") {
-      const dryRun = data.dryRun !== false;
-      const nextDesc = dryRun ? makeMergePreviewResult(d, result) : makeMergeApplyResult(d, result);
-      if (existing) updateActionModal(entry.id, () => nextDesc);
-      return;
-    }
-    if (action === "release-epic") {
-      const nextDesc = makeReleaseResult(d, result);
+    if (action === "capability-verb") {
+      const nextDesc = makeCapabilityVerbResult(d, result);
       if (existing) updateActionModal(entry.id, () => nextDesc);
       return;
     }
@@ -1217,18 +1179,6 @@ export function App(props: any) {
   function handleActionResultExtra(top: any, extra: string) {
     const d = top.descriptor;
     const data = d.data ?? {};
-    if (extra === "apply-merge") {
-      const repoPath = String(data.repoPath ?? "").trim();
-      if (!repoPath) return;
-      const row = data.taskId || data.epicId
-        ? { id: data.taskId, epicId: data.epicId, title: data.title }
-        : null;
-      setModals((list) => {
-        const withoutTop = list.slice(0, -1);
-        return [...withoutTop, { kind: "action", id: ++modalSeq, descriptor: makeMergeApplyConfirm({ repoPath, row }) }];
-      });
-      return;
-    }
     if (extra === "revoke-failed") {
       const failed = Array.isArray(data.failed) ? data.failed : [];
       const first = failed[0];
@@ -1499,13 +1449,9 @@ export function App(props: any) {
         if (n.view !== "queues") return;
         openActionFromSelection("assign");
         return;
-      case "queue.merge":
+      case "queue.capability":
         if (n.view !== "queues") return;
-        openActionFromSelection("merge-detect");
-        return;
-      case "queue.release":
-        if (n.view !== "queues") return;
-        openActionFromSelection("release-epic");
+        openActionFromSelection("capability-verb");
         return;
       case "backlog.toggleFold": {
         if (n.view !== "backlog") return;
@@ -1616,7 +1562,7 @@ export function App(props: any) {
     if (n.focus === "detail" || n.overlay) {
       ids.push("detail.back", "app.palette", "app.help");
     } else if (n.view === "queues") {
-      ids.push("queue.resolve", "queue.resume", "queue.assign", "queue.merge", "queue.release", "filter.open", "filter.status", "filter.clear", "focus.detail");
+      ids.push("queue.resolve", "queue.resume", "queue.assign", "queue.capability", "filter.open", "filter.status", "filter.clear", "focus.detail");
     } else if (n.view === "backlog") {
       ids.push("backlog.toggleFold", "backlog.epic", "backlog.terminal", "filter.status", "filter.open", "filter.clear", "focus.detail");
     } else if (n.view === "dispatch") {
@@ -1633,8 +1579,7 @@ export function App(props: any) {
       if (d.id === "hitl-resolve") return "queue.resolve";
       if (d.id === "resume") return "queue.resume";
       if (d.id === "assign") return "queue.assign";
-      if (d.id === "merge-detect") return "queue.merge";
-      if (d.id === "release-epic") return "queue.release";
+      if (d.id === "capability-verb") return "queue.capability";
       return d.id;
     }));
     const disabled = (id: string) => (unavailable.has(id) ? "unavailable" : null);
@@ -1687,7 +1632,6 @@ export function App(props: any) {
           baseUrl={cfg().baseUrl}
           status={streamState().status}
           cursor={Math.max(Number(streamState().cursor ?? 0), Number(streamState().serverCursor ?? 0))}
-          rightExtra={cfg().repo ? `repo ${cfg().repo}` : undefined}
         />
         <TopTabs currentView={nav().view} badges={tabBadgeMap()} onSelect={(view: string) => switchView(view)} />
         <box width="100%" height={banner() ? undefined : 0} flexShrink={0} paddingX={banner() ? 1 : 0} backgroundColor={banner() ? (banner()?.tone === "error" ? "#3a1519" : "#3a3015") : undefined} onMouseUp={() => setBanner(null)}>

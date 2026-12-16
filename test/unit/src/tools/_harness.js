@@ -20,7 +20,7 @@ export function makeHarness(prefix = "winch-tools-") {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  function seedReadyTask({ assigned = "atlas", taskStatus = "ready", capabilities = null } = {}) {
+  function seedReadyTask({ assigned = "atlas", taskStatus = "ready", tags = null } = {}) {
     const epic = store.epic.create({ title: "E", status: "in_progress", priority: 80 });
     const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress", acceptance: "AC-1", priority: 70 });
     const task = store.task.create({
@@ -30,7 +30,7 @@ export function makeHarness(prefix = "winch-tools-") {
       executionKind: "manual",
       assigned,
       assigneeHarness: assigned ? "test" : null,
-      capabilities,
+      tags,
     });
     return { epic, story, task };
   }

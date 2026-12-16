@@ -110,7 +110,7 @@ export function QueuesView(props: any) {
       return <EmptyState title={subTab() === "hitl" ? "Select a HITL child" : "Select a Ready task"} hint="j/k moves selection; Tab focuses detail at wide widths, Enter opens detail at narrow widths." />;
     }
     const actions = () => {
-      const wanted = new Set(["hitl-resolve", "resume", "assign", "merge-detect", "release-epic"]);
+      const wanted = new Set(["hitl-resolve", "resume", "assign", "capability-verb"]);
       return actionDescriptors(props.nav, props.snapshots).filter((d: any) => wanted.has(d.id));
     };
     return (
@@ -124,6 +124,7 @@ export function QueuesView(props: any) {
           {`${statusGlyph(row.status)} ${row.status}${row.gateType ? ` · gate ${row.gateType}` : ""}${subTab() === "hitl" ? ` · parked ${formatAge(row.blockedAt ?? row.updatedAt, now())}` : ""}`}
         </DetailLine>
         <DetailLine label="assignee">{formatPair(row.assigneeHarness, row.assigneeAgent)}</DetailLine>
+        <DetailLine label="tags">{row.tags?.length ? row.tags.map((c: string) => `[${c}]`).join(" ") : "—"}</DetailLine>
         <DetailLine label="caps">{row.capabilities?.length ? row.capabilities.map((c: string) => `[${c}]`).join(" ") : "—"}</DetailLine>
         <DetailLine label="attempts">{String(row.attemptCount ?? 0)}</DetailLine>
         <Show when={row.executionKind || row.ownerTeam || row.size}>

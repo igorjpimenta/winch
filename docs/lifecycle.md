@@ -122,4 +122,4 @@ Claim leases, attempt caps, and gate checks:
 - **Gates**: `backlog_block` opens a gate when `gateType` is given; `backlog_resume` returns it to `ready` and clears the assignment. A caller that names another actor is refused. A block with `blockedBy` and no `gateType` is a dependency wait, not a gate.
 - **Close**: closing the last task closes its story; closing the last story closes the epic and wakes the planner.
 - **Lease sweeper**: claims self-heal on next tick when the lease expires without heartbeats.
-- **Fencing**: wake-owned attempts carry `ownerInstance` and `leaseEpoch`; `backlog_update`, `backlog_done` and `backlog_block` refuse a missing or stale epoch, and the relay promotes a standby with a new epoch when the active lease expires.
+- **Fencing**: wake-owned attempts carry `ownerInstance` and `leaseEpoch`; `backlog_update`, `backlog_done` and `backlog_block` refuse a missing or stale epoch. When an active lease expires without a settle, the delivery pump moves the attempt to another consumer of the harness with `leaseEpoch + 1` and delivers it as `execution: "active"` to that consumer alone.

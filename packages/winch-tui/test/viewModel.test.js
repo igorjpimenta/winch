@@ -220,18 +220,17 @@ test("badges and subtab counts summarize ready/HITL, alerts, live attempts and u
   assert.deepEqual(subTabCounts("activity", snaps, nav), { live: 2, attempts: 2, usage: 1 });
 });
 
-test("action descriptors gate HITL resolve, resume, assign, repo and webhook actions", () => {
+test("action descriptors gate HITL resolve, resume, assign, capability-verb and webhook actions", () => {
   const snaps = snapshot();
-  // Queues HITL human blocked: resolve + resume + assign + merge available, release unavailable (no epic on row)
+  // Queues HITL human blocked: resolve + resume + assign + capability-verb available
   let nav = setSubTab(createNavState(), "hitl");
   let descs = actionDescriptors(nav, snaps);
   const byId = Object.fromEntries(descs.map((d) => [d.id, d]));
   assert.equal(byId["hitl-resolve"].available, true);
   assert.equal(byId["resume"].available, true);
   assert.equal(byId["assign"].available, true);
-  assert.equal(byId["merge-detect"].available, true);
-  assert.equal(byId["release-epic"].available, false);
-  assert.match(byId["release-epic"].reason, /no epic/);
+  assert.equal(byId["capability-verb"].available, true);
+  assert.equal(byId["capability-verb"].key, "c");
   // non-human HITL row cannot resolve
   const nonHumanSnaps = { ...snaps, queues: { ...snaps.queues, hitl: [{ ...snaps.queues.hitl[0], assigneeAgent: "builder", assigneeHarness: "codex" }] } };
   descs = actionDescriptors(nav, nonHumanSnaps);
@@ -244,9 +243,9 @@ test("action descriptors gate HITL resolve, resume, assign, repo and webhook act
   assert.equal(descs.find((d) => d.id === "assign").available, false);
   assert.match(descs.find((d) => d.id === "assign").reason, /in_progress/);
   assert.equal(descs.find((d) => d.id === "resume").available, false);
-  // Release available when selected row has epic
+  // Capability verb remains available for the selected ready row
   descs = actionDescriptors(nav, snaps);
-  assert.equal(descs.find((d) => d.id === "release-epic").available, true);
+  assert.equal(descs.find((d) => d.id === "capability-verb").available, true);
   // Home queues ready selected has epic -> available; HITL resolve unavailable in Ready
   assert.equal(descs.find((d) => d.id === "hitl-resolve").available, false);
   // Dispatch endpoints: test + revoke available, queue actions unavailable
@@ -255,6 +254,7 @@ test("action descriptors gate HITL resolve, resume, assign, repo and webhook act
   assert.equal(descs.find((d) => d.id === "webhook-test").available, true);
   assert.equal(descs.find((d) => d.id === "webhook-revoke").available, true);
   assert.equal(descs.find((d) => d.id === "assign").available, false);
+  assert.equal(descs.find((d) => d.id === "capability-verb").available, false);
   // Deliveries subtab disables webhook actions
   const delivNav = { ...dispNav, subTabs: { ...dispNav.subTabs, dispatch: "deliveries" } };
   descs = actionDescriptors(delivNav, snaps);

@@ -10,16 +10,17 @@
 // transition (claim + attempt + event, gate + event, drop) runs inside one
 // BEGIN IMMEDIATE transaction.
 
+import path from "node:path";
 import { resolveConfig } from "../config.js";
-import { resolveDbPath } from "../paths.js";
-import { openDatabase } from "../db.js";
+import { resolveDbPath } from "./paths.js";
+import { openDatabase } from "./db.js";
 import {
   EPIC_STATUSES,
   STORY_STATUSES,
   TASK_STATUSES,
   EXECUTION_KINDS,
   ITEM_KINDS,
-} from "../schema.js";
+} from "./schema.js";
 import { createCore, jsonIn, MAX_ATTEMPTS } from "./core.js";
 import { createItemApi } from "./items.js";
 import { createAttemptApi } from "./attempts.js";
@@ -30,28 +31,43 @@ import { createTaskApi } from "./tasks.js";
 import { createClaimMethods } from "./claims.js";
 import { createGateMethods } from "./gates.js";
 import { createSweepMethods } from "./sweep.js";
-import { createDepApi } from "./deps.js";
+import { createDepApi } from "./deps/api.js";
 import { createWebhookApi } from "./webhook.js";
 import { createEventApi } from "./events.js";
 import { createAdmissionApi } from "./admission.js";
 import { createDeliveryApi } from "./delivery.js";
 import { createResumeApi } from "./resume.js";
 import { createDispatchEventApi } from "./dispatch-events.js";
-import { observe } from "../webhook/core.js";
-import { toEventMessage } from "../webhook/envelope.js";
+import { observe } from "../dispatch/core.js";
+import { toEventMessage } from "../dispatch/envelope.js";
 import { createUsageApi } from "./usage.js";
+import { createCapabilityApi } from "./capabilities.js";
+import { createCapabilityRegistry } from "../capabilities/index.js";
+import { runPluginMigrations } from "../plugins/migrations.js";
 
 export { MAX_ATTEMPTS };
 export { EPIC_STATUSES, STORY_STATUSES, TASK_STATUSES, EXECUTION_KINDS, ITEM_KINDS };
 
-export function createStore({ dbPath, logger, config: explicitConfig, notifyDispatch = false, notifyUrl = null } = {}) {
+export function createStore({ dbPath, logger, config: explicitConfig, notifyDispatch = false, notifyUrl = null, plugins = null } = {}) {
   const finalPath = dbPath || resolveDbPath();
   const { sqlite: db, orm } = openDatabase({ dbPath: finalPath, logger });
+  try {
+    runPluginMigrations({ db, plugins: plugins?.plugins ?? [], now: Date.now, logger });
+  } catch (err) {
+    try { db.close(); } catch {}
+    throw err;
+  }
   const cfg = resolveConfig({ explicit: explicitConfig ?? {} });
+  const defaultWorkspaceRoot = path.join(path.dirname(finalPath), "workspaces");
+  const defaultRepoRoot = path.join(path.dirname(finalPath), "repos");
   const core = createCore({ db, cfg });
 
   const apis = {};
-  apis.item = createItemApi({ core });
+  const capabilities = createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot, plugins });
+  apis.workspace = capabilities.workspace;
+  apis.repo = capabilities.repo;
+  apis.capability = createCapabilityApi({ core, capabilities, getStore: () => store });
+  apis.item = createItemApi({ core, apis });
   apis.attempt = createAttemptApi({ core });
   apis.artifact = createArtifactApi({ core });
   apis.epic = createEpicApi({ core, apis });
@@ -100,9 +116,11 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
 
   const store = {
     dbPath: finalPath,
+    plugins,
     db,
     orm,
     path: finalPath,
+    get workspaceRoot() { return apis.workspace.root(); },
     config: cfg,
     item: apis.item,
     state: {
@@ -127,6 +145,9 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     epic: apis.epic,
     story: apis.story,
     task: apis.task,
+    capability: apis.capability,
+    workspace: apis.workspace,
+    repo: apis.repo,
     dep: apis.dep,
     webhook: apis.webhook,
     itemKindOf(id) { return apis.item.kindOf(id); },

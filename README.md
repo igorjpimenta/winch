@@ -9,10 +9,12 @@ fan every work-making transition out to consumers, so a harness wakes agents
 from the queue instead of polling it.
 
 Winch is harness-agnostic: the server contains no harness-specific code. The
-adapters under `plugins/` are optional and installed per harness; the MCP
-contract itself is the only integration surface.
+harness adapters under `plugins/adapters/` are optional and installed per
+harness, and the server plugins under `plugins/server/` are optional packages
+loaded from winch's manifest; the MCP contract itself is the only integration
+surface.
 
-- **Spec in the records** - goal, acceptance criteria, dependencies, capabilities all written once by the planner.
+- **Spec in the records** - goal, acceptance criteria, dependencies, tags all written once by the planner.
 - **Atomic claim** - CAS under a lease; highest-priority ready task selected when no id is given.
 - **Dependency DAG** - forward-only deps, cycle-checked, cancelled deps count as resolved.
 - **Webhook wakes** - every work-making transition fans out to consumer webhooks; subscribers wake agents, no polling.
@@ -21,9 +23,10 @@ contract itself is the only integration surface.
 - **Content-addressed evidence** - artifacts recorded on close, carried into downstream handoffs.
 - **Operator console** - `winch-tui` (OpenTUI + SolidJS) over the token-gated `/operator/*` REST + SSE surface: queues, backlog, dispatch, activity, events, and guarded actions.
 
-It is local-first and harness-neutral: OpenCode, OpenClaw and future harnesses
-are adapters, not the product. A work order is self-contained - no external
-planner task id is required.
+It is local-first and harness-neutral: OpenCode and OpenClaw ship optional
+adapters, while other harnesses, including Claude Code, connect as generic MCP
+clients that stamp agent/session per call. Adapters are not the product. A
+work order is self-contained - no external planner task id is required.
 
 [Why the name?](#why-the-name)
 
@@ -39,6 +42,22 @@ different winch versions than the daemon:
 `@igorjpimenta/winch-openclaw` and `@igorjpimenta/winch-opencode`.
 A `beta` dist-tag tracks prereleases (`YYYY.MM.DD-beta.N`); until an adapter's
 first stable exists, its versionless install serves the newest beta.
+
+The optional GitHub plugin publishes on its own beta line as
+`@igorjpimenta/winch-github` and extends the core `repo` capability with
+`push`, `pr_open`, and `sync` for `github.com` repositories. It is loaded from
+`~/.winch/plugins.json` with an exact version pin:
+
+    npm install --prefix ~/.winch @igorjpimenta/winch-github@2026.12.16-beta.1
+
+    { "plugins": { "@igorjpimenta/winch-github": "2026.12.16-beta.1" } }
+
+`winch doctor` checks manifest pins, installed/exported versions and core
+compatibility; `winch doctor --fix` installs missing or mismatched npm entries
+at the exact pin. Install, login, verbs and boundaries:
+[plugins/server/github/winch/README.md](plugins/server/github/winch/README.md);
+plugin classes: [Plugins](plugins/README.md); manifest and doctor:
+[Server plugins](plugins/server/README.md).
 
 From source instead: `npm install`, then `./bin/winch.js <command>` - or
 `npm link` for a global `winch`.
@@ -101,7 +120,7 @@ channel: either `_meta.winch` (`{ agent, session, harness }`) or flat
 `winch_agent` / `winch_session` arguments - halves never splice across
 channels. Mutating calls without a full pair refuse; the adapters do this
 stamping automatically. Full contract, per-dimension table and adapter setup:
-[plugins/README.md](plugins/README.md).
+[plugins/adapters/README.md](plugins/adapters/README.md).
 
 ## Dispatch
 
@@ -169,8 +188,9 @@ notify; a non-loopback bind refuses without it. See
 `attemptId`, `leaseEpoch`, and `ownerInstance`, so a restarted harness resumes
 that attempt instead of re-claiming it. The winner is recorded on the work
 attempt; only that consumer gets the resume, and a claim that never named a
-consumer is not fanned out. Standby consumers do
-not resume the same attempt. Its first call is `backlog_update` with the
+consumer is not handed out at all. A resume is handed once per attempt per
+consumer until the receiver settles it or the delivery lease expires. Its
+first call is `backlog_update` with the
 returned `attemptId` and `leaseEpoch`; a stale attempt or epoch gets
 `stale_claim`. Expired leases return work to `ready` through the normal sweep.
 
@@ -198,11 +218,12 @@ WINCH_OPERATOR_TOKEN="$WINCH_OPERATOR_TOKEN" \
 
 The daemon still requires `WINCH_BEARER` to start; `/mcp` never accepts the
 operator token and `/operator/*` never accepts `WINCH_BEARER`. Operator actions
-(Resolve HITL, resume gate, task assign/unassign, webhook test/revoke,
-merge-detect, release-epic) are audited in `operator-audit.jsonl` beside the
-store DB. Views: Queues (home), Backlog, Dispatch, Activity, Events. Runtime
-requires Bun ≥1.3.14 or Node ≥26.4; TUI v1 is local-only. Setup, routes,
-action contracts, SSE and keybindings: [Operator TUI](docs/operator-tui.md).
+(Resolve HITL, resume gate, task assign/unassign, webhook test/revoke, and
+generic capability verbs for repo/plugin actions) are audited in
+`operator-audit.jsonl` beside the store DB. Views: Queues (home), Backlog,
+Dispatch, Activity, Events. Runtime requires Bun ≥1.3.14 or Node ≥26.4; TUI v1
+is local-only. Setup, routes, action contracts, SSE and keybindings:
+[Operator TUI](docs/operator-tui.md).
 
 ## Harnesses
 
@@ -250,8 +271,8 @@ MCP tool call. It needs the winch MCP server configured and `WINCH_AGENT` when
 the session agent cannot be captured.
 
 OpenCode reads config from `opencode.json(c)` (project root or `.opencode/`,
-global at `~/.config/opencode/`). V1 configs normalize into V2, but write V2
-canonical form for new setup:
+global at `~/.config/opencode/`). Legacy configs normalize into the current
+form; write the current form for new setup:
 
     {
       "$schema": "https://opencode.ai/config.json",
@@ -326,8 +347,8 @@ in `hitlArtifactKinds` (`WINCH_HITL_ARTIFACT_KINDS`, default
 The PR body carries `Backlog:` / `Backlog-Task:` markers; the claim handoff's
 `receiverPrompt` states the protocol (attach while `in_progress`, never
 self-complete while a child is open). Resolution is human-only: merge the PR
-and `merge-detect` closes the child and frees the parent, or run
-`winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
+and the GitHub plugin's sync/poll closes the child and frees the parent, or
+run `winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
 queue; `winch next` excludes it.
 
 ```mermaid
@@ -350,6 +371,14 @@ flowchart LR
 
 Claim leases, attempt caps, and gate rules: [lifecycle](docs/lifecycle.md).
 
+While the `workspace` capability is on, a task carries one: a directory owned
+by winch, at a path derived from the item id. Rows live in `workspaces`
+(`active` or `draining`), not on `items`; the wake names the capability and the
+receiver reads the path with `backlog_capability_read` or
+`GET /capabilities/workspace`. Switching the capability off drains live layers
+without deleting them, and the next dispatch sweep drops a closed task's row and
+directory. [Capabilities](docs/capabilities/README.md).
+
 ## Documentation
 
 | Goal | Start here |
@@ -358,6 +387,8 @@ Claim leases, attempt caps, and gate rules: [lifecycle](docs/lifecycle.md).
 | Run the operator console and operator API | [Operator TUI](docs/operator-tui.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
+| Capability registry, layers, capability read | [Capabilities](docs/capabilities/README.md) |
+| Plugin classes, manifest, migrations, extensions and doctor | [Plugins](plugins/README.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 
@@ -365,22 +396,26 @@ Claim leases, attempt caps, and gate rules: [lifecycle](docs/lifecycle.md).
 
 | command | what it does |
 | --- | --- |
-| `serve --mcp stdio` | serve the backlog tools over MCP stdio (env-only harness) |
-| `serve --mcp http --port N [--host H]` | serve the same tools over Streamable HTTP (shared daemon) |
+| `serve --mcp stdio [--config JSON\|PATH]` | serve the backlog tools over MCP stdio (env-only harness) |
+| `serve --mcp http --port N [--host H] [--config JSON\|PATH]` | serve the same tools over Streamable HTTP (shared daemon) |
 | `watch` | one watcher tick (JSON manifest on stdout) |
 | `resume <taskId> [--actor <name>]` | resolve a human gate: blocked to ready |
 | `next` | list the current ready queue (agent work only — human HITL children are excluded) |
-| `hitl [--status S]` | list the human-in-the-loop queue (PR/release/design review children, with artifacts and parents) |
+| `hitl [--status S]` | list the human-in-the-loop queue (review children, with artifacts and parents) |
 | `resolve <taskId> [--note N]` | operator closes a HITL child; frees parents parked on it |
-| `release-epic --epic <id> [--task ID] [--version V] [--base B]` | release notes + branch/PR with backlog markers |
-| `merge-detect [--dry-run]` | apply merged/closed PR outcomes (closes HITL children and cascades parents) |
+| `doctor [--fix]` | diagnose plugin manifest pins/installed versions; `--fix` installs exact pinned packages |
+| `plugins <namespace> <subcommand> …` | plugin-provided commands, e.g. `plugins github login\|status\|logout` |
 | `webhook bearer` | generate a dispatch bearer |
 | `webhook register --topic T [--harness H] [--executor E] --url U [--id I] [--bearer B]` | register or replace a webhook subscription; a bearer is generated and printed when omitted |
 | `webhook list [--topic T] [--harness H]` | list webhook subscriptions with bearer redacted |
 | `webhook deliveries [--status S] [--admission ID] [--consumer ID] [--limit N]` | inspect the per-consumer delivery ledger; `--status dead` lists dead letters |
 | `webhook revoke [--topic T] --id I` | remove a webhook subscription |
 | `webhook test [--topic T] [--harness H] [--id I]` | POST a ping to webhook subscriptions |
-| `webhook serve [--port N] [--host H]` | serve dispatch registration, recovery and the wake pump |
+| `webhook serve [--port N] [--host H] [--config JSON\|PATH]` | serve dispatch registration, recovery and the wake pump |
+| `capability list` | list capability toggles and settings |
+| `capability set <name> [--enabled\|--disabled] [--config JSON\|PATH]` | toggle a capability or replace its settings (the write side of the registry) |
+| `capability provision <name> --item ID` | create the layer an item is missing, without waiting for a claim |
+| `capability repo <verb> …` | repo capability commands: `bind`, `show`, `list`, `check`, `checkout`, `prune`, `remote add\|list` |
 
 ## Deploy (any server)
 
@@ -409,7 +444,7 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
 
 ## Event envelopes
 
-Every stored transition becomes one envelope (`src/webhook/envelope.js`): the stored
+Every stored transition becomes one envelope (`src/dispatch/envelope.js`): the stored
 transition plus the task, story and epic context a subscriber would otherwise
 fetch once per row. Webhook wakes are the main event driver — the dispatch
 server projects these envelopes into wake payloads; see
@@ -417,13 +452,12 @@ server projects these envelopes into wake payloads; see
 
 Kinds are declared by their producer at write time and stored on the row's
 `kind` column. Structural inference covers `task.*` and `gate.*`; producers
-also write `story.assigned`, `deps.*`, and `release.shipped`. A shipped row
-asserts a tag exists: merge-detect tags first and writes nothing on tag
-failure. The emitter feeds the stored kind straight through; otherwise a row
-maps by transition structure alone. Notes never classify anything: they are
-free text and can change, so pre-kind rows keep exactly the meanings they
-were recorded with - an append-only log keeps its history.
-The structural mapping lives in `src/webhook/envelope.js`; stored producer kinds pass
+also write `story.assigned` and `deps.*`. The emitter feeds the stored kind
+straight through; otherwise a row maps by transition structure alone. Notes
+never classify anything: they are free text and can change, so pre-kind rows
+keep exactly the meanings they were recorded with - an append-only log keeps
+its history.
+The structural mapping lives in `src/dispatch/envelope.js`; stored producer kinds pass
 through unchanged. History and live rows share one envelope shape.
 
 Delivery-dynamics notes the envelopes will not tell you: heartbeats renew the
@@ -443,14 +477,14 @@ reminders, digests and dashboards are subscriber code.
 DB path resolution: `WINCH_DB` -> `~/.winch/store.sqlite`. The store is
 winch's, not the launching harness's.
 
-Schema lives in `src/schema.js` as Drizzle tables. The schema is one recursive
+Schema lives in `src/store/schema.js` as Drizzle tables. The schema is one recursive
 `items` tree (`kind` = epic/story/task, `parent_id` for nesting), with
 `item_state`, `item_tags`, `item_edges`, `attempts`, `work_sessions`,
 `artifacts`, `item_events`, `admission_queue`, `admission_attempts`,
 `dispatch_events`, `webhook_deliveries`, `webhook_delivery_attempts` and
 `webhooks`. Item ids are opaque; `kind`
 is the discriminator, never an id prefix. `npm run db:generate`
-turns schema changes into SQL in `.migrations/`; `src/db.js` applies pending
+turns schema changes into SQL in `.migrations/`; `src/store/db.js` applies pending
 migrations on open, and `npm run db:migrate` does the same explicitly for a
 deploy. The files are plain SQL and may be edited before they are applied for
 data backfills, triggers, or renames; an applied migration is a snapshot, so
@@ -458,7 +492,7 @@ append a new one instead of editing it.
 
 Concurrency note: concurrent access to the sqlite file - server, watcher and
 CLI processes at once - is safe under WAL mode, and
-[test/unit/src/store/race.test.js](test/unit/src/store/race.test.js)
+[test/unit/src/store/claims.test.js](test/unit/src/store/claims.test.js)
 races 4 real OS processes with independent handles through one claim to prove
 the CAS transaction boundary under WAL contention.
 
@@ -472,7 +506,7 @@ calling harness's companion plugin (`_meta.winch`), which overwrites
 unconditionally, so model-supplied meta cannot impersonate an agent. A call
 whose agent or session is unstamped fails loudly instead of minting a default
 key. Full contract, per-dimension table and harness adapter setup snippets:
-[plugins/README.md](plugins/README.md).
+[plugins/adapters/README.md](plugins/adapters/README.md).
 
 ## Configuration
 
@@ -518,7 +552,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | "refused caller identity" with a reserved agent | Agent is `human`, the human-assignment sentinel | Use a real agent name; `human` is a target, not a caller |
 | "not found: ITM-..." | Item id does not exist | Check the id; tasks may have been dropped or never created |
 | "is in_progress, not ready" | Task already claimed | Wait for completion or reassign via `backlog_assign` |
-| "not_ready" on claim | Unmet dependency or capability mismatch | Check deps with `backlog_get`; offer matching capabilities |
+| "not_ready" on claim | Unmet dependency or tag mismatch | Check deps with `backlog_get`; offer matching capabilities |
 
 ## Why the name?
 

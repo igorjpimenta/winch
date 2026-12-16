@@ -1,4 +1,4 @@
-import { toEventMessage } from "../webhook/envelope.js";
+import { toEventMessage } from "../dispatch/envelope.js";
 import { rawHeaderValues } from "./access.js";
 
 function cursorFromRaw(raw) {

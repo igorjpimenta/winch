@@ -33,9 +33,12 @@ export const TOOL_DEFS = [
         "Assigning moves a backlog item to ready; clearing it returns the item to backlog. " +
         "A task assignee claims and delivers it. A story assignee breaks it down first: it reads the story and appends the tasks with " +
         "`backlog_append`, unassigned, so the planner can route them — use story assignment when the breakdown is not known at plan time. " +
-        "Refuses to reassign a task already in progress by someone else. Passing `agent: null` or \"\" clears it. " +
+        "Refuses to reassign a task already in progress by someone else. " +
+        "Refuses to make a task ready while a capability it declares is not set up (off, missing its own requirement, or unbound); " +
+        "the error names the declaration and the verb that satisfies it. " +
+        "Passing `agent: null` or \"\" clears it. " +
         "The reserved agent `human` assigns human work with the reserved harness `human_in_the_loop`. " +
-        "Optional `capabilities` replaces the item's capability tags. " +
+        "Optional `tags` replaces the item's tags. " +
         "A successful result may carry `warning.code: \"no_route\"` when no enabled dispatch subscription matches the harness — the row is ready but will not wake until a receiver is registered.",
       inputSchema: {
         type: "object",
@@ -43,10 +46,10 @@ export const TOOL_DEFS = [
         properties: {
           id: { type: "string", description: "Item id (opaque) for a task or a story." },
           agent: { type: ["string", "null"], description: "Target agent id, or null/\"\" to unassign." },
-          capabilities: {
+          tags: {
             type: "array",
             items: { type: "string" },
-            description: "Capability tags the item requires; replaces existing tags.",
+            description: "Tags the item requires; replaces existing tags.",
           },
         },
       },
@@ -70,10 +73,10 @@ export const TOOL_DEFS = [
           visitSeq: { type: "integer", minimum: 0, description: "Fan-out round for this childKey; default 0. A review re-run uses 1." },
           description: { type: "string", description: "Child task description." },
           acceptance: { type: "string", description: "What done means for the child. Defaults to the parent acceptance." },
-          capabilities: {
+          tags: {
             type: "array",
             items: { type: "string" },
-            description: "Capability tags the child requires. Defaults to the parent tags.",
+            description: "Tags the child requires. Defaults to the parent tags.",
           },
           executionKind: {
             type: "string",
@@ -89,10 +92,14 @@ export const TOOL_DEFS = [
       name: "backlog_plan",
       description:
         "Create a whole plan in one call: an epic, its stories, and their tasks, wired with dependencies. This is how a planner " +
-        "protocols a demand — the spec goes INTO the records (task description, story acceptance, capability tags), because a " +
+        "protocols a demand — the spec goes INTO the records (task description, story acceptance, tags), because a " +
         "worker receives only a task id and reads the record itself. Tasks land `backlog`; assigning one moves it to `ready`. Use " +
         "`backlog_assign`. `dependsOn` references other tasks in the same plan by key (default `s<story>t<task>`, zero-based) " +
         "and may only point backward, so the plan is acyclic by construction. All-or-nothing: an invalid key rolls back the plan. " +
+        "A story or task may declare `capabilities` — what the work needs from the deployment, such as a git worktree when the " +
+        "`repo` capability is on. Names are deployment-specific; list them with `backlog_capability_list`. A declaration is a " +
+        "requirement, not an allocation: nothing is cloned at plan time, and assigning a task whose declared capability is not " +
+        "set up is refused. " +
         "A successful result may carry `warning.code: \"no_route\"` when no dispatch subscription is registered at all — nothing can wake until a receiver is.",
       inputSchema: {
         type: "object",
@@ -124,7 +131,12 @@ export const TOOL_DEFS = [
                 description: { type: "string" },
                 acceptance: { type: "string", description: "Verifiable acceptance criteria; every worker on this story sees it." },
                 priority: { type: "integer" },
-                capabilities: { type: "array", items: { type: "string" }, description: "Default capability tags for the story's tasks." },
+                tags: { type: "array", items: { type: "string" }, description: "Default tags for the story's tasks." },
+                capabilities: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "Capabilities every task in this story needs; a task may override. Names are deployment-specific — list them with `backlog_capability_list`. The declaration is enforced at assignment: winch refuses to make a task ready until its declared capabilities are set up.",
+                },
                 tasks: {
                   type: "array",
                   minItems: 1,
@@ -138,7 +150,12 @@ export const TOOL_DEFS = [
                       key: { type: "string", description: "Referenced by dependsOn; defaults to s<story>t<task> (zero-based)." },
                       executionKind: { type: "string", enum: ["pipeclaw", "subagent", "cli", "gate", "manual"] },
                       executionArgs: { type: "object", description: "Structured args the worker's harness understands." },
-                      capabilities: { type: "array", items: { type: "string" }, description: "Capability tags the work truly needs." },
+                      tags: { type: "array", items: { type: "string" }, description: "Tags the work truly needs." },
+                      capabilities: {
+                        type: "array",
+                        items: { type: "string" },
+                        description: "Capabilities this task needs; inherits the story's list when omitted. Example: `repo` when the work edits a git repository — the worker then starts inside a worktree instead of an empty workspace.",
+                      },
                       dependsOn: { type: "array", items: { type: "string" }, description: "Keys of earlier tasks in this plan that must finish first." },
                     },
                   },
@@ -155,7 +172,8 @@ export const TOOL_DEFS = [
         "Append to an existing plan: add stories to an epic, and/or tasks to a story, after work has started. Use it for a gap a worker " +
         "found, a follow-up from review, or a story split discovered late. Both kinds are written with the same self-sufficient record a " +
         "planned item carries; tasks land `backlog` unless `assigned` is given (then `ready`), and a `task.appended` row is written so a dispatcher can " +
-        "route them. `dependsOn` accepts a key from this call or an existing item id. All-or-nothing.",
+        "route them. `dependsOn` accepts a key from this call or an existing item id. A task or story may declare `capabilities`; a task appended " +
+        "without one inherits its story's declarations. All-or-nothing.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -174,7 +192,12 @@ export const TOOL_DEFS = [
                 description: { type: "string" },
                 acceptance: { type: "string", description: "Verifiable criteria; every worker on the story reads them." },
                 priority: { type: "integer" },
-                capabilities: { type: "array", items: { type: "string" } },
+                tags: { type: "array", items: { type: "string" } },
+                capabilities: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "Capabilities this story's tasks need; a task may override. List valid names with `backlog_capability_list`.",
+                },
                 tasks: {
                   type: "array",
                   minItems: 1,
@@ -188,7 +211,8 @@ export const TOOL_DEFS = [
                       key: { type: "string", description: "Referenced by dependsOn within this call; defaults to s<story>t<task>." },
                       executionKind: { type: "string", enum: ["pipeclaw", "subagent", "cli", "gate", "manual"] },
                       executionArgs: { type: "object" },
-                      capabilities: { type: "array", items: { type: "string" } },
+                      tags: { type: "array", items: { type: "string" } },
+                      capabilities: { type: "array", items: { type: "string" }, description: "Inherits the story's list when omitted." },
                       assigned: { type: "string", description: "Leave empty so the planner routes it." },
                       dependsOn: { type: "array", items: { type: "string" } },
                     },
@@ -211,7 +235,8 @@ export const TOOL_DEFS = [
                 key: { type: "string", description: "Referenced by dependsOn within this call; defaults to a<index>." },
                 executionKind: { type: "string", enum: ["pipeclaw", "subagent", "cli", "gate", "manual"] },
                 executionArgs: { type: "object" },
-                capabilities: { type: "array", items: { type: "string" } },
+                tags: { type: "array", items: { type: "string" } },
+                capabilities: { type: "array", items: { type: "string" }, description: "Capabilities this task needs; inherits the story's declarations when omitted." },
                 assigned: { type: "string", description: "Leave empty so the planner routes it." },
                 dependsOn: { type: "array", items: { type: "string" } },
               },
@@ -264,7 +289,7 @@ export const TOOL_DEFS = [
           capabilities: {
             type: "array",
             items: { type: "string" },
-            description: "For a task read: capability tags this agent offers, used only to report readiness.",
+            description: "For a task read: capabilities this agent offers, matched against the item's tags for readiness.",
           },
         },
       },
@@ -365,6 +390,115 @@ export const TOOL_DEFS = [
             },
             description: "Item this task now depends on (edge added, cycle-checked).",
           },
+        },
+      },
+    },
+    {
+      name: "backlog_capability_list",
+      description:
+        "List the capabilities this deployment implements and whether each is on. Each row also says what the capability adds " +
+        "(`summary`), which item kinds accept it (`appliesTo`), and how a declaration is satisfied (`satisfiedBy`) — this is the " +
+        "list to declare from when planning. Settings stay operator state and are not exposed here. A capability that is off is " +
+        "still listed, so a caller can tell 'turned off' from 'does not exist'.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {},
+      },
+    },
+    {
+      name: "backlog_capability_read",
+      description:
+        "Read one capability for one item: whether the item declares it (`declared`), whether it applies and is enabled on this " +
+        "deployment, whether a live row satisfies it (`satisfied`), why not (`unmet`: off, requires, unbound, unknown), plus " +
+        "the capability's own data block (workspace: state, path, since and whether the directory currently exists; repo: " +
+        "remote, branch, path, state and whether the worktree currently exists). Declaring a capability and satisfying it are " +
+        "different facts: a declared repo with no checkout reads `declared: true, satisfied: false, unmet: \"unbound\"`. " +
+        "Optional `verb` selects a declared read-class verb instead: `read` (this row), `list` (every row with disk truth; " +
+        "args may narrow by storyId/epicId/itemId), or `check` (network probe: does the base exist on the remote). " +
+        "Unknown capability name, verb or item id answers not_found/rejected. The wake payload names capabilities only, so " +
+        "this is how a receiver learns their data. Read-only: it never creates a directory, a row, or a worktree.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name"],
+        properties: {
+          name: { type: "string", description: "Capability name, e.g. workspace or repo." },
+          itemId: { type: "string", description: "Item id (opaque). Required unless a verb such as list is selected." },
+          verb: { type: "string", description: "Optional read-class verb to invoke instead of the default envelope." },
+          args: { type: "object", description: "Verb-specific arguments, as described by backlog_capability_describe." },
+        },
+      },
+    },
+    {
+      name: "backlog_capability_describe",
+      description:
+        "Describe one capability's verb contract from the same meta.verbs table that dispatches calls. Without `verb`, " +
+        "returns the capability's declared verbs with class, network flag and summary. With `verb`, returns that verb's " +
+        "JSON Schema for `args`, its class and whether it spends network. Use it before calling a capability action when " +
+        "backlog_capability_list or the item's unmet sentence is not enough.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["capability"],
+        properties: {
+          capability: { type: "string", description: "Capability name, e.g. repo or workspace." },
+          verb: { type: "string", description: "Optional verb to fetch the argument schema for." },
+        },
+      },
+    },
+    {
+      name: "backlog_capability_bind",
+      description:
+        "Bind an item to a capability's resource. The verb and its arguments come from backlog_capability_describe: this " +
+        "tool admits class \"bind\" only. For repo that is `bind`, and its remote must already be a key an operator " +
+        "registered — raw URLs are refused; register them with remote_add first. Example: { capability: \"repo\", " +
+        "verb: \"bind\", itemId: \"TASK-…\", args: { remote: \"github.com/acme/site\" } }. The item must be assigned to you.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["capability", "verb"],
+        properties: {
+          capability: { type: "string", description: "Capability name, e.g. repo." },
+          verb: { type: "string", description: "A verb whose declared class is bind." },
+          itemId: { type: "string", description: "Item id (opaque); must be assigned to the caller." },
+          args: { type: "object", description: "Verb arguments; see backlog_capability_describe { capability, verb }." },
+        },
+      },
+    },
+    {
+      name: "backlog_capability_prepare",
+      description:
+        "Create or refresh what an item's capability needs on disk. This tool admits class \"prepare\": workspace → " +
+        "provision, repo → checkout. `checkout` can take up to 180 s, and args.force discards an uncommitted tree. The " +
+        "item must be assigned to you and the capability must be enabled. For the repo a network check is a read-class " +
+        "verb: use backlog_capability_read with verb \"check\".",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["capability", "verb"],
+        properties: {
+          capability: { type: "string", description: "Capability name, e.g. repo or workspace." },
+          verb: { type: "string", description: "A verb whose declared class is prepare." },
+          itemId: { type: "string", description: "Item id (opaque); must be assigned to the caller." },
+          args: { type: "object", description: "Verb arguments; see backlog_capability_describe { capability, verb }." },
+        },
+      },
+    },
+    {
+      name: "backlog_capability_admin",
+      description:
+        "Deployment-wide capability operations that are not scoped to an item. This tool admits class \"admin\": repo → " +
+        "prune, remote_add. Arguments come from backlog_capability_describe. Hold this tool only on an operator profile " +
+        "or a per-agent token that is allowed to delete clones.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["capability", "verb"],
+        properties: {
+          capability: { type: "string", description: "Capability name, e.g. repo." },
+          verb: { type: "string", description: "A verb whose declared class is admin." },
+          args: { type: "object", description: "Verb arguments; see backlog_capability_describe { capability, verb }." },
         },
       },
     },

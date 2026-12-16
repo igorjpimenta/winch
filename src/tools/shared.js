@@ -1,8 +1,9 @@
 // shared.js — the pieces every tool handler needs: result shapes, note
 // clamping, and the store-derived handoff text.
 
-import { HUMAN_HARNESS } from "../reserved.js";
-import { consumersFor } from "../webhook/delivery.js";
+import { HUMAN_HARNESS } from "../identity/reserved.js";
+import { consumersFor } from "../dispatch/delivery.js";
+import { describeUnmet } from "../capabilities/index.js";
 
 export function ok(text, details) {
   return { content: [{ type: "text", text }], details };
@@ -66,6 +67,27 @@ export function noSubscriptionWarning(store) {
   };
 }
 
+// A declaration the deployment cannot serve will never become ready, so the
+// plan must say so now rather than at the assign that refuses it. "unbound" is
+// excluded: that is the normal state between plan and the operator's bind.
+export function capabilityWarning(missing) {
+  if (!missing.length) return null;
+  return {
+    code: "capability_unmet",
+    capabilities: [...new Set(missing.map((m) => m.name))],
+    message: `declared capabilities this deployment cannot satisfy: ${describeUnmet(missing)}`,
+  };
+}
+
+// One warning keeps the established `warning` shape; two need a list, because
+// a plan can be both unroutable and unable to satisfy a declaration.
+export function warningFields(list) {
+  const warnings = list.filter(Boolean);
+  if (warnings.length === 0) return {};
+  if (warnings.length === 1) return { warning: warnings[0] };
+  return { warnings };
+}
+
 // Artifacts upstream tasks recorded on this story: addArtifact events,
 // explicit artifact rows, and done-result artifact lists, deduped.
 export function collectStoryArtifacts(store, storyId) {
@@ -103,9 +125,10 @@ export function renderReceiverPrompt({ task, story, epic, artifacts }) {
     `   Backlog-Task: <this task id>\n` +
     `2. Attach the PR while in_progress — never at done:\n` +
     `   backlog_update({ taskId, addArtifact: "<pr-url>", addArtifactKind: "pr" })\n` +
+    `   or open it through the GitHub plugin's repo pr_open verb.\n` +
     `   This spawns the human review child and parks this task on it.\n` +
     `3. Never call backlog_done while a HITL child is open — the human merge\n` +
-    `   resolves the child; merge-detect then closes this task.`,
+    `   resolves the child; the GitHub plugin sync then closes this task.`,
   ];
   return parts.filter(Boolean).join("\n\n");
 }

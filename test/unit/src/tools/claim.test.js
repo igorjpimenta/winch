@@ -43,14 +43,14 @@ test("refuses unknown, non-ready and not-claimable ids distinctly", async () => 
   const story = h.store.story.create({ epicId: epic.id, title: "S2", status: "in_progress" });
   const t1 = h.store.task.create({ storyId: story.id, title: "T1", status: "ready", executionKind: "manual", assigned: "atlas", assigneeHarness: "test" });
   const t2 = h.store.task.create({ storyId: story.id, title: "T2", status: "ready", executionKind: "manual", assigned: "atlas", assigneeHarness: "test" });
-  const { addDep } = await import("../../../../src/deps.js");
+  const { addDep } = await import("../../../../src/store/deps/policy.js");
   assert.ok(addDep(h.store, t2.id, t1.id).ok);
   assert.equal((await h.call("backlog_claim", { taskId: t2.id })).details.reason, "not_ready");
   assert.equal(h.store.task.get(t2.id).status, "ready");
 });
 
 test("a caps requirement refuses a claim that offers none", async () => {
-  const { task } = h.seedReadyTask({ capabilities: ["gpu"] });
+  const { task } = h.seedReadyTask({ tags: ["gpu"] });
   assert.equal((await h.call("backlog_claim", { taskId: task.id })).details.reason, "not_ready");
   const withCaps = await h.call("backlog_claim", { taskId: task.id, capabilities: ["gpu"] });
   assert.equal(withCaps.details.status, "ok");

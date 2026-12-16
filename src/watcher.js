@@ -2,18 +2,18 @@
 // watcher.js — one delivery-watcher tick: sweep expired leases, compute the
 // claimable set, emit a wake manifest for the cron that drives it.
 //
-// Claimable-ness is a stored predicate (ready-queue SQL over deps/status
-// columns), so a missed or delayed wake costs only latency — the next tick
-// recomputes the same set. That loss-tolerance is the point: this script must
-// never be load-bearing for correctness, only for promptness.
+// Claimable-ness is recomputed from stored rows (status, deps, assignments and
+// tags through readiness.js), so a missed or delayed wake costs only latency —
+// the next tick recomputes the same set. That loss-tolerance is the point: this
+// script must never be load-bearing for correctness, only for promptness.
 //
 // Exit code is always 0, including on an empty tick — silence is the calling
 // cron message's decision, not the script's.
 
 import { pathToFileURL } from "node:url";
-import { HUMAN_AGENT } from "./reserved.js";
+import { HUMAN_AGENT } from "./identity/reserved.js";
 import { createStore } from "./store/index.js";
-import { readyTasks } from "./ready-queue.js";
+import { readyTasks } from "./readiness.js";
 
 /**
  * @returns {{ts:number, swept:string[], resolved:string[], waits:object[], routed:object[], human:object[], blocked:object[], gates:object[]}}
@@ -36,7 +36,7 @@ export function tick(store, { config: override = null } = {}) {
     executionArgs: r.task.execution_args,
     assigned: r.task.assignee_agent,
     assignedHarness: r.task.assignee_harness,
-    capabilities: r.task.capabilities,
+    tags: r.task.tags,
     storyId: r.story.id,
     epicId: r.epic.id,
   }));

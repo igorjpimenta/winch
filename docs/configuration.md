@@ -35,3 +35,8 @@ TUI runtime are documented in [Operator TUI](operator-tui.md).
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
 | Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
+
+Capability settings are not tuning knobs and have no env form: they live in
+`config_json` on the capability row, written with `winch capability set`, which
+refuses settings the capability cannot honor (an unknown key, a relative root).
+See [capabilities](capabilities/README.md).
