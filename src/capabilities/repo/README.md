@@ -226,6 +226,7 @@ read. See [plugins/server/github/winch/README.md](../../../plugins/server/github
 | file | holds |
 |---|---|
 | `src/capabilities/repo/index.js` | `meta` and the layer assembly |
+| `src/capabilities/repo/cli.js` | `winch repo` command handler |
 | `src/capabilities/repo/actions.js` | one handler per declared verb |
 | `src/capabilities/repo/settings.js` | config, `repoRoot`, clone directory, `validate` |
 | `src/capabilities/repo/scope.js` | task selection (`item`/`story`/`epic`), workspace ownership |

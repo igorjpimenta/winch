@@ -12,6 +12,7 @@ This file is the build procedure and the invariants behind it.
 | `src/capabilities/<name>/index.js` | `meta` and the layer's entry point |
 | `src/capabilities/<name>/<concern>.js` | one concern of the layer behind its own factory |
 | `src/capabilities/<name>/actions.js` | one `actions[verb]` handler per `meta.verbs` entry |
+| `src/capabilities/<name>/cli.js` | the capability's own CLI namespace, when it has one |
 | `src/capabilities/<name>/README.md` | the page, in the nine sections below |
 | `src/capabilities/index.js` | `CAPABILITIES`, the registry, the generic reads |
 | `src/store/capabilities.js` | toggles, settings, `provision` |

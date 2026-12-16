@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { fail } from "./runtime.js";
+import { fail } from "../../cli/runtime.js";
 
 export async function runRepo({ rest, openStore }) {
   const [sub, ...subRest] = rest;

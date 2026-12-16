@@ -11,7 +11,7 @@ import { runWatch, runResume, runNext, runHitl, runResolve } from "./items.js";
 import { runServe } from "./serve.js";
 import { runWebhook } from "./webhook.js";
 import { runCapability } from "./capability.js";
-import { runRepo } from "./repo.js";
+import { runRepo } from "../capabilities/repo/cli.js";
 import { runDoctorCommand, runPluginsCommand } from "./plugins.js";
 
 export { resolveDbPath };
