@@ -30,12 +30,6 @@ export const ITEM_SELECT = `
 export function now() { return Date.now(); }
 export function jsonOut(v) { return v == null ? null : JSON.stringify(v); }
 export function jsonIn(v) { if (v == null) return null; try { return JSON.parse(v); } catch { return null; } }
-export function splitSessionKey(key) {
-  if (typeof key !== "string") return null;
-  const parts = key.split(":");
-  if (parts.length < 3) return null;
-  return { harness: parts[0], agent: parts[1], session: parts.slice(2).join(":") };
-}
 
 export function createCore({ db, cfg }) {
   let eventHook = null;
@@ -152,10 +146,18 @@ export function createCore({ db, cfg }) {
     return `${kind}.updated`;
   }
 
+  function findExternalId({ harness, agentId, externalSessionId }) {
+    return db.prepare(`
+      SELECT * FROM work_session_external_ids
+       WHERE harness=? AND agent_id=? AND external_session_id=?
+    `).get(harness, agentId, externalSessionId) ?? null;
+  }
+
   function ensureSession({ harness, agentId, externalSessionId, itemId, kind = "claim", parentSessionId = null }) {
-    const existing = db.prepare(
-      "SELECT * FROM work_sessions WHERE harness=? AND agent_id=? AND external_session_id=?"
-    ).get(harness, agentId, externalSessionId);
+    const alias = findExternalId({ harness, agentId, externalSessionId });
+    const existing = alias
+      ? db.prepare("SELECT * FROM work_sessions WHERE id=?").get(alias.session_id)
+      : null;
     if (existing) {
       const parent = existing.parent_session_id ?? parentSessionId ?? null;
       const nextKind = parent ? "fanout" : existing.kind;
@@ -164,11 +166,108 @@ export function createCore({ db, cfg }) {
       return db.prepare("SELECT * FROM work_sessions WHERE id=?").get(existing.id);
     }
     const id = newSessionId();
+    const t = now();
     db.prepare(`
-      INSERT INTO work_sessions(id, item_id, harness, agent_id, external_session_id, kind, parent_session_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, itemId, harness, agentId, externalSessionId, parentSessionId ? "fanout" : kind, parentSessionId, now());
+      INSERT INTO work_sessions(id, item_id, harness, agent_id, kind, parent_session_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, itemId, harness, agentId, parentSessionId ? "fanout" : kind, parentSessionId, t);
+    db.prepare(`
+      INSERT INTO work_session_external_ids(session_id, harness, agent_id, external_session_id, is_current, created_at)
+      VALUES (?, ?, ?, ?, 1, ?)
+    `).run(id, harness, agentId, externalSessionId, t);
     return db.prepare("SELECT * FROM work_sessions WHERE id=?").get(id);
+  }
+
+  function resolveSessionKey(sessionKey) {
+    if (typeof sessionKey !== "string" || sessionKey.trim() === "") return null;
+    const key = sessionKey.trim();
+    const row = db.prepare(`
+      SELECT wse.session_id, wse.harness, wse.agent_id, wse.external_session_id, wse.is_current,
+             ws.item_id, ws.kind
+        FROM work_session_external_ids wse
+        JOIN work_sessions ws ON ws.id = wse.session_id
+       WHERE wse.harness || ':' || wse.agent_id || ':' || wse.external_session_id = ?
+    `).get(key);
+    if (!row) return null;
+    return {
+      sessionId: row.session_id,
+      itemId: row.item_id,
+      harness: row.harness,
+      agentId: row.agent_id,
+      externalSessionId: row.external_session_id,
+      isCurrent: Boolean(row.is_current),
+      kind: row.kind,
+    };
+  }
+
+  function currentExternalId(sessionId) {
+    return db.prepare(`
+      SELECT * FROM work_session_external_ids WHERE session_id=? AND is_current=1
+    `).get(sessionId) ?? null;
+  }
+
+  function listExternalIds(sessionId) {
+    return db.prepare(`
+      SELECT * FROM work_session_external_ids WHERE session_id=? ORDER BY created_at ASC, external_session_id ASC
+    `).all(sessionId);
+  }
+
+  function rebindSession({ sessionId, harness, agentId, externalSessionId, oldExternalSessionId = null, at = null }) {
+    if (!sessionId || !harness || !agentId || !externalSessionId) {
+      const err = new Error("rebind requires sessionId, harness, agentId and externalSessionId");
+      err.code = "bad_request";
+      throw err;
+    }
+    const t = at ?? now();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const ws = db.prepare("SELECT * FROM work_sessions WHERE id=?").get(sessionId);
+      if (!ws) {
+        const err = new Error(`no session: ${sessionId}`);
+        err.code = "not_found";
+        throw err;
+      }
+      if (ws.harness !== harness || ws.agent_id !== agentId) {
+        const err = new Error("session harness/agent mismatch");
+        err.code = "conflict";
+        throw err;
+      }
+      if (oldExternalSessionId) {
+        const old = findExternalId({ harness, agentId, externalSessionId: oldExternalSessionId });
+        if (!old || old.session_id !== sessionId) {
+          const err = new Error(`old external session id does not belong to ${sessionId}`);
+          err.code = "conflict";
+          throw err;
+        }
+      }
+      const target = findExternalId({ harness, agentId, externalSessionId });
+      if (target && target.session_id !== sessionId) {
+        const err = new Error(`external session id already belongs to ${target.session_id}`);
+        err.code = "conflict";
+        throw err;
+      }
+      db.prepare("UPDATE work_session_external_ids SET is_current=0 WHERE session_id=? AND is_current=1").run(sessionId);
+      if (target) {
+        db.prepare(`
+          UPDATE work_session_external_ids SET is_current=1
+           WHERE harness=? AND agent_id=? AND external_session_id=?
+        `).run(harness, agentId, externalSessionId);
+      } else {
+        db.prepare(`
+          INSERT INTO work_session_external_ids(session_id, harness, agent_id, external_session_id, is_current, created_at)
+          VALUES (?, ?, ?, ?, 1, ?)
+        `).run(sessionId, harness, agentId, externalSessionId, t);
+      }
+      db.exec("COMMIT");
+      return {
+        sessionId, harness, agentId, externalSessionId,
+        isCurrent: true,
+        aliases: listExternalIds(sessionId),
+      };
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   function systemSession(itemId) {
@@ -210,7 +309,11 @@ export function createCore({ db, cfg }) {
     now,
     jsonIn,
     jsonOut,
-    splitSessionKey,
+    findExternalId,
+    resolveSessionKey,
+    currentExternalId,
+    listExternalIds,
+    rebindSession,
     ancestors,
     decorate,
     getRow,

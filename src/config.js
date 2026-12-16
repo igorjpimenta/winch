@@ -80,6 +80,9 @@ const SPEC = {
   noteArtifactLimit:  { env: "WINCH_NOTE_ARTIFACT_LIMIT", parse: parseInt, check: (v) => v > 0 },
   maxArtifacts:       { env: "WINCH_MAX_ARTIFACTS",       parse: parseInt, check: (v) => v > 0 },
   hitlArtifactKinds:  { env: "WINCH_HITL_ARTIFACT_KINDS", parse: parseKindList, check: (v) => Array.isArray(v) },
+  hitlPollMs:         { env: "WINCH_HITL_POLL_MS",        parse: parseInt, check: (v) => v > 0 },
+  hitlHeartbeatMs:    { env: "WINCH_HITL_HEARTBEAT_MS",   parse: parseInt, check: (v) => v > 0 },
+  hitlWaiterStaleMs:  { env: "WINCH_HITL_WAITER_STALE_MS", parse: parseInt, check: (v) => v > 0 },
 };
 
 export const CONFIG_DEFAULTS = {
@@ -115,6 +118,9 @@ export const CONFIG_DEFAULTS = {
   noteArtifactLimit: 500,
   maxArtifacts: 50,
   hitlArtifactKinds: ["pr", "release", "design"],
+  hitlPollMs: 250,
+  hitlHeartbeatMs: 10000,
+  hitlWaiterStaleMs: 60000,
 };
 
 export const CONFIG_ENV = Object.fromEntries(

@@ -4,7 +4,7 @@
 
 export function createGateMethods({ core, apis }) {
   const {
-    db, cfg, now, splitSessionKey, ensureSession,
+    db, cfg, now, ensureSession,
     liveAttempt, endAttempt, createAttempt, appendEvent,
   } = core;
 
@@ -13,7 +13,6 @@ export function createGateMethods({ core, apis }) {
       const existing = apis.task.get(id);
       if (!existing || (existing.status !== "ready" && existing.status !== "in_progress")) return null;
       const t = now();
-      const parsed = splitSessionKey(session);
       db.exec("BEGIN IMMEDIATE");
       try {
         const live = liveAttempt(id);
@@ -22,9 +21,9 @@ export function createGateMethods({ core, apis }) {
           endAttempt(live.id, { status: "gated", endedAt: t, gateRecord });
         } else {
           const s = ensureSession({
-            harness: harness ?? parsed?.harness ?? "system",
+            harness: harness ?? "system",
             agentId: actor,
-            externalSessionId: session ?? parsed?.session ?? `gate-${id}`,
+            externalSessionId: session ?? `gate-${id}`,
             itemId: id,
             kind: "system",
           });
@@ -52,13 +51,12 @@ export function createGateMethods({ core, apis }) {
       const state = { ...(existing.state_json ?? {}) };
       delete state.wait;
       const t = now();
-      const parsed = splitSessionKey(session);
       let sessionId = null;
-      if (harness || parsed) {
+      if (harness && session) {
         const s = ensureSession({
-          harness: harness ?? parsed.harness,
+          harness,
           agentId: actor,
-          externalSessionId: session ?? parsed.session,
+          externalSessionId: session,
           itemId: id,
           kind: "system",
         });

@@ -17,7 +17,10 @@ test("claims the named task for the caller and stamps the session", async () => 
   assert.equal(body.handoff.acceptance_criteria, "AC-1");
   const ev = h.store.db.prepare("SELECT * FROM item_events WHERE item_id=? ORDER BY id").all(task.id);
   assert.equal(ev.at(-1).kind, "task.claimed");
-  assert.equal(h.store.session.get(ev.at(-1).session_id).session_key, "test:atlas:sess-atlas");
+  const current = h.store.session.current(ev.at(-1).session_id);
+  assert.equal(current.external_session_id, ATLAS.session);
+  assert.equal(current.harness, "test");
+  assert.equal(current.agent_id, "atlas");
 });
 
 test("without an id it takes the highest-priority ready task", async () => {

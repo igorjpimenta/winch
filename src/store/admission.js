@@ -7,7 +7,7 @@ import { HUMAN_HARNESS } from "../identity/reserved.js";
 const LIVE = "ended_at IS NULL";
 
 export function createAdmissionApi({ core }) {
-  const { db, now } = core;
+  const { db, now, ensureSession } = core;
 
   function liveAttempt(admissionId) {
     return db.prepare(`
@@ -201,7 +201,7 @@ export function createAdmissionApi({ core }) {
   }
 
 
-  function acceptWake({ id, attemptNo, consumerId, leaseEpoch = null, leaseMs = 90000, at = now() }) {
+  function acceptWake({ id, attemptNo, consumerId, leaseEpoch = null, leaseMs = 90000, session = null, at = now() }) {
     if (!id || !consumerId || !Number.isInteger(attemptNo)) return { error: "bad_request" };
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -228,6 +228,15 @@ export function createAdmissionApi({ core }) {
         return { error: "stale_lease" };
       }
       if (currentEpoch === 0) nextEpoch = 1;
+      if (session && session.harness && session.agentId && session.externalSessionId) {
+        ensureSession({
+          harness: session.harness,
+          agentId: session.agentId,
+          externalSessionId: session.externalSessionId,
+          itemId: row.item_id,
+          kind: "claim",
+        });
+      }
       db.prepare(`
         UPDATE admission_attempts
            SET active_consumer_id=?, lease_epoch=?, lease_until=?, accepted_at=?

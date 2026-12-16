@@ -6,7 +6,7 @@ import { TASK_STATUSES } from "./schema.js";
 
 export function createTaskApi({ core, apis }) {
   const {
-    db, cfg, now, splitSessionKey, ensureSession, systemSession,
+    db, cfg, now, resolveSessionKey, ensureSession, systemSession,
     liveAttempt, endAttempt, createAttempt, appendEvent, ITEM_TERMINAL,
   } = core;
 
@@ -43,13 +43,13 @@ export function createTaskApi({ core, apis }) {
       const gateType = patch.gateType !== undefined ? patch.gateType : (enteringGate ? existing.gate_type : null);
       const resultSummary = patch.result_summary !== undefined ? patch.result_summary : undefined;
       const hasSession = patch.sessionKey || patch.harness || patch.session;
-      const parsed = splitSessionKey(patch.sessionKey);
+      const parsed = patch.harness && patch.session ? null : resolveSessionKey(patch.sessionKey);
       let sessionId = patch.sessionId ?? null;
       if (!sessionId && hasSession) {
         const session = ensureSession({
           harness: patch.harness ?? parsed?.harness ?? "system",
           agentId: patch.agentId ?? patch.actor ?? existing.assignee_agent ?? "system",
-          externalSessionId: patch.session ?? parsed?.session ?? "system",
+          externalSessionId: patch.session ?? parsed?.externalSessionId ?? "system",
           itemId: id,
         });
         sessionId = session.id;

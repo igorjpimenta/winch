@@ -51,7 +51,8 @@ test("done records the result, artifacts and the session", async () => {
   assert.match(t.result_summary, /artifacts: pr:1/);
   const ev = h.store.db.prepare("SELECT * FROM item_events WHERE item_id=? AND kind='task.completed'").get(task.id);
   assert.equal(ev.actor, "atlas");
-  assert.equal(h.store.session.get(ev.session_id).session_key, "test:atlas:sess-atlas");
+  assert.equal(h.store.session.current(ev.session_id).external_session_id, ATLAS.session);
+  assert.equal(h.store.session.resolveKey(`test:atlas:${ATLAS.session}`).sessionId, ev.session_id);
 });
 
 test("reopening and closing the epic again writes a second marker", async () => {
