@@ -2,7 +2,7 @@
 
 A capability is one toggle in the `capabilities` table plus the per-item data it
 owns in its own table. The shared contract — registry, layer lifecycle,
-declaration, reads — lives in [`docs/capabilities.md`](../../docs/capabilities.md).
+declaration, reads — lives in [`docs/capabilities/README.md`](../../docs/capabilities/README.md).
 This file is the build procedure and the invariants behind it.
 
 ## Layout
@@ -12,6 +12,7 @@ This file is the build procedure and the invariants behind it.
 | `src/capabilities/<name>/index.js` | `meta` and the layer's entry point |
 | `src/capabilities/<name>/<concern>.js` | one concern of the layer behind its own factory |
 | `src/capabilities/<name>/actions.js` | one `actions[verb]` handler per `meta.verbs` entry |
+| `src/capabilities/<name>/cli.js` | the capability's own `winch capability <name>` namespace, when it has one |
 | `src/capabilities/<name>/README.md` | the page, in the nine sections below |
 | `src/capabilities/index.js` | `CAPABILITIES`, the registry, the generic reads |
 | `src/store/capabilities.js` | toggles, settings, `provision` |
@@ -41,6 +42,7 @@ seam in the code, never a line count.
 | `drain({ at })`, `promote({ at })` | yes | the toggle, inside its transaction |
 | `read(itemId)` | yes, even without a layer | `capability_read`; return `{}` if there is nothing to report |
 | `actions` | when `meta.verbs` is non-empty | `capability_bind` / `_prepare` / `_admin` / `_read`; one handler per declared verb, returning the verb's value and throwing a `<name>:` refusal sentence |
+| `cli` | optional | `winch capability <name> …`; `src/cli/capability.js` dispatches to it |
 | `provision(itemId)` | optional | `capability provision`; omit it and the verb refuses with "no provision step" |
 | `closedActive(limit)`, `drop(itemId)` | when it has a layer | the close sweep |
 
@@ -133,7 +135,7 @@ resurrect a capability that is disabled, and a read must never provision.
 4. The creation hooks above, wherever the layer must exist before announcement.
 5. Declarations need no new code: `validateDeclarations` and the assign gate
    read `meta.kinds` and `meta.layer`.
-6. A row in the "Available capabilities" table of `docs/capabilities.md`.
+6. A row in the "Available capabilities" table of `docs/capabilities/README.md`.
 7. A README in the nine sections, linking the shared contract instead of
    restating it.
 8. Tests: the layer's own behaviour, the toggle, the close sweep, and the read
@@ -144,7 +146,7 @@ resurrect a capability that is disabled, and a read must never provision.
 
 `README.md` answers, in this order: promise · At a glance · Lifecycle ·
 Settings · Surfaces · Reading it · Failures · Boundaries · In the code.
-`docs/capabilities.md#the-capability-page` states what each slot holds. Keep a
+`docs/capabilities/README.md#the-capability-page` states what each slot holds. Keep a
 mapping in a table and a sequence or state machine in Mermaid; prose introduces,
 it does not carry the facts.
 

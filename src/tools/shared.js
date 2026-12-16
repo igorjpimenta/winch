@@ -125,9 +125,10 @@ export function renderReceiverPrompt({ task, story, epic, artifacts }) {
     `   Backlog-Task: <this task id>\n` +
     `2. Attach the PR while in_progress — never at done:\n` +
     `   backlog_update({ taskId, addArtifact: "<pr-url>", addArtifactKind: "pr" })\n` +
+    `   or open it through the GitHub plugin's repo pr_open verb.\n` +
     `   This spawns the human review child and parks this task on it.\n` +
     `3. Never call backlog_done while a HITL child is open — the human merge\n` +
-    `   resolves the child; merge-detect then closes this task.`,
+    `   resolves the child; the GitHub plugin sync then closes this task.`,
   ];
   return parts.filter(Boolean).join("\n\n");
 }

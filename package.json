@@ -1,7 +1,10 @@
 {
   "name": "@igorjpimenta/winch",
-  "version": "2026.12.14-beta.1",
+  "version": "2026.12.16-beta.1",
   "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
