@@ -22,14 +22,14 @@ overrides starts with dispatch enabled.
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
 | MCP HTTP auth | `WINCH_BEARER` | required to serve HTTP; the sole authentication gate. Profile scope uses hashed `winch mcp token` credentials in `X-Winch-Profile-Token` |
-| Capability profiles | fixed `~/.winch/profiles.yaml` (no env override) | absent file = unrestricted with a warning; loaded profiles scope each request, see [profiles.md](profiles.md) |
+| Capability profiles | `~/.winch/profiles.yaml` | absent file = unrestricted with a warning; loaded profiles scope each request, see [profiles.md](profiles.md) |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
 | Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
 
-Capability settings are not tuning knobs and have no env form: they live in
-`config_json` on the capability row, written with `winch capability set`, which
-refuses settings the capability cannot honor (an unknown key, a relative root).
+Capability settings live in `config_json` on the capability row, written with
+`winch capability set`, which refuses settings the capability cannot honor (an
+unknown key, a relative root).
 See [capabilities.md](capabilities.md).

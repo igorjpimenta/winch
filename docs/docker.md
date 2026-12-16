@@ -15,7 +15,7 @@ up the volume like any stateful file.
 
 ### Capability profiles and tokens
 
-Profiles are fixed at `~/.winch/profiles.yaml` (in the image the `winch` user's
+Profiles live at `~/.winch/profiles.yaml` (in the image the `winch` user's
 home is `/home/winch`). Without that file the server starts unrestricted for
 `WINCH_BEARER` requests and logs a warning; mount a writable directory so
 winch can refresh `profiles.yaml.last-good`, append deny-wins warning comments,
@@ -37,7 +37,7 @@ same volume after the container is running:
     docker exec winch winch mcp token list
     docker exec winch winch mcp token revoke MTK-...
 
-`add` validates the profile name against the live fixed path (falling back only
+`add` validates the profile name against the live path (falling back only
 to a valid `.last-good` when the active file is invalid; an absent active file
 refuses), stores only the SHA-256 hash in SQLite, and prints the `wmcp_...`
 secret once. The server reloads profile changes on a one-second poll without a

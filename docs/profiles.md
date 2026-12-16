@@ -1,10 +1,9 @@
 # Profiles and tokens
 
-Profiles live in one fixed file at `~/.winch/profiles.yaml` — no alternate path,
-no env override, and no profiles ship by default. A profile grants compiled tool
-entries; a token resolves to exactly one profile, so a call is allowed only when
-that resolved profile grants the tool and capability/verb and satisfies its
-constraints.
+Profiles live in one file at `~/.winch/profiles.yaml`; none ship by default. A
+profile grants compiled tool entries; a token resolves to exactly one profile,
+so a call is allowed only when that resolved profile grants the tool and
+capability/verb and satisfies its constraints.
 
 ```yaml
 profiles:
@@ -119,7 +118,7 @@ an absent start. Sessions read the current snapshot on each request.
   `profiles.yaml.<UTC-YYYYMMDDTHHMMSSZ>.rejected` (a counter suffix resolves
   same-second collisions), preserves the original body bytes, and appends a
   comment with the timestamp, error, line/column, and fix hint. If `.last-good`
-  exists, it is copied back to the fixed path and the current snapshot keeps
+  exists, it is copied back to the active path and the current snapshot keeps
   serving; without `.last-good`, a running server keeps its prior snapshot. Each
   later bad write is rejected again.
 - Startup and `mcp token add` refuse an invalid active file without `.last-good`.
