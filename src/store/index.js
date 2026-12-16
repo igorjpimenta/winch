@@ -44,23 +44,30 @@ import { createUsageApi } from "./usage.js";
 import { createCapabilityApi } from "./capabilities.js";
 import { createMcpTokenApi } from "./mcp-tokens.js";
 import { createCapabilityRegistry } from "../capabilities/index.js";
+import { runPluginMigrations } from "../plugins/migrations.js";
 
 export { MAX_ATTEMPTS };
 export { EPIC_STATUSES, STORY_STATUSES, TASK_STATUSES, EXECUTION_KINDS, ITEM_KINDS };
 
-export function createStore({ dbPath, logger, config: explicitConfig, notifyDispatch = false, notifyUrl = null } = {}) {
+export function createStore({ dbPath, logger, config: explicitConfig, notifyDispatch = false, notifyUrl = null, plugins = null } = {}) {
   const finalPath = dbPath || resolveDbPath();
   const { sqlite: db, orm } = openDatabase({ dbPath: finalPath, logger });
+  try {
+    runPluginMigrations({ db, plugins: plugins?.plugins ?? [], now: Date.now, logger });
+  } catch (err) {
+    try { db.close(); } catch {}
+    throw err;
+  }
   const cfg = resolveConfig({ explicit: explicitConfig ?? {} });
   const defaultWorkspaceRoot = path.join(path.dirname(finalPath), "workspaces");
   const defaultRepoRoot = path.join(path.dirname(finalPath), "repos");
   const core = createCore({ db, cfg });
 
   const apis = {};
-  const capabilities = createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot });
+  const capabilities = createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot, plugins });
   apis.workspace = capabilities.workspace;
   apis.repo = capabilities.repo;
-  apis.capability = createCapabilityApi({ core, capabilities });
+  apis.capability = createCapabilityApi({ core, capabilities, getStore: () => store });
   apis.item = createItemApi({ core, apis });
   apis.attempt = createAttemptApi({ core });
   apis.artifact = createArtifactApi({ core });
@@ -109,6 +116,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
 
   const store = {
     dbPath: finalPath,
+    plugins,
     db,
     orm,
     path: finalPath,

@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797436486940,
+      "tag": "0000_github_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797436487169,
+      "tag": "0001_github_pull_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797436487401,
+      "tag": "0002_github_sync",
+      "breakpoints": true
+    }
+  ]
+}

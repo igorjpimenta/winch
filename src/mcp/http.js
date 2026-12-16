@@ -240,7 +240,7 @@ export async function startMcpHttpServer({
       if (!accessAllowsTool(access, name)) {
         throw new McpError(FORBIDDEN_CODE, "forbidden", { reason: "tool_not_granted" });
       }
-      if (checkVerbAdmission(name, toolArgs).ok) {
+      if (checkVerbAdmission(store, name, toolArgs).ok) {
         const verdict = checkToolAccess(access, def, toolArgs);
         if (!verdict.ok) {
           throw new McpError(FORBIDDEN_CODE, "forbidden", { reason: verdict.reason });
@@ -356,7 +356,7 @@ export async function startMcpHttpServer({
               sendForbidden(res, body, "tool_not_granted");
               return;
             }
-            const admission = checkVerbAdmission(toolName, toolArgs);
+            const admission = checkVerbAdmission(store, toolName, toolArgs);
             if (admission.ok) {
               const verdict = checkToolAccess(access, def, toolArgs);
               if (!verdict.ok) {

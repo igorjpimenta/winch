@@ -1,5 +1,4 @@
 import { ok, err } from "./shared.js";
-import { CAPABILITIES } from "../capabilities/index.js";
 import { checkCapabilityAccess, canBypassOwnership } from "../profiles/access.js";
 
 const CLASS_TOOL = {
@@ -11,20 +10,20 @@ const CLASS_TOOL = {
 
 const ITEM_VERBS = new Set(["bind", "check", "checkout", "provision", "read"]);
 
-function capabilityModule(name) {
-  return CAPABILITIES[name] ?? null;
+function capabilityModule(store, name) {
+  return store.capability.modules?.[name] ?? null;
 }
 
-function verbsOf(name) {
-  return capabilityModule(name)?.meta?.verbs ?? {};
+function verbsOf(store, name) {
+  return capabilityModule(store, name)?.meta?.verbs ?? {};
 }
 
-function verbNames(name) {
-  return Object.keys(verbsOf(name)).sort();
+function verbNames(store, name) {
+  return Object.keys(verbsOf(store, name)).sort();
 }
 
-function declaredVerbError(name, verb) {
-  const names = verbNames(name);
+function declaredVerbError(store, name, verb) {
+  const names = verbNames(store, name);
   return `${name}: unknown verb "${verb}" — declared verbs: ${names.length ? names.join(", ") : "(none)"}`;
 }
 
@@ -84,10 +83,11 @@ function ownershipRefusal(store, name, itemId, identity, access) {
 }
 
 async function runVerb({ store, name, verb, itemId, args, toolClass, identity, access, toolName }) {
-  const meta = capabilityModule(name).meta;
-  const verbMeta = verbsOf(name)[verb];
+  const module = capabilityModule(store, name);
+  const meta = module.meta;
+  const verbMeta = verbsOf(store, name)[verb];
   if (!verbMeta) {
-    return err(declaredVerbError(name, verb), "rejected", { capability: name, verb });
+    return err(declaredVerbError(store, name, verb), "rejected", { capability: name, verb });
   }
   const actualClass = verbMeta.class;
   const admitted = actualClass === toolClass;
@@ -126,7 +126,7 @@ async function runVerb({ store, name, verb, itemId, args, toolClass, identity, a
   if (checked.error) return err(checked.error, "rejected", { capability: name, verb });
   const a = checked.args;
 
-  const run = capabilityModule(name).actions?.[verb];
+  const run = module.actions?.[verb];
   if (typeof run !== "function") {
     return err(`winch: no handler for ${name} ${verb}`, "error", { capability: name, verb });
   }
@@ -161,12 +161,12 @@ const TOOL_CLASSES = {
   backlog_capability_admin: "admin",
 };
 
-export function checkVerbAdmission(toolName, args) {
+export function checkVerbAdmission(store, toolName, args) {
   const toolClass = TOOL_CLASSES[toolName];
   if (!toolClass) return { ok: true };
   const name = capabilityFromArgs(toolName, args);
   if (!name) return { ok: false, code: "rejected", message: `${toolName}: name is required` };
-  if (!capabilityModule(name)) {
+  if (!capabilityModule(store, name)) {
     return { ok: false, code: "not_found", message: `${toolName}: unknown capability: ${name}`, capability: name };
   }
   const verb = typeof args?.verb === "string" ? args.verb.trim() : "";
@@ -174,9 +174,9 @@ export function checkVerbAdmission(toolName, args) {
     if (toolClass === "read") return { ok: true };
     return { ok: false, code: "rejected", message: `${toolName}: verb is required`, capability: name };
   }
-  const verbMeta = verbsOf(name)[verb];
+  const verbMeta = verbsOf(store, name)[verb];
   if (!verbMeta) {
-    return { ok: false, code: "rejected", message: declaredVerbError(name, verb), capability: name, verb };
+    return { ok: false, code: "rejected", message: declaredVerbError(store, name, verb), capability: name, verb };
   }
   const admitted = verbMeta.class === toolClass;
   if (!admitted) {
@@ -205,7 +205,7 @@ export function createCapabilityTools({ store, logger }) {
         const verbRaw = args?.verb;
         const verb = typeof verbRaw === "string" ? verbRaw.trim() : "";
         if (!verb) return err(`${toolName}: verb is required`, "rejected", { capability: name });
-        if (!capabilityModule(name)) {
+        if (!capabilityModule(store, name)) {
           return err(`${name}: unknown capability`, "not_found", { capability: name });
         }
         const itemRaw = toolClass === "admin" ? null : args?.itemId;
@@ -234,7 +234,7 @@ export function createCapabilityTools({ store, logger }) {
         const rows = store.capability.list()
           .filter((row) => row.known)
           .map(({ name, enabled }) => {
-            const meta = CAPABILITIES[name]?.meta ?? {};
+            const meta = capabilityModule(store, name)?.meta ?? {};
             return {
               name,
               enabled,
@@ -256,7 +256,7 @@ export function createCapabilityTools({ store, logger }) {
       if (error) return error;
       const verbRaw = args?.verb;
       if (typeof verbRaw === "string" && verbRaw.trim() !== "") {
-        if (!capabilityModule(name)) {
+        if (!capabilityModule(store, name)) {
           return err(`backlog_capability_read: unknown capability: ${name}`, "not_found", { capability: name });
         }
         const itemRaw = args?.itemId;
@@ -273,7 +273,7 @@ export function createCapabilityTools({ store, logger }) {
           toolName: "backlog_capability_read",
         });
       }
-      if (!capabilityModule(name)) {
+      if (!capabilityModule(store, name)) {
         return err(`backlog_capability_read: unknown capability: ${name}`, "not_found", { capability: name });
       }
       if (access && !access.full) {
@@ -308,16 +308,16 @@ export function createCapabilityTools({ store, logger }) {
       try {
         const { name, error } = readName(args, "backlog_capability_describe");
         if (error) return error;
-        if (!capabilityModule(name)) {
+        if (!capabilityModule(store, name)) {
           return err(`backlog_capability_describe: unknown capability: ${name}`, "not_found", { capability: name });
         }
-        const verbs = verbsOf(name);
+        const verbs = verbsOf(store, name);
         const verbRaw = args?.verb;
         if (typeof verbRaw === "string" && verbRaw.trim() !== "") {
           const verb = verbRaw.trim();
           const verbMeta = verbs[verb];
           if (!verbMeta) {
-            return err(declaredVerbError(name, verb), "rejected", { capability: name, verb });
+            return err(declaredVerbError(store, name, verb), "rejected", { capability: name, verb });
           }
           return ok(JSON.stringify({
             capability: name,

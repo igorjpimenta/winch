@@ -8,13 +8,53 @@ export const CAPABILITIES = { workspace, repo };
 const DEFAULT_LIVE_STATES = ["active", "draining"];
 const DEFAULT_SATISFIED_STATES = DEFAULT_LIVE_STATES;
 
-export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot }) {
+function cloneMeta(meta = {}) {
+  return {
+    ...meta,
+    kinds: meta.kinds ? [...meta.kinds] : meta.kinds,
+    requires: meta.requires ? [...meta.requires] : meta.requires,
+    liveStates: meta.liveStates ? [...meta.liveStates] : meta.liveStates,
+    satisfiedStates: meta.satisfiedStates ? [...meta.satisfiedStates] : meta.satisfiedStates,
+    verbs: { ...(meta.verbs ?? {}) },
+  };
+}
+
+export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot, plugins = null }) {
   const workspaces = workspace.createWorkspaceLayer({ core, defaultRoot: defaultWorkspaceRoot });
   const repos = repo.createRepoLayer({ core, workspace: workspaces, defaultRepoRoot });
-  return {
-    workspace: { ...workspaces, meta: workspace.meta },
-    repo: { ...repos, meta: repo.meta },
+  const runtime = {
+    workspace: {
+      ...workspaces,
+      meta: cloneMeta(workspace.meta),
+      actions: { ...workspace.actions },
+      reads: [],
+    },
+    repo: {
+      ...repos,
+      meta: cloneMeta(repo.meta),
+      actions: { ...repo.actions },
+      reads: [],
+    },
   };
+  const extensions = plugins?.extensions instanceof Map ? plugins.extensions : new Map();
+  for (const [name, extension] of extensions) {
+    const target = runtime[name];
+    if (!target) throw new Error(`winch: plugin extension targets unknown capability ${JSON.stringify(name)}`);
+    for (const [verb, meta] of Object.entries(extension.verbs ?? {})) {
+      if (Object.prototype.hasOwnProperty.call(target.meta.verbs, verb)) {
+        throw new Error(`winch: plugin extension duplicates capability verb ${name}.${verb}`);
+      }
+      target.meta.verbs[verb] = meta;
+    }
+    for (const [verb, handler] of Object.entries(extension.actions ?? {})) {
+      if (target.actions[verb] !== undefined) {
+        throw new Error(`winch: plugin extension duplicates capability action ${name}.${verb}`);
+      }
+      target.actions[verb] = handler;
+    }
+    for (const read of extension.reads ?? []) target.reads.push(read);
+  }
+  return runtime;
 }
 
 function enabledIn(db, name) {

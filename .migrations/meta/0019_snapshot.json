@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e8dc2fca-73b4-451d-9d5a-722d04874fb4",
+  "id": "aa26034a-5e1e-4710-8c63-912a241109fa",
   "prevId": "0c6026a9-a3c1-4dd7-8fb0-e4ba26c777e9",
   "tables": {
     "admission_attempts": {
@@ -1437,71 +1437,59 @@
         }
       }
     },
-    "mcp_tokens": {
-      "name": "mcp_tokens",
+    "plugin_migrations": {
+      "name": "plugin_migrations",
       "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "token_hash": {
-          "name": "token_hash",
+        "plugin": {
+          "name": "plugin",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "profile": {
-          "name": "profile",
+        "migration_id": {
+          "name": "migration_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "created_at": {
-          "name": "created_at",
+        "checksum": {
+          "name": "checksum",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "applied_at": {
+          "name": "applied_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "revoked_at": {
-          "name": "revoked_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         }
       },
       "indexes": {
-        "uq_mcp_tokens_hash": {
-          "name": "uq_mcp_tokens_hash",
+        "idx_plugin_migrations_plugin": {
+          "name": "idx_plugin_migrations_plugin",
           "columns": [
-            "token_hash"
+            "plugin"
           ],
-          "isUnique": true
+          "isUnique": false
         }
       },
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "mcp_tokens_profile_nonempty": {
-          "name": "mcp_tokens_profile_nonempty",
-          "value": "length(\"mcp_tokens\".\"profile\") > 0"
+      "compositePrimaryKeys": {
+        "plugin_migrations_plugin_migration_id_pk": {
+          "columns": [
+            "plugin",
+            "migration_id"
+          ],
+          "name": "plugin_migrations_plugin_migration_id_pk"
         }
-      }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "repo_checkouts": {
       "name": "repo_checkouts",

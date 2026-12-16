@@ -432,3 +432,13 @@ export const webhookDeliveryAttempts = sqliteTable("webhook_delivery_attempts", 
 }, (table) => [
   index("idx_delivery_attempts_delivery").on(table.deliveryId, table.attemptNo),
 ]);
+
+export const pluginMigrations = sqliteTable("plugin_migrations", {
+  plugin: text("plugin").notNull(),
+  migrationId: text("migration_id").notNull(),
+  checksum: text("checksum").notNull(),
+  appliedAt: integer("applied_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.plugin, table.migrationId] }),
+  index("idx_plugin_migrations_plugin").on(table.plugin),
+]);

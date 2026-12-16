@@ -138,8 +138,15 @@
     {
       "idx": 19,
       "version": "6",
-      "when": 1797383100607,
-      "tag": "0019_mcp_tokens",
+      "when": 1797431900964,
+      "tag": "0019_plugin_migrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1797460000000,
+      "tag": "0020_mcp_tokens",
       "breakpoints": true
     }
   ]

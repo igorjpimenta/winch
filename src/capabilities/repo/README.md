@@ -15,7 +15,7 @@ answers where the code is without touching the network.
 | settings | `repoRoot` |
 | satisfied by | `backlog_capability_bind bind` then `backlog_capability_prepare checkout` |
 | network | `checkout` (clone, fetch), `check` (`ls-remote`); never a read |
-| shared contract | [capabilities](../README.md) |
+| shared contract | [capabilities](../../../docs/capabilities/README.md) |
 
 ## Lifecycle
 
@@ -62,7 +62,7 @@ clones it again instead of trusting the row.
 
 ```mermaid
 flowchart TD
-  A["repo checkout"] --> B{"clone exists?"}
+  A["capability repo checkout"] --> B{"clone exists?"}
   B -->|no| C["git clone --bare"]
   B -->|yes| D["git fetch --prune"]
   C --> D
@@ -109,25 +109,26 @@ relocated.
 
 One table for every way to reach the capability, so "can an agent do this?" is
 answered without reading two sections. Declaration and enforcement are the
-shared MCP contract ([capabilities](../README.md#declaring-a-need));
+shared MCP contract ([capabilities](../../../docs/capabilities/README.md#declaring-a-need));
 the rows below are what is specific to `repo`.
 
 | surface | call | does | access | network |
 |---|---|---|---|---|
-| CLI | `winch repo remote add --remote URL` | records a repository before any task exists | write | no |
-| CLI | `winch repo remote list` | every clone: `exists`, checkouts, unpushed branches, `adoptable` | read | no |
-| CLI | `winch repo bind --item ID --remote URL\|KEY [--base B] [--branch N]` | writes both rows; never clones | write | no |
-| CLI | `winch repo bind --story\|--epic ID …` | the same for a whole slice | write | no |
-| CLI | `winch repo check --item\|--story\|--epic ID` | resolves the remote and base with `ls-remote` | read | yes |
-| CLI | `winch repo checkout --item\|--story\|--epic ID [--force]` | the only thing that clones | write | yes |
-| CLI | `winch repo show --item ID` | the same read the wake uses | read | no |
-| CLI | `winch repo list [--item\|--story\|--epic ID] [--remote KEY]` | per item: disk truth, `dirty`, unpushed branches, `adoptable` | read | no |
-| CLI | `winch repo prune [--older-than-ms N] [--dry-run] [--force]` | deletes clones nothing points at | write | no |
+| CLI | `winch capability repo remote add --remote URL` | records a repository before any task exists | write | no |
+| CLI | `winch capability repo remote list` | every clone: `exists`, checkouts, unpushed branches, `adoptable` | read | no |
+| CLI | `winch capability repo bind --item ID --remote URL\|KEY [--base B] [--branch N]` | writes both rows; never clones | write | no |
+| CLI | `winch capability repo bind --story\|--epic ID …` | the same for a whole slice | write | no |
+| CLI | `winch capability repo check --item\|--story\|--epic ID` | resolves the remote and base with `ls-remote` | read | yes |
+| CLI | `winch capability repo checkout --item\|--story\|--epic ID [--force]` | the only thing that clones | write | yes |
+| CLI | `winch capability repo show --item ID` | the same read the wake uses | read | no |
+| CLI | `winch capability repo list [--item\|--story\|--epic ID] [--remote KEY]` | per item: disk truth, `dirty`, unpushed branches, `adoptable` | read | no |
+| CLI | `winch capability repo prune [--older-than-ms N] [--dry-run] [--force]` | deletes clones nothing points at | write | no |
 | MCP tool | `backlog_capability_read({ name: "repo", itemId })` | this item's data block | read | no |
 | MCP tool | `backlog_capability_read` verb `read` / `list` / `check` | row, rows with disk truth, remote base probe | read | `check` only |
 | MCP tool | `backlog_capability_describe({ capability: "repo"[, verb] })` | verbs, or one verb's `args` JSON Schema | read | no |
 | MCP tool | `backlog_capability_bind` verb `bind` | same as CLI bind, remote key only | write | no |
 | MCP tool | `backlog_capability_prepare` verb `checkout` | same as CLI checkout; requires the item assigned to the caller | write | yes |
+| MCP tool (GitHub plugin) | `backlog_capability_prepare` verbs `push`, `pr_open`, `sync` | token HTTPS push, idempotent PR open/review attach, PR outcome sync | prepare | yes |
 | MCP tool | `backlog_capability_admin` verbs `prune`, `remote_add` | deployment-wide | write | no |
 | MCP tool | `backlog_capability_list()` | names, `verbs`, `summary`, `satisfiedBy` | read | no |
 | MCP, at plan time | `backlog_plan` / `backlog_append` with `capabilities: ["repo"]` | records the declaration, allocates nothing | write | no |
@@ -185,6 +186,11 @@ The wake carries the name only; an adapter fetches the read (or
 session context, falling back to the workspace and saying why when there is no
 tree.
 
+When the GitHub plugin is loaded, the same `data` block also carries the
+plugin's local-only `github` block (connection/disabled state, `github.com`
+owner/repo, latest PR row and last sync time); it never calls the network on a
+read. See [plugins/server/github/winch/README.md](../../../plugins/server/github/winch/README.md).
+
 ## Failures
 
 | you see | cause | what to do |
@@ -200,8 +206,11 @@ tree.
 
 ## Boundaries
 
-- No push, no branch creation on the remote, no PR — that is the `github`
-  capability's phase. The task's branch is `winch/<item-id>`.
+- No push, no branch creation on the remote and no PR in core: the optional
+  GitHub plugin `@igorjpimenta/winch-github` extends this capability with
+  `push`, `pr_open` and `sync` (all `prepare`) plus the local-only `github`
+  block in this capability's read. There is no separate `github` capability
+  and no release verb. The task's branch is `winch/<item-id>`.
 - No clone on claim, on task create, or inside a read.
 - One worktree per workspace; the path is stored with the checkout rather
   than re-derived, so the identity can move under it.
@@ -217,6 +226,7 @@ tree.
 | file | holds |
 |---|---|
 | `src/capabilities/repo/index.js` | `meta` and the layer assembly |
+| `src/capabilities/repo/cli.js` | `winch capability repo` command handler |
 | `src/capabilities/repo/actions.js` | one handler per declared verb |
 | `src/capabilities/repo/settings.js` | config, `repoRoot`, clone directory, `validate` |
 | `src/capabilities/repo/scope.js` | task selection (`item`/`story`/`epic`), workspace ownership |

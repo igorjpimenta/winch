@@ -16,11 +16,15 @@ Before opening an issue, search existing issues and read the docs:
   rules
 - [`docs/webhooks.md`](docs/webhooks.md) — webhook subscriptions, dispatch
   routing, recovery, and CLI
-- [`src/capabilities/README.md`](src/capabilities/README.md) — capability registry,
+- [`docs/capabilities/README.md`](docs/capabilities/README.md) — capability registry,
   workspaces, and repo capabilities
+- [`plugins/README.md`](plugins/README.md) — plugin classes and package layout
+- [`plugins/server/README.md`](plugins/server/README.md) — server plugin manifest,
+  loading, migrations, capability extensions and `winch doctor`
+- [`plugins/adapters/README.md`](plugins/adapters/README.md) — harness adapter
+  identity contract, dispatch and setup
 - [`docs/docker.md`](docs/docker.md) — running winch on a host persistently
 - [`docs/releases.md`](docs/releases.md) — release lines and publishing
-- [`plugins/README.md`](plugins/README.md) — harness adapter setup
 
 If you are reporting a security vulnerability, follow
 [`SECURITY.md`](SECURITY.md) instead of opening a public issue.

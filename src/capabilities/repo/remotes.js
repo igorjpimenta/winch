@@ -2,8 +2,8 @@ import { normalizeRemote, canonicalRemote, redactRemote } from "./remote.js";
 import { cloneExists, unpushedBranches } from "./git.js";
 
 export function createRepoRemotes({ db, now, settings, getRepo, adoptable }) {
-  // `bind --remote` accepts a URL or a key `repo remote add` already recorded,
-  // so a slice can be bound without retyping the transport.
+  // `bind --remote` accepts a URL or a key `capability repo remote add` already
+  // recorded, so a slice can be bound without retyping the transport.
   function resolveRemote(remote) {
     const key = String(remote ?? "").trim();
     const known = key ? getRepo(key) : null;
