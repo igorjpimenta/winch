@@ -5,24 +5,67 @@
 import { readFileSync } from "node:fs";
 import crypto from "node:crypto";
 import { parseArgs } from "node:util";
-import { execFileSync } from "node:child_process";
 import { createStore } from "./store/index.js";
 import { readyTasks } from "./readiness.js";
 import { tick } from "./watcher.js";
-import { shipRelease } from "./release.js";
-import { collectPRs, applyMergeOutcomes, closeHitlAndFreeParents, isHitlChild } from "./merges.js";
+import { closeHitlAndFreeParents, isHitlChild } from "./hitl.js";
 import { startMcpServer } from "./mcp/stdio.js";
 import { startDispatchServer } from "./dispatch/server.js";
 import { declaredFromEnv } from "./identity/index.js";
 import { HUMAN_AGENT } from "./identity/reserved.js";
 import { resolveDbPath } from "./store/paths.js";
 import { CAPABILITIES } from "./capabilities/index.js";
+import { loadPlugins } from "./plugins/loader.js";
+import { runDoctor } from "./plugins/doctor.js";
+import { startServerTasks } from "./plugins/tasks.js";
 
 export { resolveDbPath };
 
 // stdout is the data channel for every subcommand; diagnostics go to stderr.
-function openStore(explicitConfig) {
-  return createStore({ dbPath: resolveDbPath(), config: explicitConfig, notifyDispatch: true });
+function makeLogger() {
+  return {
+    info: (...a) => console.error(...a),
+    warn: (...a) => console.error(...a),
+    error: (...a) => console.error(...a),
+  };
+}
+
+// Long-lived servers start plugin server tasks only after the transport is
+// listening, and stop them before closing the store on shutdown.
+function runLongLivedServer({ store, plan, logger, closeServer, watchStdin = false }) {
+  let tasks;
+  try {
+    tasks = startServerTasks({ plan, store, logger });
+  } catch (err) {
+    try { void closeServer?.(); } catch {}
+    try { store.close(); } catch {}
+    throw err;
+  }
+  let closing = false;
+  const cleanup = async () => {
+    if (closing) return;
+    closing = true;
+    try { await tasks.stop(); } catch (err) {
+      logger?.warn?.(`winch: plugin server task stop failed: ${err?.message ?? err}`);
+    }
+    try { await closeServer?.(); } catch (err) {
+      logger?.warn?.(`winch: server close failed: ${err?.message ?? err}`);
+    }
+    try { store.close(); } catch {}
+  };
+  const onSignal = () => { void cleanup().then(() => process.exit(0)); };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  if (watchStdin) {
+    let ended = false;
+    const onEnd = () => {
+      if (ended) return;
+      ended = true;
+      void cleanup().then(() => { process.exitCode = 0; });
+    };
+    process.stdin.once("end", onEnd);
+    process.stdin.once("close", onEnd);
+  }
 }
 
 // --config takes a JSON object or a path to a JSON file, the way --harness
@@ -50,10 +93,10 @@ const USAGE = `usage: winch <command>
   watch                                  one watcher tick (JSON manifest on stdout)
   resume <taskId> [--actor <name>]       resolve a human gate: blocked → ready
   next                                   list the current ready queue
-  hitl [--status S]                      list the human-in-the-loop queue (PR/release/design children)
+  hitl [--status S]                      list the human-in-the-loop queue (review children)
   resolve <taskId> [--note N]            human closes a HITL child; frees parked parents
-  release-epic --epic <id> [--task ID] [--version V] [--base B]
-  merge-detect [--dry-run]               apply merged/closed PR outcomes
+  doctor [--fix]                         diagnose plugin pins and installed package versions; --fix installs exact pins
+  plugins <namespace> <subcommand> …     plugin-provided commands (e.g. plugins github login|status|logout)
   webhook serve [--port N] [--host H] [--config JSON|PATH]  serve dispatch registration, recovery and the wake pump
   webhook bearer                           generate a dispatch bearer
   webhook register --topic T [--harness H] [--executor E] --url U [--id I] [--bearer B] [--timeout-ms N]
@@ -92,14 +135,43 @@ function manualExecutorId(url) {
 
 export async function runCli(argv) {
   const [cmd, ...rest] = argv;
+  if (cmd === undefined || cmd === "--help" || cmd === "-h" || cmd === "help") {
+    console.log(USAGE);
+    return;
+  }
+  if (cmd === "doctor") {
+    let fix = false;
+    try {
+      const { values } = parseArgs({
+        args: rest,
+        options: { fix: { type: "boolean" } },
+        allowPositionals: false,
+      });
+      fix = Boolean(values.fix);
+    } catch {
+      fail("usage: winch doctor [--fix]");
+    }
+    const result = await runDoctor({ fix });
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  let plan;
+  try {
+    plan = await loadPlugins({
+      logger: { info: () => {}, warn: (...a) => console.error(...a) },
+    });
+  } catch (err) {
+    fail(String(err?.message ?? err), 1);
+  }
+  const logger = makeLogger();
+  const openStore = (explicitConfig) => createStore({
+    dbPath: resolveDbPath(),
+    config: explicitConfig,
+    notifyDispatch: true,
+    plugins: plan,
+  });
   switch (cmd) {
-    case undefined:
-    case "--help":
-    case "-h":
-    case "help":
-      console.log(USAGE);
-      return;
-
     case "watch": {
       const { values } = parseArgs({
         args: rest,
@@ -232,49 +304,6 @@ export async function runCli(argv) {
       return;
     }
 
-    case "release-epic": {
-      const { values } = parseArgs({
-        args: rest,
-        options: {
-          epic: { type: "string" },
-          task: { type: "string" },
-          version: { type: "string" },
-          base: { type: "string" },
-        },
-      });
-      if (!values.epic) fail("usage: winch release-epic --epic <id> [--task ID] [--version V] [--base B]");
-      const store = openStore();
-      try {
-        const r = shipRelease(store, {
-          epicId: values.epic,
-          taskId: values.task ?? null,
-          version: values.version ?? null,
-          base: values.base ?? "main",
-        });
-        console.log(r.prUrl);
-      } catch (e) {
-        fail(`release-epic failed: ${e.message ?? e}`, 1);
-      } finally {
-        store.close();
-      }
-      return;
-    }
-
-    case "merge-detect": {
-      const { values } = parseArgs({ args: rest, options: { "dry-run": { type: "boolean" } } });
-      const store = openStore();
-      try {
-        const prs = collectPRs({ exec: execFileSync });
-        const summary = applyMergeOutcomes(store, prs, { exec: execFileSync, dryRun: !!values["dry-run"] });
-        console.log(JSON.stringify(summary, null, 2));
-      } catch (e) {
-        fail(`merge-detect failed: ${e.message ?? e}`, 1);
-      } finally {
-        store.close();
-      }
-      return;
-    }
-
     case "serve": {
       let values;
       try {
@@ -296,12 +325,6 @@ export async function runCli(argv) {
       if (values.mcp === undefined) {
         fail("usage: winch serve --mcp stdio|http [--port N] [--host H] [--config JSON|PATH]");
       }
-      const store = openStore(loadConfig(values));
-      const logger = {
-        info: (...a) => console.error(...a),
-        warn: (...a) => console.error(...a),
-        error: (...a) => console.error(...a),
-      };
       // localhost-only unless asked: streams and tool traffic carry raw
       // store rows, so they stay behind loopback or a bearer-checked proxy.
       const host = values.host ?? "127.0.0.1";
@@ -309,6 +332,7 @@ export async function runCli(argv) {
       if (port !== undefined && !(Number.isInteger(port) && port >= 1 && port <= 65535)) {
         fail(`winch: --port must be 1-65535, got ${JSON.stringify(values.port)}`);
       }
+      const serverLogger = makeLogger();
       if (values.mcp === "stdio") {
         // Harness is env-only here by design: the spawner owns identity.
         let base;
@@ -317,17 +341,44 @@ export async function runCli(argv) {
         } catch (err) {
           fail(String(err?.message ?? err));
         }
+        const store = openStore(loadConfig(values));
+        let server;
         try {
-          await startMcpServer({ store, base, logger });
+          server = await startMcpServer({ store, base, logger: serverLogger });
+        } catch (err) {
+          store.close();
+          fail(String(err?.message ?? err));
+        }
+        try {
+          runLongLivedServer({
+            store,
+            plan,
+            logger: serverLogger,
+            closeServer: () => server.close(),
+            watchStdin: true,
+          });
         } catch (err) {
           fail(String(err?.message ?? err));
         }
         return;
       }
       if (values.mcp === "http") {
+        const store = openStore(loadConfig(values));
+        let srv;
         try {
           const { startMcpHttpServer } = await import("./mcp/http.js");
-          await startMcpHttpServer({ store, port, host, logger });
+          srv = await startMcpHttpServer({ store, port, host, logger: serverLogger });
+        } catch (err) {
+          store.close();
+          fail(String(err?.message ?? err));
+        }
+        try {
+          runLongLivedServer({
+            store,
+            plan,
+            logger: serverLogger,
+            closeServer: () => srv.close(),
+          });
         } catch (err) {
           fail(String(err?.message ?? err));
         }
@@ -370,17 +421,24 @@ export async function runCli(argv) {
           fail(`winch: --port must be 1-65535, got ${JSON.stringify(values.port)}`);
         }
         const store = openStore(loadConfig(values));
-        const logger = {
-          info: (...a) => console.error(...a),
-          warn: (...a) => console.error(...a),
-          error: (...a) => console.error(...a),
-        };
+        const serverLogger = makeLogger();
         const host = values.host ?? "127.0.0.1";
+        let srv;
         try {
-          const srv = await startDispatchServer({ store, port, host, logger });
-          logger.info(`winch: dispatch on http://${host}:${srv.port} (webhooks; queue pump; lease sweep)`);
+          srv = await startDispatchServer({ store, port, host, logger: serverLogger });
+          serverLogger.info(`winch: dispatch on http://${host}:${srv.port} (webhooks; queue pump; lease sweep)`);
         } catch (err) {
           store.close();
+          fail(String(err?.message ?? err));
+        }
+        try {
+          runLongLivedServer({
+            store,
+            plan,
+            logger: serverLogger,
+            closeServer: () => srv.close(),
+          });
+        } catch (err) {
           fail(String(err?.message ?? err));
         }
         return;
@@ -523,8 +581,8 @@ export async function runCli(argv) {
 
     case "capability": {
       const [sub, name, ...subRest] = rest;
-      const view = (r) => {
-        const meta = CAPABILITIES[r.name]?.meta ?? {};
+      const view = (store, r) => {
+        const meta = (store.capability.modules?.[r.name] ?? CAPABILITIES[r.name])?.meta ?? {};
         return {
           name: r.name,
           enabled: r.enabled,
@@ -539,7 +597,7 @@ export async function runCli(argv) {
       if (sub === "list") {
         const store = openStore();
         try {
-          console.log(JSON.stringify(store.capability.list().map(view), null, 2));
+          console.log(JSON.stringify(store.capability.list().map((r) => view(store, r)), null, 2));
         } finally {
           store.close();
         }
@@ -588,8 +646,38 @@ export async function runCli(argv) {
         store.close();
         fail(`winch: ${e.message}`);
       }
+      const out = view(store, row);
       store.close();
-      console.log(JSON.stringify(view(row), null, 2));
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+
+    case "plugins": {
+      const [namespace, ...pluginArgs] = rest;
+      if (!namespace) fail("usage: winch plugins <namespace> <subcommand> …");
+      const handler = plan.commands?.get(namespace);
+      if (!handler) {
+        const loaded = plan.plugins.map((p) => p.name);
+        fail(
+          `winch: unknown plugin command namespace ${JSON.stringify(namespace)}` +
+          (loaded.length ? ` (loaded: ${loaded.join(", ")})` : " (no plugins loaded)")
+        );
+      }
+      let code;
+      try {
+        code = await handler(pluginArgs, {
+          env: process.env,
+          logger,
+          openStore: (config) => openStore(config),
+          stdout: process.stdout,
+          stderr: process.stderr,
+        });
+      } catch (err) {
+        console.error(`winch: plugins ${namespace} failed: ${err?.message ?? err}`);
+        process.exitCode = 1;
+        return;
+      }
+      if (typeof code === "number" && code !== 0) process.exitCode = code;
       return;
     }
 
