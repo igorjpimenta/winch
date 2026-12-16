@@ -40,12 +40,10 @@ export function createToolHandlers(store, logger) {
     // Implicit session bind: an item-touching call binds the session to that
     // item, so a later POST /usage attributes to the last-touched item.
     try {
-      const fromArgs = (typeof args?.taskId === "string" || typeof args?.task_id === "string" ||
-        typeof args?.id === "string" || typeof args?.epicId === "string" ||
-        typeof args?.epic_id === "string" || typeof args?.storyId === "string" ||
-        typeof args?.story_id === "string");
+      const fromArgs = (typeof args?.taskId === "string" || typeof args?.id === "string" ||
+        typeof args?.epicId === "string" || typeof args?.storyId === "string");
       const itemId = fromArgs
-        ? (args?.taskId ?? args?.task_id ?? args?.id ?? args?.epicId ?? args?.epic_id ?? args?.storyId ?? args?.story_id)
+        ? (args?.taskId ?? args?.id ?? args?.epicId ?? args?.storyId)
         : null;
       if (fromArgs && itemId) {
         store.session.ensure({ harness: identity.harness, agentId: identity.agent, externalSessionId: identity.session, itemId, kind: "claim" });

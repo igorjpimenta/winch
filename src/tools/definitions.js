@@ -423,8 +423,7 @@ export const TOOL_DEFS = [
         additionalProperties: false,
         required: ["name"],
         properties: {
-          name: { type: "string", description: "Capability name, e.g. workspace or repo (alias: capability)." },
-          capability: { type: "string", description: "Alias for name." },
+          name: { type: "string", description: "Capability name, e.g. workspace or repo." },
           itemId: { type: "string", description: "Item id (opaque). Required unless a verb such as list is selected." },
           verb: { type: "string", description: "Optional read-class verb to invoke instead of the default envelope." },
           args: { type: "object", description: "Verb-specific arguments, as described by backlog_capability_describe." },

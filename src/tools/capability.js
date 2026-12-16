@@ -132,9 +132,10 @@ async function runVerb({ store, name, verb, itemId, args, toolClass, identity, t
 }
 
 function readName(args, toolName) {
-  const raw = args?.name ?? args?.capability;
+  const key = toolName === "backlog_capability_read" ? "name" : "capability";
+  const raw = args?.[key];
   const name = typeof raw === "string" ? raw.trim() : "";
-  if (!name) return { error: err(`${toolName}: name is required`, "rejected") };
+  if (!name) return { error: err(`${toolName}: ${key} is required`, "rejected") };
   return { name };
 }
 
@@ -150,7 +151,7 @@ export function createCapabilityTools({ store, logger }) {
         if (!capabilityModule(name)) {
           return err(`${name}: unknown capability`, "not_found", { capability: name });
         }
-        const itemRaw = args?.itemId ?? args?.item;
+        const itemRaw = toolClass === "admin" ? null : args?.itemId;
         const itemId = typeof itemRaw === "string" ? itemRaw.trim() : "";
         return await runVerb({
           store,
@@ -200,7 +201,7 @@ export function createCapabilityTools({ store, logger }) {
         if (!capabilityModule(name)) {
           return err(`backlog_capability_read: unknown capability: ${name}`, "not_found", { capability: name });
         }
-        const itemRaw = args?.itemId ?? args?.item;
+        const itemRaw = args?.itemId;
         const itemId = typeof itemRaw === "string" ? itemRaw.trim() : "";
         return runVerb({
           store,
@@ -213,7 +214,7 @@ export function createCapabilityTools({ store, logger }) {
           toolName: "backlog_capability_read",
         });
       }
-      const itemId = args?.itemId ?? args?.item_id ?? null;
+      const itemId = args?.itemId ?? null;
       if (!itemId) return err("backlog_capability_read: itemId is required", "rejected");
       try {
         if (!store.itemKindOf(itemId)) return err(`backlog_capability_read: not found: ${itemId}`, "not_found", { itemId });

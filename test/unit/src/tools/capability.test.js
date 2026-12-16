@@ -158,6 +158,23 @@ test("bind admits only registered keys; admin refuses bind and supports remote_a
   assert.match(adminBind.content[0].text, /repo: bind is a bind verb — call backlog_capability_bind/);
 });
 
+test("capability tools accept only their declared argument names", async () => {
+  const { task } = h.seedReadyTask();
+  const wrongName = await h.call("backlog_capability_read", { capability: "repo", itemId: task.id }, ATLAS);
+  assert.equal(wrongName.details.reason, "rejected");
+  assert.match(wrongName.content[0].text, /backlog_capability_read: name is required/);
+
+  const wrongCapability = await h.call("backlog_capability_bind", { name: "repo", verb: "bind", itemId: task.id }, ATLAS);
+  assert.equal(wrongCapability.details.reason, "rejected");
+  assert.match(wrongCapability.content[0].text, /backlog_capability_bind: capability is required/);
+
+  const wrongItem = await h.call("backlog_capability_read", { name: "repo", item: task.id }, ATLAS);
+  assert.match(wrongItem.content[0].text, /backlog_capability_read: itemId is required/);
+
+  const legacyItem = await h.call("backlog_capability_read", { name: "repo", item_id: task.id }, ATLAS);
+  assert.match(legacyItem.content[0].text, /backlog_capability_read: itemId is required/);
+});
+
 test("wrong tool, unknown verb, unknown arg and missing arg each refuse with the fix", async () => {
   const { task } = h.seedReadyTask();
 
