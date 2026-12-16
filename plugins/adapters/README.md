@@ -15,6 +15,10 @@ Contributor and agent invariants: [AGENTS.md](AGENTS.md).
 | `openclaw` | `@igorjpimenta/winch-openclaw` | [OpenClaw adapter](openclaw/winch/README.md) |
 | `opencode` | `@igorjpimenta/winch-opencode` | [OpenCode adapter](opencode/winch/README.md) |
 
+Claude Code and Claude Desktop have no adapter package here; they connect as
+generic MCP clients (see [Generic MCP clients](#generic-mcp-clients-no-adapter))
+and stamp agent/session per call themselves.
+
 ## Identity contract
 
 The winch server keys every claim to three dimensions
@@ -304,7 +308,14 @@ declared harness/agent/session says *whose work* this is.
 | langgraph | stdio entry in `mcpServers` | SSE/HTTP transport entry per its adapter | the adapter's header/auth config |
 | claude | `claude mcp add winch --env WINCH_HARNESS=generic -- winch serve --mcp stdio` | `claude mcp add --transport http <name> <url> -H "Authorization: Bearer …"` | the `-H` flags, stored in its config |
 
-## generic MCP clients
+`claude` and `langgraph` have no adapter package in this repository; use the
+generic client setup below.
+
+## Generic MCP clients (no adapter)
+
+Claude Code and Claude Desktop are generic MCP clients here, not adapters.
+There is no `winch-claude` package, hook, wake receiver or usage reporter:
+declare the harness and stamp agent/session per call yourself.
 
 ```
 claude mcp add winch --env WINCH_HARNESS=generic -- winch serve --mcp stdio

@@ -22,9 +22,10 @@ surface.
 - **Human-gated artifacts** - attaching a `pr`/`release`/`design` artifact spawns a review child for the reserved `human` pair and parks the parent until it resolves.
 - **Content-addressed evidence** - artifacts recorded on close, carried into downstream handoffs.
 
-It is local-first and harness-neutral: OpenCode, OpenClaw and future harnesses
-are adapters, not the product. A work order is self-contained - no external
-planner task id is required.
+It is local-first and harness-neutral: OpenCode and OpenClaw ship optional
+adapters, while other harnesses, including Claude Code, connect as generic MCP
+clients that stamp agent/session per call. Adapters are not the product. A
+work order is self-contained - no external planner task id is required.
 
 [Why the name?](#why-the-name)
 
