@@ -11,6 +11,7 @@ import { ensureWorkspace } from "../capabilities/workspace/index.js";
 import { cleanupClosedLayers } from "../capabilities/index.js";
 import { StaleRegistrationError } from "../store/webhook.js";
 import { eventsSince, lastEventId, toEventMessage, HISTORY_LIMIT } from "./envelope.js";
+import { decisionForRequest, denyDecision, waitForHitlDecision } from "../tools/hitl-wait.js";
 
 export const DEFAULT_DISPATCH_PORT = 38293;
 
@@ -75,6 +76,7 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
   }
   let closing = false;
   let pumping = false;
+  const activeHitlWaits = new Set();
   const lockFile = lockPath ?? path.join(path.dirname(store.dbPath ?? "."), "serve.lock");
   const serveLock = claimServeLock(store, lockFile);
 
@@ -84,6 +86,7 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
   const sweeper = sweepMs > 0
     ? setInterval(() => {
         try { store.task.sweepExpired({}); } catch {}
+        try { store.hitl.sweepWaiters({ at: Date.now() }); } catch {}
         try { cleanupClosedLayers(store); } catch (err) { logger?.warn?.(`winch: layer cleanup failed: ${err?.message ?? err}`); }
         pruneConsumers();
       }, sweepMs)
@@ -329,6 +332,91 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
       }
       return;
     }
+    if (req.method === "POST" && url.pathname === "/hitl/open") {
+      if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
+      const body = await readJson(req, res);
+      if (body === undefined) return;
+      try {
+        const opened = store.hitl.open({
+          kind: body.kind,
+          harness: typeof body.harness === "string" ? body.harness.trim() : body.harness,
+          agentId: typeof body.agentId === "string" ? body.agentId.trim() : body.agentId,
+          externalSessionId: typeof body.externalSessionId === "string" ? body.externalSessionId.trim() : body.externalSessionId,
+          consumerId: typeof body.consumerId === "string" && body.consumerId.trim() ? body.consumerId.trim() : null,
+          itemId: typeof body.itemId === "string" && body.itemId.trim() ? body.itemId.trim() : null,
+          attemptId: typeof body.attemptId === "string" && body.attemptId.trim() ? body.attemptId.trim() : null,
+          admissionId: typeof body.admissionId === "string" && body.admissionId.trim() ? body.admissionId.trim() : null,
+          attemptNo: body.attemptNo ?? null,
+          toolUseId: body.toolUseId,
+          toolName: body.toolName,
+          input: body.input ?? {},
+        });
+        if (!opened.ok) {
+          json(res, 200, {
+            ok: true,
+            id: null,
+            immediate: true,
+            decision: denyDecision(opened.message ?? "claim or accept the wake before requesting tools", false),
+          });
+          return;
+        }
+        if (opened.immediate || opened.request.consumed_at != null) {
+          json(res, 200, {
+            ok: true,
+            id: opened.request.id,
+            immediate: true,
+            decision: decisionForRequest(opened.request),
+          });
+          return;
+        }
+        json(res, 200, {
+          ok: true,
+          id: opened.request.id,
+          immediate: false,
+          existing: opened.existing === true,
+          takenOver: opened.takenOver === true,
+        });
+      } catch (err) {
+        json(res, err?.code === "conflict" ? 409 : 400, { ok: false, error: String(err?.message ?? err) });
+      }
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/hitl/wait") {
+      if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
+      const body = await readJson(req, res);
+      if (body === undefined) return;
+      const id = typeof body.id === "string" ? body.id.trim() : "";
+      if (!id) { json(res, 400, { error: "hitl wait requires id" }); return; }
+      const controller = new AbortController();
+      activeHitlWaits.add(controller);
+      const onClose = () => { if (!res.writableEnded) controller.abort(); };
+      res.on("close", onClose);
+      try {
+        const decision = await waitForHitlDecision({ store, id, cfg, logger, signal: controller.signal });
+        if (controller.signal.aborted) {
+          if (!res.writableEnded && !res.destroyed) json(res, 503, { error: "hitl wait aborted" });
+          return;
+        }
+        json(res, 200, { ok: true, decision });
+      } catch (err) {
+        json(res, 500, { error: String(err?.message ?? err) });
+      } finally {
+        activeHitlWaits.delete(controller);
+        res.off("close", onClose);
+      }
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/hitl/cancel") {
+      if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
+      const body = await readJson(req, res);
+      if (body === undefined) return;
+      const id = typeof body.id === "string" ? body.id.trim() : "";
+      if (!id) { json(res, 400, { error: "hitl cancel requires id" }); return; }
+      const note = typeof body.note === "string" && body.note.trim() ? body.note.trim() : null;
+      const row = store.hitl.cancel({ id, note, decidedBy: "system" });
+      json(res, 200, { ok: true, cancelled: Boolean(row), status: row?.status ?? store.hitl.get(id)?.status ?? null });
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/usage") {
       if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
       const body = await readJson(req, res);
@@ -403,6 +491,7 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
             closing = true;
             clearInterval(timer);
             if (sweeper) clearInterval(sweeper);
+            for (const controller of activeHitlWaits) controller.abort();
             server.close(() => { serveLock.release(); res(); });
           }),
       });

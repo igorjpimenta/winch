@@ -212,6 +212,27 @@ test("poll answers validate question keys and offered option labels", (t) => {
   });
 });
 
+test("poll answers accept form keys and custom free-form values when custom is enabled", (t) => {
+  const store = makeStore(t);
+  const c = seedClaimed(store);
+  const input = {
+    questions: [{
+      key: "q0",
+      question: "Which color",
+      header: "Color",
+      options: [{ label: "Red" }, { label: "Blue" }],
+      custom: true,
+    }],
+  };
+  const opened = store.hitl.open({
+    kind: "poll", ...identity(c), toolUseId: "tu-custom",
+    toolName: "question", input,
+  });
+  const answered = store.hitl.answerPoll({ id: opened.request.id, answers: { q0: "Green" } });
+  assert.equal(answered.ok, true);
+  assert.deepEqual(JSON.parse(answered.request.response_json).answers, { q0: "Green" });
+});
+
 test("a resolved poll answer carries over once to an equal poll", (t) => {
   const store = makeStore(t);
   const c = seedClaimed(store);

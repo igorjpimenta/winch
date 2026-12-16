@@ -49,6 +49,7 @@ export function validatePollAnswers(input, answers) {
       byQuestion.set(text, q);
       if (typeof q?.header === "string" && q.header !== "" && !byQuestion.has(q.header)) byQuestion.set(q.header, q);
     }
+    if (typeof q?.key === "string" && q.key !== "" && !byQuestion.has(q.key)) byQuestion.set(q.key, q);
   }
   const out = {};
   for (const [key, raw] of Object.entries(answers)) {
@@ -65,7 +66,7 @@ export function validatePollAnswers(input, answers) {
       err.code = "bad_answers";
       throw err;
     }
-    if (options.length > 0) {
+    if (options.length > 0 && q?.custom !== true) {
       for (const v of values) {
         if (!options.includes(v)) {
           const err = new Error(`answer ${JSON.stringify(v)} for ${JSON.stringify(key)} is not an offered option`);
