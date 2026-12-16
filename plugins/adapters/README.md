@@ -12,7 +12,7 @@ See [Plugins](../README.md) for the two-class overview and
 | adapter | package | package README |
 |---|---|---|
 | `openclaw` | `@igorjpimenta/winch-openclaw` | [OpenClaw adapter](openclaw/winch/README.md) |
-| `opencode` | `@igorjpimenta/winch-opencode` | — |
+| `opencode` | `@igorjpimenta/winch-opencode` | [OpenCode adapter](opencode/winch/README.md) |
 
 ## Identity contract
 

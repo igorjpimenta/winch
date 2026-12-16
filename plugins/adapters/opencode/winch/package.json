@@ -21,7 +21,8 @@
     "hooks.js",
     "identity.js",
     "dispatch.js",
-    "usage.js"
+    "usage.js",
+    "README.md"
   ],
   "main": "index.js"
 }
