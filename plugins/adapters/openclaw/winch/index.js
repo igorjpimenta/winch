@@ -103,7 +103,7 @@ export default definePluginEntry({
     // both paths share it (plus `started`) so the pump/recover race sees one
     // live child per admission.
     const started = inFlight;
-    const wake = buildWake({ cfg, logger: api.logger });
+    const wake = buildWake({ cfg, harness, logger: api.logger });
     let gatedWake = wake;
     if (cfg.dispatchEnabled !== false && typeof api.registerHttpRoute === "function") {
       const bearer = process.env.WINCH_WEBHOOK_BEARER;

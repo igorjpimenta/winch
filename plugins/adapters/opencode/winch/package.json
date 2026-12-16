@@ -21,6 +21,7 @@
     "hooks.js",
     "identity.js",
     "dispatch.js",
+    "resume.js",
     "usage.js",
     "README.md"
   ],

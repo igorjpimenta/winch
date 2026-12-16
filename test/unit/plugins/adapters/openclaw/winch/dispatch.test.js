@@ -16,7 +16,15 @@ test("recoverOnce wakes resume and start rows once", async () => {
       return;
     }
     res.end(JSON.stringify({
-      resume: [{ task: { id: "TASK-1", assignee_agent: "worker" }, attemptId: "a1" }],
+      resume: [{
+        task: { id: "TASK-1", assignee_agent: "worker" },
+        attemptId: "a1",
+        attemptNo: 1,
+        sessionId: "WS-1",
+        externalSessionId: "agent:worker:winch:native-1",
+        sessionKey: "openclaw:worker:agent:worker:winch:native-1",
+        leaseEpoch: 3,
+      }],
       start: [{ admissionId: "ADM-1", itemId: "TASK-2", agent: "worker", kind: "task", attemptNo: 1, capabilities: ["workspace"] }],
     }));
   });
@@ -30,6 +38,10 @@ test("recoverOnce wakes resume and start rows once", async () => {
     assert.equal(calls.length, 2);
     assert.equal(calls[0].kind, "resume");
     assert.equal(calls[0].attemptId, "a1");
+    assert.equal(calls[0].sessionId, "WS-1");
+    assert.equal(calls[0].externalSessionId, "agent:worker:winch:native-1");
+    assert.equal(calls[0].recoveredSessionKey, "openclaw:worker:agent:worker:winch:native-1");
+    assert.equal(calls[0].leaseEpoch, 3);
     assert.match(calls[0].message, /Do not call backlog_claim/);
     assert.equal(calls[0].cwd, null, "a resume without the capability stays where it was");
     assert.equal(calls[1].admissionId, "ADM-1");

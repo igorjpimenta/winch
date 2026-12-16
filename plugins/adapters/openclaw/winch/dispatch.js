@@ -236,6 +236,11 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
           kind: "resume",
           itemId: row.task.id,
           attemptId: row.attemptId,
+          attemptNo: row.attemptNo ?? null,
+          sessionId: row.sessionId ?? null,
+          externalSessionId: row.externalSessionId ?? null,
+          recoveredSessionKey: row.sessionKey ?? null,
+          leaseEpoch: row.leaseEpoch ?? 0,
           cwd,
         });
       })

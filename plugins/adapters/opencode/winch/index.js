@@ -2,6 +2,7 @@ import { createWinchHooks } from "./hooks.js";
 import { stampWinchEvent } from "./identity.js";
 import { startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
 import { carriesItemId, infoFromStepEnded, isFinalAssistant, remember, reportAssistantUsage } from "./usage.js";
+import { buildWakeArgs, buildWakeEnv, isInvalidSessionSignal, rebindWakeAlias } from "./resume.js";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os, { hostname } from "node:os";
@@ -39,17 +40,17 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
 
   const recordPath = (ownerPid, childPid) => path.join(stateDir, `wake-${ownerPid}-${childPid}.json`);
 
-  const spawnWake = ({ agent, message, cwd = null }) =>
+  const spawnWake = ({ agent, message, sessionId = null, frame = {}, cwd = null }) =>
     new Promise((resolve, reject) => {
       const bin = process.env.OPENCODE_BIN || "opencode";
-      const child = spawn(bin, ["run", "--agent", agent, message], {
+      const child = spawn(bin, buildWakeArgs({ agent, message, sessionId }), {
         detached: true,
-        stdio: ["ignore", "ignore", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
         ...(cwd ? { cwd } : {}),
         // A wake child loads the same config and would start its own dispatch
         // listener, registering as another executor; then every wake fans out
         // into more waking agents. Keep dispatch to the root instance only.
-        env: { ...process.env, WINCH_DISPATCH_ENABLED: "0" },
+        env: buildWakeEnv({ frame: { ...frame, agent } }),
       });
       const file = child.pid ? recordPath(process.pid, child.pid) : null;
       if (file) {
@@ -61,12 +62,14 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
         }
       }
       const forget = () => { try { if (file) unlinkSync(file); } catch {} };
+      let stdout = "";
       let stderr = "";
-      child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
+      child.stdout?.on("data", (d) => { stdout = (stdout + d.toString()).slice(-4000); });
+      child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-4000); });
       child.on("error", (err) => { forget(); reject(err); });
       child.on("exit", (code) => {
         forget();
-        code === 0 ? resolve() : reject(new Error(`exit ${code}${stderr ? `: ${stderr.trim().split("\n").slice(-2).join(" | ")}` : ""}`));
+        resolve({ code: code ?? 1, stdout, stderr });
       });
       // Unref: an agent run must not hold its caller's event loop open, or a
       // daemon could not shut down while a wake is in flight. A caller that
@@ -95,13 +98,32 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
     }).catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
   };
 
-  const wake = ({ agent, message, key = null, admissionId = null, itemId = null, attemptId = null, cwd = null }) => {
+  const wake = (frame = {}) => {
+    const { agent, message, key = null, admissionId = null, itemId = null, attemptId = null, cwd = null } = frame;
     if (key && inflight.has(key)) return Promise.resolve({ deduped: true });
     if (key) inflight.add(key);
-    return spawnWake({ agent, message, cwd }).finally(() => {
-      if (key) inflight.delete(key);
-      settle({ admissionId, itemId, attemptId });
-    });
+    const run = (async () => {
+      try {
+        const resumeId = frame.kind === "resume" && frame.externalSessionId
+          ? frame.externalSessionId
+          : null;
+        let outcome = await spawnWake({ agent, message, sessionId: resumeId, frame, cwd });
+        let fellBack = false;
+        if (resumeId && isInvalidSessionSignal(outcome.stderr, outcome.stdout)) {
+          fellBack = true;
+          logger?.warn?.(`winch: resume ${itemId ?? ""} cannot load ${resumeId}; starting a fresh session`);
+          outcome = await spawnWake({ agent, message, sessionId: null, frame, cwd });
+        }
+        if (outcome.code !== 0) {
+          throw new Error(`exit ${outcome.code}${outcome.stderr ? `: ${outcome.stderr.trim().split("\n").slice(-2).join(" | ")}` : ""}`);
+        }
+        return { code: outcome.code, fellBack };
+      } finally {
+        if (key) inflight.delete(key);
+        settle({ admissionId, itemId, attemptId });
+      }
+    })();
+    return run;
   };
 
   // Kill wake children whose spawning owner is no longer alive. Called at
@@ -190,18 +212,26 @@ export default {
     const agents = new Map();
     const reported = new Set();
     const engaged = new Set();
+    const rebound = new Set();
     let dispatch = null;
     const ensureDispatch = () => {
       if (dispatch) return;
       if (cfg.dispatchEnabled === false || process.env.WINCH_DISPATCH_ENABLED === "0") return;
       dispatch = start({ cfg, harness, logger: console });
     };
-    await ctx.session.hook("context", (event) => {
+    const rebind = ({ sessionID, agent }) => (process.env.WINCH_WAKE_SESSION_ID
+      ? rebindWakeAlias({ sessionID, agent, harness, logger: console, seen: rebound })
+      : null);
+    await ctx.session.hook("context", async (event) => {
       if (event?.sessionID && event.agent) agents.set(event.sessionID, event.agent);
+      const pending = rebind({ sessionID: event?.sessionID, agent: event?.agent ?? process.env.WINCH_AGENT ?? null });
+      if (pending) await pending;
       ensureDispatch();
     });
-    await ctx.tool.hook("execute.before", (event) => {
+    await ctx.tool.hook("execute.before", async (event) => {
       const agent = agents.get(event.sessionID) ?? process.env.WINCH_AGENT ?? null;
+      const pending = rebind({ sessionID: event.sessionID, agent });
+      if (pending) await pending;
       // Unconditional: unknown agent blanks the slot, the server refuses
       // rather than trusting whatever the model wrote there.
       if (stampWinchEvent(event, agent, consumerId, executorId) && carriesItemId(event.input)) remember(engaged, event.sessionID);
@@ -241,7 +271,11 @@ export default {
     const harness = process.env.WINCH_HARNESS ?? "opencode";
     const consumerId = consumerIdFor(harness);
     const executorId = process.env.WINCH_EXECUTOR_ID ?? null;
-    const hooks = createWinchHooks({ consumerId, instanceId: executorId, harness, logger: console });
+    const rebound = new Set();
+    const rebind = ({ sessionID, agent }) => (process.env.WINCH_WAKE_SESSION_ID
+      ? rebindWakeAlias({ sessionID, agent, harness, logger: console, seen: rebound })
+      : null);
+    const hooks = createWinchHooks({ consumerId, instanceId: executorId, harness, logger: console, rebind });
     let dispatch = null;
     const ensureDispatch = () => {
       if (dispatch) return;
