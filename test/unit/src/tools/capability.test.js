@@ -271,7 +271,9 @@ test("gate order: class, toggle, ownership, then args", async () => {
 test("workspace provision repairs a missing directory and is a no-op when present", async () => {
   h.store.capability.set("workspace", { enabled: false });
   const { story } = h.seedReadyTask();
-  const task = h.store.task.create({ storyId: story.id, title: "missing-dir" });
+  const task = h.store.task.create({
+    storyId: story.id, title: "missing-dir", status: "ready", assigned: "atlas", assigneeHarness: "test",
+  });
   h.store.capability.set("workspace", { enabled: true });
   assert.equal(h.store.workspace.get(task.id), null);
 

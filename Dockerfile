@@ -16,8 +16,8 @@ RUN npm ci --omit=dev
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
-RUN groupadd -r winch && useradd -r -g winch -d /home/winch winch \
- && mkdir -p /data /home/winch && chown winch:winch /data /home/winch
+RUN groupadd -r winch && useradd -r -g winch winch \
+ && mkdir -p /data && chown winch:winch /data
 COPY --from=deps /app/node_modules ./node_modules
 COPY bin/ ./bin/
 COPY src/ ./src/
@@ -25,7 +25,6 @@ COPY .migrations/ ./.migrations/
 COPY drizzle.config.js package.json docker-entrypoint.sh ./
 RUN chmod +x docker-entrypoint.sh
 ENV NODE_ENV=production \
-    HOME=/home/winch \
     PORT=38292 \
     WINCH_DB=/data/store.sqlite \
     WINCH_MCP_HTTP_PORT=38292
