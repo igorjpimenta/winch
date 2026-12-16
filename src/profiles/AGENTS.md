@@ -21,7 +21,13 @@ tokens that select one profile. The user-facing contract is
 | `src/store/mcp-tokens.js` | hashed token store (`mcp_tokens`) |
 | `src/mcp/http.js` | bearer auth, per-request profile token resolution, HTTP 403 denials |
 | `src/tools/capability.js` | capability verb dispatch and ownership gates |
-| `test/unit/src/profiles/index.test.js` | compile, inheritance, lifecycle and watcher |
+| `test/unit/src/profiles/index.test.js` | facade exports |
+| `test/unit/src/profiles/common.test.js` | paths, errors, value guards |
+| `test/unit/src/profiles/yaml.test.js` | strict parsing and line diagnostics |
+| `test/unit/src/profiles/constraints.test.js` | constraint validation and deny warnings |
+| `test/unit/src/profiles/tools.test.js` | tool/verb compilation and wildcards |
+| `test/unit/src/profiles/compile.test.js` | root shape, inheritance and snapshots |
+| `test/unit/src/profiles/lifecycle.test.js` | last-good fallback, rejected copies, watcher |
 | `test/unit/src/profiles/access.test.js` | visibility, constraint reasons, ownership bypass |
 | `test/unit/src/store/mcp-tokens.test.js` | token hashing, resolve and revocation |
 | `test/unit/src/mcp/http.test.js` | startup, auth, filtering, denials and reload |
