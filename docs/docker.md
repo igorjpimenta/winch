@@ -15,19 +15,24 @@ up the volume like any stateful file.
 
 ### Capability profiles and tokens
 
-Profiles live at `~/.winch/profiles.yaml` (in the image the `winch` user's
-home is `/home/winch`). Without that file the server starts unrestricted for
-`WINCH_BEARER` requests and logs a warning; mount a writable directory so
-winch can refresh `profiles.yaml.last-good`, append deny-wins warning comments,
-and rename invalid files to timestamped `.rejected` copies:
+Profiles live at `~/.winch/profiles.yaml`; in the image the `winch` user's
+home is `/home/winch`, so the container reads
+`/home/winch/.winch/profiles.yaml`. Create a writable host directory for it —
+`winch-profiles/` in the commands below — and mount that at
+`/home/winch/.winch` so winch can refresh `profiles.yaml.last-good`, append
+deny-wins warning comments, and rename invalid files to timestamped `.rejected`
+copies:
 
     mkdir -p winch-profiles
-    cp profiles.yaml winch-profiles/profiles.yaml
+    cp /path/to/your/profiles.yaml winch-profiles/profiles.yaml
     docker run -d --name winch --restart unless-stopped \
       -e WINCH_BEARER="$(openssl rand -base64 32)" \
       -v winch-data:/data \
       -v "$PWD/winch-profiles:/home/winch/.winch" \
       -p 38292:38292 winch
+
+Without that file the server starts unrestricted for `WINCH_BEARER` requests
+and logs a warning.
 
 Once profiles load, each request must send `Authorization: Bearer
 <WINCH_BEARER>` plus exactly one `X-Winch-Profile-Token`. Mint tokens against the
