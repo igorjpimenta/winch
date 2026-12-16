@@ -88,7 +88,7 @@ async function runVerb({ store, name, verb, itemId, args, toolClass, identity, t
     return err(declaredVerbError(name, verb), "rejected", { capability: name, verb });
   }
   const actualClass = verbMeta.class;
-  const admitted = actualClass === toolClass || (toolClass === "admin" && verb === "bind");
+  const admitted = actualClass === toolClass;
   if (!admitted) {
     return err(
       `${name}: ${verb} is a ${actualClass} verb — call ${CLASS_TOOL[actualClass] ?? "the matching capability tool"}`,
