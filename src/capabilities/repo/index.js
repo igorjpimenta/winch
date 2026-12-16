@@ -164,6 +164,7 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
 
   return {
     get, getRepo, adoptable,
+    taskIds: scope.taskIds,
     bind: bind.bind, bindScope: bind.bindScope,
     ensure, provision,
     read: reads.read, list: reads.list,

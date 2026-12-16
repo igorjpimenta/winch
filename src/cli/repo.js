@@ -13,7 +13,9 @@ export async function runRepo({ rest, openStore }) {
     if (action === "add" && !values.remote) fail("usage: winch repo remote add --remote URL");
     const store = openStore();
     try {
-      const out = action === "add" ? store.repo.remoteAdd({ remote: values.remote }) : store.repo.remoteList();
+      const out = action === "add"
+        ? store.repo.actions.remote_add({ store, args: { remote: values.remote } })
+        : store.repo.remoteList();
       console.log(JSON.stringify(out, null, 2));
     } catch (e) {
       store.close();
@@ -48,7 +50,10 @@ export async function runRepo({ rest, openStore }) {
     if (!Number.isInteger(olderThanMs) || olderThanMs < 0) fail("winch: --older-than-ms must be a non-negative integer");
     const store = openStore();
     try {
-      const out = store.repo.prune({ olderThanMs, dryRun: Boolean(values["dry-run"]), force: Boolean(values.force) });
+      const out = store.repo.actions.prune({
+        store,
+        args: { olderThanMs, dryRun: Boolean(values["dry-run"]), force: Boolean(values.force) },
+      });
       console.log(JSON.stringify(out, null, 2));
     } catch (e) {
       store.close();
@@ -69,21 +74,71 @@ export async function runRepo({ rest, openStore }) {
 
   const store = openStore();
   try {
+    const actions = store.repo.actions;
     if (sub === "bind") {
-      const out = values.item
-        ? store.repo.bind({ itemId: values.item, remote: values.remote, base: values.base, branch: values.branch, force: Boolean(values.force) })
-        : store.repo.bindScope({ ...scope, remote: values.remote, base: values.base, branch: values.branch, force: Boolean(values.force) });
+      const bound = store.repo.taskIds(scope).map((itemId) => actions.bind({
+        store,
+        itemId,
+        args: {
+          remote: values.remote,
+          base: values.base,
+          branch: values.branch,
+          force: Boolean(values.force),
+        },
+        cli: true,
+      }));
+      const out = values.item ? bound[0] : { bound, count: bound.length };
       console.log(JSON.stringify(out, null, 2));
     } else if (sub === "show") {
       console.log(JSON.stringify(store.capability.read("repo", values.item), null, 2));
     } else if (sub === "list") {
-      console.log(JSON.stringify(store.repo.list({ ...scope, remote: values.remote }), null, 2));
+      const out = actions.list({
+        store,
+        itemId: null,
+        args: {
+          itemId: values.item,
+          storyId: values.story,
+          epicId: values.epic,
+          remote: values.remote,
+        },
+      });
+      console.log(JSON.stringify(out, null, 2));
     } else if (sub === "check") {
-      const out = store.repo.checkScope({ ...scope, timeoutMs });
+      const results = store.repo.taskIds(scope).map((itemId) => actions.check({
+        store,
+        itemId,
+        args: { timeoutMs },
+      }));
+      const out = { results, count: results.length, failed: results.filter((r) => !r.ok).length };
       console.log(JSON.stringify(out, null, 2));
       if (out.failed > 0) process.exitCode = 1;
     } else {
-      const out = await store.repo.checkoutScope({ ...scope, force: Boolean(values.force), timeoutMs });
+      const results = [];
+      for (const itemId of store.repo.taskIds(scope)) {
+        try {
+          const row = await actions.checkout({
+            store,
+            itemId,
+            args: { force: Boolean(values.force), timeoutMs },
+          });
+          results.push({
+            item_id: itemId,
+            ok: row?.state === "ready",
+            state: row?.state ?? null,
+            path: row?.path ?? null,
+            error: row?.error ?? null,
+          });
+        } catch (e) {
+          results.push({
+            item_id: itemId,
+            ok: false,
+            state: null,
+            path: store.repo.get(itemId)?.path ?? null,
+            error: String(e?.message ?? e),
+          });
+        }
+      }
+      const out = { results, count: results.length, failed: results.filter((r) => !r.ok).length };
       console.log(JSON.stringify(out, null, 2));
       if (out.failed > 0) process.exitCode = 1;
     }
