@@ -1,6 +1,6 @@
 # @igorjpimenta/winch-opencode
 
-OpenCode companion for [winch](https://github.com/igorjpimenta/winch). Four jobs:
+OpenCode companion for [winch](https://github.com/igorjpimenta/winch). Five jobs:
 
 1. **Identity** — stamps `winch_agent` / `winch_session` (plus consumer and
    instance) onto every winch tool call, overwriting unconditionally so
@@ -16,6 +16,10 @@ OpenCode companion for [winch](https://github.com/igorjpimenta/winch). Four jobs
 4. **Usage reporting** — reports per-turn LLM usage to winch's `POST /usage`
    under the session's `harness:agent:session` key so cost lands on the bound
    item.
+5. **CLI tool tracking** — `execute.before` / legacy `tool.execute.before`
+   detects `gh` invocations in shell tool args and reports them fire-and-forget
+   to winch's `POST /tool-use` under the same `harness:agent:session` key,
+   including unbound sessions.
 
 ## Install
 

@@ -145,6 +145,47 @@ test("register stamps before_tool_call with the configured identity", (t) => {
   assert.equal(before({ toolName: "mcp__winch__backlog_claim", params: {} }, {}), undefined);
 });
 
+test("before_tool_call reports gh shell invocations with identity and auth", async (t) => {
+  setEnv(t, {
+    WINCH_DISPATCH_URL: "http://127.0.0.1:9999",
+    WINCH_DISPATCH_TOKEN: "tok",
+  });
+  const calls = captureFetch(t);
+  const { api, handlers } = makeApi({ pluginConfig: { winchHarness: "custom" } });
+  plugin.register(api);
+  const before = handlers.get("before_tool_call");
+
+  const result = before(
+    {
+      toolName: "bash",
+      params: { command: "git status && gh pr view 42" },
+      toolCallId: "call_1",
+    },
+    { agentId: "scout", sessionKey: "ses_1" },
+  );
+  assert.equal(result, undefined, "non-winch tool stays unstamped");
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://127.0.0.1:9999/tool-use");
+  assert.equal(calls[0].opts.headers.authorization, "Bearer tok");
+  assert.deepEqual(JSON.parse(calls[0].opts.body), {
+    sessionKey: "custom:scout:ses_1",
+    tool: "gh",
+    command: "git status && gh pr view 42",
+    callRef: "call_1",
+  });
+
+  before({ toolName: "bash", params: { command: "git status" } }, { agentId: "scout", sessionKey: "ses_1" });
+  before({ toolName: "bash", params: { command: "gh --version" } }, {});
+  const stamped = before(
+    { toolName: "mcp__winch__backlog_get", params: { id: "TASK-1" } },
+    { agentId: "scout", sessionKey: "ses_1" },
+  );
+  await tick();
+  assert.equal(calls.length, 1, "benign, unattributed or winch calls are not reported");
+  assert.equal(stamped.params._meta.winch.agent, "scout", "winch stamping still works");
+});
+
 test("register falls back to WINCH_* env and harness:hostname defaults", (t) => {
   setEnv(t, {
     WINCH_HARNESS: "harness-env",

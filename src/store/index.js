@@ -41,6 +41,7 @@ import { createDispatchEventApi } from "./dispatch-events.js";
 import { observe } from "../dispatch/core.js";
 import { toEventMessage } from "../dispatch/envelope.js";
 import { createUsageApi } from "./usage.js";
+import { createToolEventApi } from "./tool-events.js";
 import { createCapabilityApi } from "./capabilities.js";
 import { createCapabilityRegistry } from "../capabilities/index.js";
 import { runPluginMigrations } from "../plugins/migrations.js";
@@ -90,6 +91,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   apis.resume = createResumeApi({ core });
   apis.dispatchEvent = createDispatchEventApi({ core });
   apis.usage = createUsageApi({ core });
+  apis.toolUse = createToolEventApi({ core });
 
   const notifyBase = process.env.WINCH_DISPATCH_URL ?? `http://127.0.0.1:${cfg.dispatchPort}`;
   const targetUrl = notifyUrl ?? `${notifyBase.replace(/\/+$/, "")}/dispatch/notify`;
@@ -140,6 +142,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     resume: apis.resume,
     dispatchEvent: apis.dispatchEvent,
     usage: apis.usage,
+    toolUse: apis.toolUse,
     epic: apis.epic,
     story: apis.story,
     task: apis.task,

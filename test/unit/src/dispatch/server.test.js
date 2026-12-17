@@ -571,3 +571,80 @@ test("usage rejects malformed payloads, accepts aliases, and flags duplicate tur
   assert.equal(summary.tokens_out, 5);
   assert.equal(summary.cost_usd, 0.01);
 });
+
+test("POST /tool-use records bound and unbound gh invocations with auth and dedupe", async (t) => {
+  setToken(t, "secret");
+  const { store } = setup(t);
+  const logs = [];
+  const srv = await serve(t, store, { logger: { info: (line) => logs.push(line), warn: () => {} } });
+  const base = baseUrl(srv);
+  const auth = { authorization: "Bearer secret" };
+  const epic = store.epic.create({ title: "E", status: "in_progress" });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const task = store.task.create({ storyId: story.id, title: "T", status: "backlog" });
+  const sess = store.session.ensure({
+    harness: "test", agentId: "worker", externalSessionId: "s1", itemId: task.id, kind: "claim",
+  });
+
+  let res = await post(base, "/tool-use", { sessionKey: sess.session_key, tool: "gh", command: "gh pr view" });
+  assert.equal(res.status, 401);
+  res = await post(base, "/tool-use", {}, auth);
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /tool-use requires sessionKey/);
+  res = await post(base, "/tool-use", { sessionKey: sess.session_key }, auth);
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /tool-use requires tool/);
+  res = await post(base, "/tool-use", { sessionKey: sess.session_key, tool: "gh" }, auth);
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /tool-use requires command/);
+  res = await post(base, "/tool-use", { sessionKey: "nope", tool: "gh", command: "gh --version" }, auth);
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /harness:agent:session/);
+
+  const payload = {
+    sessionKey: sess.session_key,
+    tool: " gh ",
+    command: " gh pr create --fill ",
+    callRef: "call_1",
+  };
+  res = await post(base, "/tool-use", payload, auth);
+  assert.equal(res.status, 201);
+  const first = await res.json();
+  assert.equal(first.ok, true);
+  assert.equal(first.itemId, task.id);
+  assert.equal(first.sessionKey, sess.session_key);
+  assert.equal(first.duplicate, false);
+  assert.ok(first.id);
+  assert.equal(logs.at(-1), `winch: tool gh from ${sess.session_key}`);
+
+  res = await post(base, "/tool-use", payload, auth);
+  assert.equal(res.status, 201);
+  const second = await res.json();
+  assert.equal(second.duplicate, true);
+  assert.equal(second.id, null);
+  const rows = store.toolUse.list({ itemId: task.id });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].harness, "test");
+  assert.equal(rows[0].agentId, "worker");
+  assert.equal(rows[0].externalSessionId, "s1");
+  assert.equal(rows[0].sessionId, sess.id);
+  assert.equal(rows[0].tool, "gh");
+  assert.equal(rows[0].command, "gh pr create --fill");
+  assert.equal(rows[0].callRef, "call_1");
+
+  res = await post(base, "/tool-use", {
+    sessionKey: "opencode:build:ses_unbound",
+    tool: "gh",
+    command: "gh --version",
+  }, auth);
+  assert.equal(res.status, 201);
+  const unbound = await res.json();
+  assert.equal(unbound.itemId, null);
+  const unboundRows = store.toolUse.list({ tool: "gh", harness: "opencode" });
+  assert.equal(unboundRows.length, 1);
+  assert.equal(unboundRows[0].agentId, "build");
+  assert.equal(unboundRows[0].externalSessionId, "ses_unbound");
+  assert.equal(unboundRows[0].itemId, null);
+  assert.equal(unboundRows[0].sessionId, null);
+  assert.equal(logs.at(-1), "winch: tool gh from opencode:build:ses_unbound");
+});

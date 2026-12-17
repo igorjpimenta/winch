@@ -2,6 +2,7 @@ import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { buildWinchMeta } from "./meta.js";
 import { createWakeGuard, postSettle, registerReceiver, startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
 import { accumulateUsage, carriesItemId, llmOutputUsage, remember, reportReplyUsage } from "./usage.js";
+import { reportGhInvocation } from "./tool-use.js";
 import { buildWake } from "./wake.js";
 import { hostname } from "node:os";
 
@@ -66,6 +67,15 @@ export default definePluginEntry({
       api.on("before_tool_call", (event, ctx) => {
         const stamp = buildWinchMeta(event, ctx, harness, consumerId, executorId);
         if (stamp && carriesItemId(stamp.params)) remember(engaged, stamp.params._meta.winch.session);
+        reportGhInvocation({
+          toolName: event?.toolName ?? ctx?.toolName,
+          args: event?.params,
+          harness,
+          agent: ctx?.agentId ?? event?.agentId ?? null,
+          session: ctx?.sessionKey ?? ctx?.sessionId ?? ctx?.runId ?? event?.sessionId ?? event?.runId ?? null,
+          callRef: event?.toolCallId ?? event?.callId ?? event?.id ?? ctx?.toolCallId ?? ctx?.callId ?? null,
+          logger: api.logger,
+        });
         return stamp;
       });
       api.on("llm_output", (event, ctx) => {

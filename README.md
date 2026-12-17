@@ -453,8 +453,8 @@ Schema lives in `src/store/schema.js` as Drizzle tables. The schema is one recur
 `items` tree (`kind` = epic/story/task, `parent_id` for nesting), with
 `item_state`, `item_tags`, `item_edges`, `attempts`, `work_sessions`,
 `artifacts`, `item_events`, `admission_queue`, `admission_attempts`,
-`dispatch_events`, `webhook_deliveries`, `webhook_delivery_attempts` and
-`webhooks`. Item ids are opaque; `kind`
+`dispatch_events`, `usage_events`, `tool_events`, `webhook_deliveries`,
+`webhook_delivery_attempts` and `webhooks`. Item ids are opaque; `kind`
 is the discriminator, never an id prefix. `npm run db:generate`
 turns schema changes into SQL in `.migrations/`; `src/store/db.js` applies pending
 migrations on open, and `npm run db:migrate` does the same explicitly for a

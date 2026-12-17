@@ -1,6 +1,6 @@
 # @igorjpimenta/winch-openclaw
 
-OpenClaw companion for [winch](https://github.com/igorjpimenta/winch). Four jobs:
+OpenClaw companion for [winch](https://github.com/igorjpimenta/winch). Five jobs:
 
 1. **Identity** — `before_tool_call` stamps `_meta.winch {harness, agent, session}`
    onto every winch MCP tool call, overwriting unconditionally so model-supplied
@@ -30,6 +30,10 @@ OpenClaw companion for [winch](https://github.com/igorjpimenta/winch). Four jobs
    allowConversationAccess=true` in openclaw.json: the host blocks those hook
    names for non-bundled plugins without it, and a blocked registration is
    logged as a warning but the gateway keeps running without usage reporting.
+5. **CLI tool tracking** — `before_tool_call` inspects every tool call for
+   shell invocations of `gh` and reports them fire-and-forget to winch's
+   `POST /tool-use` under the same `harness:agent:session` key, including
+   unbound sessions. The report never changes the tool params or return value.
 
 ## Install
 

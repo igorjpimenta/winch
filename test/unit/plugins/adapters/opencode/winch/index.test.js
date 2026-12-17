@@ -192,6 +192,62 @@ test("current setup reports usage from session.step.ended, not message.updated",
   }
 });
 
+test("current setup reports gh shell invocations from execute.before", async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => { calls.push({ url, opts }); return { ok: true }; };
+  try {
+    await withEnv(
+      {
+        WINCH_AGENT: undefined,
+        WINCH_DISPATCH_URL: "http://127.0.0.1:9999",
+        WINCH_DISPATCH_TOKEN: "tok",
+        WINCH_DISPATCH_ENABLED: "0",
+      },
+      async () => {
+        const mod = await import("../../../../../../plugins/adapters/opencode/winch/index.js");
+        let contextHook = null;
+        let toolHook = null;
+        const ctx = {
+          options: {},
+          session: {
+            hook: async (name, cb) => { if (name === "context") contextHook = cb; },
+          },
+          tool: {
+            hook: async (name, cb) => { if (name === "execute.before") toolHook = cb; },
+          },
+          event: {
+            subscribe: async function* () {},
+          },
+        };
+        const dispose = await mod.default.setup(ctx);
+        await contextHook({ sessionID: "ses_gh", agent: "build" });
+        const event = {
+          tool: "bash",
+          sessionID: "ses_gh",
+          callID: "call_2",
+          input: { command: "gh pr create --fill" },
+        };
+        await toolHook(event);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].url, "http://127.0.0.1:9999/tool-use");
+        assert.equal(calls[0].opts.headers.authorization, "Bearer tok");
+        assert.deepEqual(JSON.parse(calls[0].opts.body), {
+          sessionKey: "opencode:build:ses_gh",
+          tool: "gh",
+          command: "gh pr create --fill",
+          callRef: "call_2",
+        });
+        assert.equal(event.input.command, "gh pr create --fill", "bash input stays untouched");
+        dispose?.();
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 function fakeBin(dir, body) {
   const file = path.join(dir, "fake-opencode.mjs");
   writeFileSync(file, `#!${process.execPath}\n${body}`);
