@@ -76,3 +76,42 @@ test("unknown and missing ids are refused, and no id at all is a rejection", asy
   assert.equal((await h.call("backlog_get", { id: "TASK-nope" })).details.reason, "not_found");
   assert.equal((await h.call("backlog_get", {})).details.reason, "rejected");
 });
+
+test("approval tasks and direct epic tasks are readable without story blockers", async () => {
+  const epic = h.store.epic.create({ title: "E-approval", status: "in_progress" });
+  const target = h.store.task.create({
+    parentId: epic.id, title: "direct", status: "ready",
+    executionKind: "manual", assigned: "atlas", assigneeHarness: "test",
+  });
+  const approval = h.store.approval.createPending({
+    toolName: "backlog_update",
+    args: { taskId: target.id, comment: "gated" },
+    origin: { harness: "test", agent: "atlas", session: "s1" },
+    targetItemId: target.id,
+    serverId: "SRV-1",
+  });
+  const epicBody = JSON.parse((await h.call("backlog_get", { id: epic.id })).content[0].text);
+  assert.ok(epicBody.tasks.some((t) => t.id === target.id));
+
+  const approvalRes = await h.call("backlog_get", { id: approval.hitlItemId });
+  assert.equal(approvalRes.details.level, "task");
+  const approvalBody = JSON.parse(approvalRes.content[0].text);
+  assert.equal(approvalBody.task.execution_kind, "approval");
+  assert.equal(approvalBody.approval.id, approval.id);
+  assert.deepEqual(approvalBody.approval.origin, { harness: "test", agent: "atlas", session: "s1" });
+  assert.equal(approvalBody.approval.targetItemId, target.id);
+  assert.ok(!approvalBody.readiness.blockers.includes("story missing"));
+  assert.equal(approvalBody.story, null);
+
+  const rootApproval = h.store.approval.createPending({
+    toolName: "backlog_plan",
+    args: { epic: { title: "new" } },
+    origin: { harness: "test", agent: "atlas", session: "s1" },
+    targetItemId: null,
+    serverId: "SRV-1",
+  });
+  const rootBody = JSON.parse((await h.call("backlog_get", { id: rootApproval.hitlItemId })).content[0].text);
+  assert.equal(rootBody.task.parent_id, null);
+  assert.equal(rootBody.approval.id, rootApproval.id);
+  assert.ok(!rootBody.readiness.blockers.includes("story missing"));
+});

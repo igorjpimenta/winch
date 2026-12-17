@@ -15,6 +15,7 @@ This file is the build procedure and the invariants behind it.
 | `src/capabilities/<name>/cli.js` | the capability's own `winch capability <name>` namespace, when it has one |
 | `src/capabilities/<name>/README.md` | the page, in the nine sections below |
 | `src/capabilities/index.js` | `CAPABILITIES`, the registry, the generic reads |
+| `src/capabilities/README.md` | the shared capability contract |
 | `src/store/capabilities.js` | toggles, settings, `provision` |
 | `src/store/items.js` | the creation hook, inside the item's transaction |
 | `src/store/schema.js` | the layer table, plus any shared table the capability keeps |

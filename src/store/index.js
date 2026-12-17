@@ -43,6 +43,9 @@ import { toEventMessage } from "../dispatch/envelope.js";
 import { createUsageApi } from "./usage.js";
 import { createToolEventApi } from "./tool-events.js";
 import { createCapabilityApi } from "./capabilities.js";
+import { createMcpTokenApi } from "./mcp-tokens.js";
+import { createApprovalApi } from "./approvals.js";
+import { createRuntimeEndpointApi } from "./runtime-endpoints.js";
 import { createCapabilityRegistry } from "../capabilities/index.js";
 import { runPluginMigrations } from "../plugins/migrations.js";
 
@@ -91,7 +94,10 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   apis.resume = createResumeApi({ core });
   apis.dispatchEvent = createDispatchEventApi({ core });
   apis.usage = createUsageApi({ core });
+  apis.mcpToken = createMcpTokenApi({ core });
   apis.toolUse = createToolEventApi({ core });
+  apis.approval = createApprovalApi({ core });
+  apis.runtimeEndpoint = createRuntimeEndpointApi({ core });
 
   const notifyBase = process.env.WINCH_DISPATCH_URL ?? `http://127.0.0.1:${cfg.dispatchPort}`;
   const targetUrl = notifyUrl ?? `${notifyBase.replace(/\/+$/, "")}/dispatch/notify`;
@@ -147,6 +153,9 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     story: apis.story,
     task: apis.task,
     capability: apis.capability,
+    mcpToken: apis.mcpToken,
+    approval: apis.approval,
+    runtimeEndpoint: apis.runtimeEndpoint,
     workspace: apis.workspace,
     repo: apis.repo,
     dep: apis.dep,

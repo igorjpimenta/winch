@@ -9,6 +9,7 @@ import { assertCleanTriple } from "../identity/index.js";
 import { resolveRequestConfig } from "../config.js";
 import { TOOL_DEFS } from "./definitions.js";
 import { err } from "./shared.js";
+import { authorizeToolCall } from "../profiles/access.js";
 import { createCapabilityTools } from "./capability.js";
 import { createClaimTools } from "./claim.js";
 import { createAcceptWakeTools } from "./accept-wake.js";
@@ -34,8 +35,18 @@ export function createToolHandlers(store, logger) {
     ...createReportTools({ store, logger }),
   };
 
-  async function handle(name, args, identity, meta = null) {
+  async function handle(name, args, identity, meta = null, access = null) {
     assertCleanTriple(identity, `caller identity for ${name}`);
+    const fn = handlers[name];
+    if (!fn) return err(`unknown tool: ${name}`, "unknown_tool");
+    const verdict = authorizeToolCall(access, name, args);
+    if (!verdict.ok) {
+      return err(verdict.message, "forbidden", {
+        reason: verdict.reason,
+        ...(verdict.arg ? { arg: verdict.arg } : {}),
+        ...(verdict.extra ?? {}),
+      });
+    }
     const cfg = resolveRequestConfig(baseConfig, meta);
     // Implicit session bind: an item-touching call binds the session to that
     // item, so a later POST /usage attributes to the last-touched item.
@@ -51,9 +62,7 @@ export function createToolHandlers(store, logger) {
     } catch (e) {
       logger?.warn?.(`winch: session bind failed: ${e?.message}`);
     }
-    const fn = handlers[name];
-    if (!fn) return err(`unknown tool: ${name}`, "unknown_tool");
-    return fn(args, identity, cfg);
+    return fn(args, identity, cfg, access);
   }
 
   return { TOOL_DEFS, handle };

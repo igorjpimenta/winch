@@ -8,6 +8,7 @@ import {
   newAdmissionId,
   newWorkspaceId,
   newCheckoutId,
+  newMcpTokenId,
 } from "../../../../src/store/ids.js";
 
 const generators = [
@@ -18,6 +19,7 @@ const generators = [
   ["ADM-", newAdmissionId],
   ["WS-", newWorkspaceId],
   ["CHK-", newCheckoutId],
+  ["MTK-", newMcpTokenId],
 ];
 
 test("each id generator prefixes an eight-character unambiguous suffix", () => {

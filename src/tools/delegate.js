@@ -4,10 +4,11 @@
 import { addDep } from "../store/deps/policy.js";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "../identity/reserved.js";
 import { clampNote, err, ok } from "./shared.js";
+import { ownershipGate } from "./ownership.js";
 
 export function createDelegateTools({ store, logger }) {
   return {
-    async backlog_delegate(args, identity, cfg) {
+    async backlog_delegate(args, identity, cfg, access) {
       const parentId = args?.taskId;
       if (!parentId) return err("backlog_delegate: taskId is required", "rejected");
       const parent = store.task.get(parentId);
@@ -22,11 +23,12 @@ export function createDelegateTools({ store, logger }) {
       if (!Number.isInteger(visitSeq) || visitSeq < 0) {
         return err("backlog_delegate: visitSeq must be a non-negative integer", "rejected", { taskId: parent.id });
       }
-      if (parent.assignee_agent && parent.assignee_agent !== identity.agent) {
+      const gate = ownershipGate({ access, item: parent, identity, allowUnassigned: true });
+      if (!gate.ok) {
         return err(
-          `${parent.id} is assigned to ${parent.assignee_agent}, not ${identity.agent}; only the accountable can delegate it.`,
+          `${parent.id} is assigned to ${gate.owner}, not ${identity.agent}; only the accountable can delegate it.`,
           "not_assignee",
-          { taskId: parent.id, assigned: parent.assignee_agent }
+          { taskId: parent.id, assigned: gate.owner }
         );
       }
 

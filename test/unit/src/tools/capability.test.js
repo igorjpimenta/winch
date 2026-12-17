@@ -3,6 +3,51 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { makeHarness, ATLAS, WORKER } from "./_harness.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
+import { compileProfilesText } from "../../../../src/profiles/index.js";
+import { resolveAccess } from "../../../../src/profiles/access.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
+import { createCapabilityGrantAdapter } from "../../../../src/tools/capability.js";
+import { CAPABILITY_TOOL_META } from "../../../../src/tools/definitions.js";
+
+const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
+const SNAPSHOT = compileProfilesText(`profiles:
+  worker:
+    tools:
+      backlog_capability_bind:
+        repo:
+          bind: {}
+      backlog_capability_prepare:
+        repo:
+          checkout: {}
+      backlog_get: {}
+  planner:
+    tools:
+      backlog_capability_read:
+        repo: {}
+  constrained:
+    tools:
+      backlog_capability_prepare:
+        repo:
+          checkout:
+            allowValues:
+              force: [false]
+  bind_no_bypass:
+    tools:
+      backlog_capability_bind:
+        repo:
+          bind: {}
+  bypass:
+    bypassOwnership: true
+    tools:
+      backlog_capability_bind:
+        repo:
+          bind: {}
+`, { surface: SURFACE }).snapshot;
+const WORKER_ACCESS = resolveAccess(SNAPSHOT, "worker");
+const PLANNER_ACCESS = resolveAccess(SNAPSHOT, "planner");
+const CONSTRAINED_ACCESS = resolveAccess(SNAPSHOT, "constrained");
+const BIND_NO_BYPASS_ACCESS = resolveAccess(SNAPSHOT, "bind_no_bypass");
+const BYPASS_ACCESS = resolveAccess(SNAPSHOT, "bypass");
 
 let h;
 beforeEach(() => { h = makeHarness("winch-cap-"); });
@@ -214,11 +259,17 @@ test("gate order: class, toggle, ownership, then args", async () => {
   assert.match(off.content[0].text, /repo: capability is off/);
 
   h.store.capability.set("repo", { enabled: true });
-  const notMine = await h.call("backlog_capability_prepare", {
+  const notMine = await h.handle("backlog_capability_prepare", {
     capability: "repo", verb: "checkout", itemId: task.id, args: { bogus: true },
-  }, WORKER);
+  }, WORKER, null, WORKER_ACCESS);
   assert.equal(notMine.details.reason, "not_owned");
   assert.match(notMine.content[0].text, new RegExp(`repo: ${task.id} is not assigned to you`));
+
+  const plannerHidden = await h.handle("backlog_capability_bind", {
+    capability: "repo", verb: "bind", itemId: task.id,
+  }, ATLAS, null, PLANNER_ACCESS);
+  assert.equal(plannerHidden.details.reason, "tool_not_granted");
+  assert.match(plannerHidden.content[0].text, /not granted/);
 });
 
 test("workspace provision repairs a missing directory and is a no-op when present", async () => {
@@ -284,4 +335,70 @@ test("admin prune reports without deleting when dryRun", async () => {
   assert.equal(out.dryRun, true);
   assert.equal(out.pruned.length, 1);
   assert.equal(h.store.repo.remoteList().length, 1, "dry run keeps the repo row");
+});
+
+test("constraint refusal precedes the capability toggle and ownership checks", async () => {
+  const { task } = h.seedReadyTask();
+  h.store.capability.set("repo", { enabled: false });
+  const refused = await h.handle("backlog_capability_prepare", {
+    capability: "repo", verb: "checkout", itemId: task.id, args: { force: true },
+  }, WORKER, null, CONSTRAINED_ACCESS);
+  assert.equal(refused.details.reason, "arg_value_not_allowed");
+  h.store.capability.set("repo", { enabled: true });
+  const stillRefused = await h.handle("backlog_capability_prepare", {
+    capability: "repo", verb: "checkout", itemId: task.id, args: { force: true },
+  }, WORKER, null, CONSTRAINED_ACCESS);
+  assert.equal(stillRefused.details.reason, "arg_value_not_allowed", "denial happens before ownership");
+});
+
+test("ownership bypass only applies when the profile sets bypassOwnership", async () => {
+  const { task } = h.seedReadyTask();
+  const remote = h.store.repo.remoteAdd({ remote: `/tmp/winch-bypass-${task.id}` });
+  const args = {
+    capability: "repo", verb: "bind", itemId: task.id, args: { remote: remote.id },
+  };
+  const noBypass = await h.handle("backlog_capability_bind", args, WORKER, null, BIND_NO_BYPASS_ACCESS);
+  assert.equal(noBypass.details.reason, "not_owned");
+  const bypass = await h.handle("backlog_capability_bind", args, WORKER, null, BYPASS_ACCESS);
+  assert.equal(bypass.details.status, "ok");
+  assert.equal(JSON.parse(bypass.content[0].text).state, "bound");
+});
+
+test("capability adapter requires a runtime registry", () => {
+  assert.throws(() => createCapabilityGrantAdapter(), /requires the runtime capability registry/);
+  assert.throws(() => createCapabilityGrantAdapter({ capabilities: null }), /requires the runtime capability registry/);
+});
+
+test("capability adapter maps dispatch tools, classes and runtime extension verbs", () => {
+  const repo = CAPABILITIES.repo;
+  const capabilities = {
+    ...CAPABILITIES,
+    repo: {
+      ...repo,
+      meta: {
+        ...repo.meta,
+        verbs: {
+          ...repo.meta.verbs,
+          github_sync: {
+            class: "prepare",
+            network: true,
+            args: { type: "object", properties: { storyId: { type: "string" } } },
+          },
+        },
+      },
+    },
+  };
+  const adapter = createCapabilityGrantAdapter({ capabilities });
+  assert.deepEqual(adapter.toolNames, Object.keys(CAPABILITY_TOOL_META));
+  const readSpec = adapter.toolSpec("backlog_capability_read");
+  assert.deepEqual(readSpec.selectorPath, ["name"]);
+  assert.equal(readSpec.defaultEnvelopeAction, "read");
+  const bindSpec = adapter.toolSpec("backlog_capability_bind");
+  assert.deepEqual(bindSpec.selectorPath, ["capability"]);
+  assert.equal(bindSpec.defaultEnvelopeAction, null);
+  const repoActions = adapter.entities().find((entity) => entity.name === "repo").actions;
+  const sync = repoActions.find((action) => action.name === "github_sync");
+  assert.equal(sync.class, "prepare");
+  assert.equal(adapter.admitsAction(readSpec, {}, sync), false);
+  assert.equal(adapter.admitsAction(bindSpec, {}, sync), false);
 });

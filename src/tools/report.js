@@ -3,6 +3,7 @@ import { addDep, depsResolved } from "../store/deps/policy.js";
 import { identitySessionKey } from "../identity/index.js";
 import { ok, err, clampNote } from "./shared.js";
 import { attachArtifact, inferArtifactKind } from "../store/artifacts.js";
+import { ownershipGate } from "./ownership.js";
 
 function checkAttemptLease(store, task, args) {
   if (!args?.attemptId) {
@@ -24,12 +25,13 @@ function checkAttemptLease(store, task, args) {
 
 export function createReportTools({ store, logger }) {
   return {
-    async backlog_update(args, identity, cfg) {
+    async backlog_update(args, identity, cfg, access) {
       const agentId = identity.agent;
       const task = store.task.get(args?.taskId);
       if (!task) return err(`backlog_update: not found: ${args?.taskId}`, "not_found");
       if (task.status !== "in_progress") return err(`${task.id} is ${task.status}, not in_progress — claim it with backlog_claim first.`, "not_claimed", { taskId: task.id });
-      if (task.assignee_agent !== agentId) return err(`${task.id} is assigned to ${task.assignee_agent}, not ${agentId}.`, "not_assignee", { taskId: task.id, assigned: task.assignee_agent });
+      const gate = ownershipGate({ access, item: task, identity });
+      if (!gate.ok) return err(`${task.id} is assigned to ${gate.owner}, not ${agentId}.`, "not_assignee", { taskId: task.id, assigned: gate.owner });
       try {
         const stale = checkAttemptLease(store, task, args);
         if (stale) return stale;
@@ -75,13 +77,14 @@ export function createReportTools({ store, logger }) {
       }
     },
 
-    async backlog_done(args, identity, cfg) {
+    async backlog_done(args, identity, cfg, access) {
       const agentId = identity.agent;
       const sessionKey = identitySessionKey(identity);
       const task = store.task.get(args?.taskId);
       if (!task) return err(`backlog_done: not found: ${args?.taskId}`, "not_found");
       if (task.status !== "in_progress") return err(`${task.id} is ${task.status}, not in_progress.`, "not_claimed", { taskId: task.id });
-      if (task.assignee_agent !== agentId) return err(`${task.id} is assigned to ${task.assignee_agent}, not ${agentId}.`, "not_assignee", { taskId: task.id, assigned: task.assignee_agent });
+      const gate = ownershipGate({ access, item: task, identity });
+      if (!gate.ok) return err(`${task.id} is assigned to ${gate.owner}, not ${agentId}.`, "not_assignee", { taskId: task.id, assigned: gate.owner });
       const stale = checkAttemptLease(store, task, args);
       if (stale) return stale;
       try {
@@ -163,11 +166,12 @@ export function createReportTools({ store, logger }) {
       }
     },
 
-    async backlog_block(args, identity, cfg) {
+    async backlog_block(args, identity, cfg, access) {
       const agentId = identity.agent;
       const task = store.task.get(args?.taskId);
       if (!task) return err(`backlog_block: not found: ${args?.taskId}`, "not_found");
-      if (task.assignee_agent && task.assignee_agent !== agentId) return err(`${task.id} is assigned to ${task.assignee_agent}, not ${agentId}.`, "not_assignee", { taskId: task.id });
+      const gate = ownershipGate({ access, item: task, identity, allowUnassigned: true });
+      if (!gate.ok) return err(`${task.id} is assigned to ${gate.owner}, not ${agentId}.`, "not_assignee", { taskId: task.id, assigned: gate.owner });
       if (task.status !== "in_progress" && task.status !== "ready") return err(`${task.id} is ${task.status}; blocking applies to ready/in_progress only.`, "wrong_status", { taskId: task.id });
       const stale = checkAttemptLease(store, task, args);
       if (stale) return stale;

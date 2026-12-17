@@ -1,7 +1,7 @@
 // definitions.test.js — definitions.js: the contract a harness reads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
+import { CAPABILITY_TOOL_META, TOOL_DEFS } from "../../../../src/tools/definitions.js";
 
 const byName = new Map(TOOL_DEFS.map((d) => [d.name, d]));
 
@@ -26,6 +26,15 @@ test("every schema is closed, documented and object-shaped", () => {
       assert.ok(prop.description, `${def.name}.${key} has no description`);
       assert.equal(prop.$ref, undefined, `${def.name}.${key} uses $ref`);
     }
+  }
+});
+
+test("capability dispatch metadata matches the declared tools and their capability args", () => {
+  for (const [name, meta] of Object.entries(CAPABILITY_TOOL_META)) {
+    const def = byName.get(name);
+    assert.ok(def, `${name} is a declared tool`);
+    assert.ok(def.inputSchema.properties[meta.capabilityArg], `${name}.${meta.capabilityArg} exists`);
+    assert.match(def.inputSchema.properties[meta.capabilityArg].type, /string/);
   }
 });
 
