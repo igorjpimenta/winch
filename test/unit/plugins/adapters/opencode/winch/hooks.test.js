@@ -163,7 +163,7 @@ test("message.updated reports usage once for engaged final assistant messages", 
   });
 });
 
-test("accept_wake alone does not arm reporting and usage-less messages do not post", async (t) => {
+test("accept_wake arms reporting and usage-less messages do not post", async (t) => {
   setEnv(t, { WINCH_AGENT: undefined, WINCH_DISPATCH_URL: "http://127.0.0.1:9999" });
   const calls = captureFetch(t);
   const hooks = createWinchHooks({ harness: "opencode" });
@@ -181,7 +181,8 @@ test("accept_wake alone does not arm reporting and usage-less messages do not po
     },
   });
   await tick();
-  assert.equal(calls.length, 0, "accept_wake carries no item id");
+  assert.equal(calls.length, 1, "accept_wake binds the session to the admission item");
+  assert.equal(JSON.parse(calls[0].opts.body).sessionKey, "opencode:planner:ses_p");
 
   await hooks["tool.execute.before"](
     { tool: "winch__backlog_get", sessionID: "ses_q" },
@@ -196,7 +197,7 @@ test("accept_wake alone does not arm reporting and usage-less messages do not po
     },
   });
   await tick();
-  assert.equal(calls.length, 0, "a final message without numbers has nothing to report");
+  assert.equal(calls.length, 1, "a final message without numbers has nothing to report");
 });
 
 test("event reporting resolves the agent from learned, info, then WINCH_AGENT", async (t) => {
@@ -245,4 +246,18 @@ test("event reporting skips a message when no agent resolves and logs fetch fail
   assert.equal(calls.length, 0);
   assert.equal(logs.length, 1);
   assert.match(logs[0], /usage report failed: offline/);
+});
+
+test("legacy tool hook fails closed when winch identity stamping throws", async () => {
+  const warnings = [];
+  const hooks = createWinchHooks({ logger: { warn: (line) => warnings.push(line) } });
+  await assert.rejects(
+    () => hooks["tool.execute.before"](
+      { tool: "winch__backlog_claim", sessionID: "ses_1" },
+      Object.freeze({ args: {} }),
+    ),
+    /identity guard failed; winch tool call refused/,
+  );
+  assert.ok(warnings.some((line) => /identity guard failed/.test(line)));
+  await hooks["tool.execute.before"]({ tool: "read", sessionID: "ses_1" }, Object.freeze({ args: {} }));
 });

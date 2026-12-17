@@ -65,7 +65,7 @@ test("generated columns project the JSON and lease without a second write", (t) 
   assert.equal(attempt.result_summary, "shipped");
   assert.ok(attempt.expires_at > attempt.claimed_at);
   const session = store.session.get(attempt.session_id);
-  assert.equal(session.session_key, "test:a:s1");
+  assert.equal(store.session.current(session.id).external_session_id, "s1");
   store.item.update(epic.id, { state: { wait: { kind: "review" } } });
   const state = store.db.prepare("SELECT wait_kind FROM item_state WHERE item_id=?").get(epic.id);
   assert.equal(state.wait_kind, "review");

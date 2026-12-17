@@ -101,9 +101,9 @@ export function registerReceiver({ api, bearer, wake, started, baseUrl = process
           });
         })
         .catch((err) => {
-          started?.delete(key);
           logger?.warn?.(`winch: wake ${body.itemId} failed: ${err?.message ?? err}`);
-        });
+        })
+        .finally(() => { started?.delete(key); });
       json(res, 202, { ok: true, admissionId: body.admissionId });
     },
   });
@@ -236,13 +236,18 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
           kind: "resume",
           itemId: row.task.id,
           attemptId: row.attemptId,
+          attemptNo: row.attemptNo ?? null,
+          sessionId: row.sessionId ?? null,
+          externalSessionId: row.externalSessionId ?? null,
+          recoveredSessionKey: row.sessionKey ?? null,
+          leaseEpoch: row.leaseEpoch ?? 0,
           cwd,
         });
       })
       .catch((err) => {
-        started.delete(key);
         logger?.warn?.(`winch: resume ${row.task.id} failed: ${err?.message ?? err}`);
-      });
+      })
+      .finally(() => { started.delete(key); });
   }
 
   for (const row of body?.start ?? []) {
@@ -267,9 +272,9 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
         });
       })
       .catch((err) => {
-        started.delete(key);
         logger?.warn?.(`winch: wake ${row.itemId} failed: ${err?.message ?? err}`);
-      });
+      })
+      .finally(() => { started.delete(key); });
   }
   return body;
 }
@@ -290,8 +295,8 @@ export function resumePrompt(row) {
 // the admission so core can release the next wake.
 export function createWakeGuard(wake, { settle = null } = {}) {
   const keyFor = (payload) =>
-    payload?.admissionId ? `start:${payload.admissionId}`
-    : payload?.sessionKey ? `resume:${payload.sessionKey}`
+    payload?.admissionId ? `start:${payload.admissionId}:${payload.attemptNo ?? "none"}`
+    : payload?.sessionKey ? `resume:${payload.sessionKey}:${payload.attemptId ?? "none"}`
     : null;
   const inflight = new Set();
   return (payload) => {
@@ -303,28 +308,65 @@ export function createWakeGuard(wake, { settle = null } = {}) {
       .finally(() => {
         if (key) inflight.delete(key);
         if (payload?.admissionId || payload?.itemId) {
-          settle?.({ admissionId: payload.admissionId ?? null, itemId: payload.itemId ?? null, attemptId: payload.attemptId ?? null });
+          settle?.({
+            admissionId: payload.admissionId ?? null,
+            itemId: payload.itemId ?? null,
+            attemptId: payload.attemptId ?? null,
+            attemptNo: payload.attemptNo ?? null,
+          });
         }
       });
   };
 }
 
-export function postSettle({ baseUrl, admissionId = null, itemId = null, attemptId = null, consumerId = null, bearer = null, logger = null, timeoutMs = 3000 }) {
+export function postSettle({
+  baseUrl,
+  admissionId = null,
+  itemId = null,
+  attemptId = null,
+  attemptNo = null,
+  consumerId = null,
+  token = null,
+  logger = null,
+  timeoutMs = 3000,
+  fetchImpl = fetch,
+}) {
   if (!admissionId && !itemId) return Promise.resolve();
   const headers = { "content-type": "application/json" };
-  if (bearer) headers.authorization = `Bearer ${bearer}`;
-  return fetch(`${String(baseUrl).replace(/\/+$/, "")}/dispatch/notify`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ type: "settle", admissionId, itemId, attemptId, consumerId }),
-    signal: AbortSignal.timeout(timeoutMs),
-  }).catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
+  const auth = String(token ?? "").trim();
+  if (auth) headers.authorization = `Bearer ${auth}`;
+  return Promise.resolve()
+    .then(() => fetchImpl(`${String(baseUrl).replace(/\/+$/, "")}/dispatch/notify`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ type: "settle", admissionId, itemId, attemptId, attemptNo, consumerId }),
+      signal: AbortSignal.timeout(timeoutMs),
+    }))
+    .then((res) => {
+      if (!res?.ok) logger?.warn?.(`winch: settle ${admissionId ?? itemId} returned ${res?.status}`);
+      return res;
+    })
+    .catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
+}
+
+export function resolveDispatchPublicBaseUrl({ cfg = {}, env = process.env, gatewayPort = null } = {}) {
+  const configured = cfg.dispatchPublicBaseUrl ?? env.WINCH_DISPATCH_PUBLIC_BASE_URL;
+  if (configured) return String(configured).replace(/\/+$/, "");
+  const port = Number(gatewayPort);
+  return `http://127.0.0.1:${Number.isInteger(port) && port > 0 ? port : 18789}`;
 }
 
 // Registered from plugin register(), before the gateway binds its HTTP server: a
 // route attached from service start never reaches the live listener. This owns
 // only the register/reconcile loop.
-export function startDispatch({ cfg = {}, harness = cfg.winchHarness ?? process.env.WINCH_HARNESS ?? "openclaw", wake, started = new Map(), logger = console }) {
+export function startDispatch({
+  cfg = {},
+  harness = cfg.winchHarness ?? process.env.WINCH_HARNESS ?? "openclaw",
+  wake,
+  started = new Map(),
+  logger = console,
+  gatewayPort = null,
+}) {
   if (cfg.dispatchEnabled === false) return null;
   const executorId = cfg.winchExecutorId ?? process.env.WINCH_EXECUTOR_ID;
   const consumerId = cfg.winchConsumerId ?? process.env.WINCH_CONSUMER_ID ?? `${harness}:${hostname()}`;
@@ -334,7 +376,7 @@ export function startDispatch({ cfg = {}, harness = cfg.winchHarness ?? process.
     return null;
   }
   const baseUrl = process.env.WINCH_DISPATCH_URL ?? DEFAULT_DISPATCH_URL;
-  const publicBaseUrl = cfg.dispatchPublicBaseUrl ?? process.env.WINCH_DISPATCH_PUBLIC_BASE_URL ?? "http://127.0.0.1:18789";
+  const publicBaseUrl = resolveDispatchPublicBaseUrl({ cfg, env: process.env, gatewayPort });
 
   let fresh = true;
   const run = async () => {

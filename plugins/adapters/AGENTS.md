@@ -52,9 +52,9 @@ plugin config). They are not loaded by winch's manifest and must not depend on
   deduplicate per message/turn id, and post fire-and-forget with
   `WINCH_DISPATCH_URL` / `WINCH_DISPATCH_TOKEN`.
 - **Only shipped adapter packages belong under `plugins/adapters/`.** Claude
-  Code, Claude Desktop and LangGraph have no adapter package here; document
-  them as generic MCP clients with manual identity stamps instead of implying
-  native hook or dispatch support.
+  Desktop and LangGraph have no adapter package here; document them as generic
+  MCP clients with manual identity stamps instead of implying native hook or
+  dispatch support.
 - **The package tarball is a whitelist.** `package.json` `files` must include
   every local module the entry imports, `README.md`, and the host manifest
   where required. The package has no core server dependency and publishes on

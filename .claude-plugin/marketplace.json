@@ -1,0 +1,14 @@
+{
+  "name": "winch",
+  "description": "Winch plugins for coding harnesses",
+  "owner": {
+    "name": "Igor Pimenta"
+  },
+  "plugins": [
+    {
+      "name": "winch",
+      "source": "./plugins/adapters/claude/winch",
+      "description": "Winch companion for Claude Code: identity, usage, dispatch wakes and HITL permissions and polls."
+    }
+  ]
+}

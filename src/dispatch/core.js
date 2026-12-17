@@ -143,11 +143,14 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
     SELECT s.item_id, s.assignee_agent, s.assignee_harness,
            a.id AS attempt_id, a.attempt_no, a.claimed_at, a.heartbeat_at, a.expires_at,
            a.lease_epoch, a.owner_instance,
-           ws.id AS session_id, ws.external_session_id, ws.session_key,
+           ws.id AS session_id,
+           wse.external_session_id AS external_session_id,
+           (wse.harness || ':' || wse.agent_id || ':' || wse.external_session_id) AS session_key,
            a.consumer_id AS consumer_id
       FROM item_state s
       LEFT JOIN attempts a ON a.item_id=s.item_id AND a.ended_at IS NULL
       LEFT JOIN work_sessions ws ON ws.id=a.session_id
+      LEFT JOIN work_session_external_ids wse ON wse.session_id=ws.id AND wse.is_current=1
      WHERE s.status='in_progress' AND s.deleted_at IS NULL AND s.assignee_harness=?
        AND (? IS NULL OR a.consumer_id = ?)
      ORDER BY a.claimed_at ASC, s.updated_at ASC
@@ -157,6 +160,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
     attemptKey: r.attempt_id ?? "none",
     attemptNo: r.attempt_no ?? null,
     sessionId: r.session_id ?? null,
+    externalSessionId: r.external_session_id ?? null,
     sessionKey: r.session_key ?? null,
     leaseEpoch: r.lease_epoch ?? 0,
     ownerInstance: r.owner_instance ?? null,

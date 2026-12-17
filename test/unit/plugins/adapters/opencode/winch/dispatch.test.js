@@ -26,13 +26,15 @@ test("two dispatch instances in one process resume an attempt once", async () =>
   await new Promise((r) => core.listen(0, "127.0.0.1", r));
   const baseUrl = `http://127.0.0.1:${core.address().port}`;
   const calls = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
   const make = () => startDispatch({
     baseUrl,
     harness: "opencode",
     consumerId: "opencode:test-host",
     executorId: "e1",
     bearer: "secret",
-    wake: (frame) => { calls.push(frame); },
+    wake: (frame) => { calls.push(frame); return gate; },
     logger: null,
     port: 0,
     reconcileMs: 0,
@@ -43,9 +45,10 @@ test("two dispatch instances in one process resume an attempt once", async () =>
     await Promise.all([first.ready, second.ready]);
     for (let i = 0; i < 50 && calls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
     await new Promise((r) => setTimeout(r, 50));
-    assert.equal(calls.length, 1, "one resume child per attempt per process");
+    assert.equal(calls.length, 1, "one resume child per attempt per process while in flight");
     assert.equal(calls[0].attemptId, "ATT-9");
   } finally {
+    release();
     await first.close();
     await second.close();
     await new Promise((r) => core.close(r));
@@ -263,5 +266,58 @@ test("the session starts in the checkout and falls back to the workspace", async
     assert.equal(warns.length, 1, "and the log says so");
   } finally {
     await new Promise((r) => server.close(r));
+  }
+});
+
+test("a delivered wake carries the claim prompt and the worktree note", async () => {
+  const core = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url?.startsWith("/capabilities/repo")) {
+      res.end(JSON.stringify({
+        name: "repo", enabled: true,
+        data: { state: "ready", path: "/tmp/repo/TASK-R", exists: true, key: "github.com/acme/site", branch: "winch/TASK-R", base: "main" },
+      }));
+      return;
+    }
+    if (req.url?.startsWith("/capabilities/workspace")) {
+      res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-R", exists: true } }));
+      return;
+    }
+    res.end(JSON.stringify({ resume: [], start: [] }));
+  });
+  await new Promise((r) => core.listen(0, "127.0.0.1", r));
+  const calls = [];
+  const dispatch = startDispatch({
+    baseUrl: `http://127.0.0.1:${core.address().port}`,
+    harness: "opencode",
+    consumerId: "opencode:test-host",
+    executorId: "e1",
+    bearer: "secret",
+    wake: (frame) => { calls.push(frame); },
+    logger: null,
+    port: 0,
+    reconcileMs: 0,
+  });
+  try {
+    const ready = await dispatch.ready;
+    const res = await fetch(`http://127.0.0.1:${ready.port}/wake`, {
+      method: "POST",
+      headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "wake", admissionId: "ADM-R", itemId: "TASK-R", agent: "worker",
+        kind: "task", attemptNo: 1, capabilities: ["repo", "workspace"],
+      }),
+    });
+    assert.equal(res.status, 202);
+    for (let i = 0; i < 100 && calls.length === 0; i++) await sleep(10);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].message, /Claim task TASK-R with backlog_claim/);
+    assert.match(calls[0].message, /Worktree: github\.com\/acme\/site on winch\/TASK-R \(base main\) at \/tmp\/repo\/TASK-R/);
+    assert.equal(calls[0].cwd, "/tmp/repo/TASK-R");
+    assert.deepEqual(calls[0].capabilities, ["repo", "workspace"]);
+    assert.equal(calls[0].key, "start:ADM-R:1");
+  } finally {
+    await dispatch.close();
+    await new Promise((r) => core.close(r));
   }
 });

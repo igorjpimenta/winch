@@ -1,7 +1,7 @@
 // usage.test.js — pure mapping and HTTP shape for the openclaw usage reporter.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accumulateUsage, carriesItemId, llmOutputUsage, reportReplyUsage, runUsageBody, usageFromReplyEvent, usageBody, postUsage } from "../../../../../../plugins/adapters/openclaw/winch/usage.js";
+import { accumulateUsage, armsUsage, carriesItemId, llmOutputUsage, reportReplyUsage, runUsageBody, usageFromReplyEvent, usageBody, postUsage } from "../../../../../../plugins/adapters/openclaw/winch/usage.js";
 
 test("maps a reply usage snapshot to winch usage", () => {
   const event = {
@@ -79,6 +79,14 @@ test("carriesItemId mirrors the server's item-binding keys", () => {
   assert.equal(carriesItemId({ admissionId: "ADM-1" }), false);
   assert.equal(carriesItemId({ id: "   " }), false);
   assert.equal(carriesItemId(null), false);
+});
+
+test("armsUsage treats accept_wake and item-id calls as binding", () => {
+  assert.equal(armsUsage("mcp__winch__backlog_accept_wake", { admissionId: "ADM-1" }), true);
+  assert.equal(armsUsage("winch_backlog_accept_wake", {}), true);
+  assert.equal(armsUsage("mcp__winch__backlog_get", { taskId: "TASK-1" }), true);
+  assert.equal(armsUsage("mcp__winch__backlog_get", { admissionId: "ADM-1" }), false);
+  assert.equal(armsUsage("read", {}), false);
 });
 
 test("llmOutputUsage maps an attempt to a run-identified snapshot", () => {

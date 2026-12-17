@@ -41,6 +41,7 @@ import { createDispatchEventApi } from "./dispatch-events.js";
 import { observe } from "../dispatch/core.js";
 import { toEventMessage } from "../dispatch/envelope.js";
 import { createUsageApi } from "./usage.js";
+import { createHitlApi } from "./hitl.js";
 import { createCapabilityApi } from "./capabilities.js";
 import { createCapabilityRegistry } from "../capabilities/index.js";
 import { runPluginMigrations } from "../plugins/migrations.js";
@@ -90,6 +91,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   apis.resume = createResumeApi({ core });
   apis.dispatchEvent = createDispatchEventApi({ core });
   apis.usage = createUsageApi({ core });
+  apis.hitl = createHitlApi({ core });
 
   const notifyBase = process.env.WINCH_DISPATCH_URL ?? `http://127.0.0.1:${cfg.dispatchPort}`;
   const targetUrl = notifyUrl ?? `${notifyBase.replace(/\/+$/, "")}/dispatch/notify`;
@@ -132,6 +134,12 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
       ensure: core.ensureSession,
       get(id) { return db.prepare("SELECT * FROM work_sessions WHERE id=?").get(id) ?? null; },
       forItem(itemId) { return db.prepare("SELECT * FROM work_sessions WHERE item_id=? ORDER BY created_at DESC").all(itemId); },
+      findExternal: core.findExternalId,
+      resolveKey: core.resolveSessionKey,
+      current: core.currentExternalId,
+      listExternal: core.listExternalIds,
+      rebind: core.rebindSession,
+      alias: core.rebindSession,
     },
     artifact: apis.artifact,
     event: apis.event,
@@ -140,6 +148,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     resume: apis.resume,
     dispatchEvent: apis.dispatchEvent,
     usage: apis.usage,
+    hitl: apis.hitl,
     epic: apis.epic,
     story: apis.story,
     task: apis.task,

@@ -1,7 +1,9 @@
 import { createWinchHooks } from "./hooks.js";
-import { stampWinchEvent } from "./identity.js";
+import { isWinchTool, stampWinchEvent } from "./identity.js";
 import { startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
-import { carriesItemId, infoFromStepEnded, isFinalAssistant, remember, reportAssistantUsage } from "./usage.js";
+import { armsUsage, infoFromStepEnded, isFinalAssistant, remember, reportAssistantUsage } from "./usage.js";
+import { buildWakeArgs, buildWakeEnv, isInvalidSessionSignal, rebindWakeAlias } from "./resume.js";
+import { attachLegacyOpenCodeHitl, attachOpenCodeHitl } from "./hitl.js";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os, { hostname } from "node:os";
@@ -29,7 +31,7 @@ function processCommand(pid) {
   }
 }
 
-export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), dispatchUrl = null, bearer = null, consumerId = null } = {}) {
+export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), dispatchUrl = null, token = null, consumerId = null, harness = null } = {}) {
   // Detached children lead their own process group; kill the group so a
   // reaped turn's tool and MCP subprocesses go with it.
   const reap = (pid) => {
@@ -39,17 +41,17 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
 
   const recordPath = (ownerPid, childPid) => path.join(stateDir, `wake-${ownerPid}-${childPid}.json`);
 
-  const spawnWake = ({ agent, message, cwd = null }) =>
+  const spawnWake = ({ agent, message, sessionId = null, frame = {}, cwd = null }) =>
     new Promise((resolve, reject) => {
       const bin = process.env.OPENCODE_BIN || "opencode";
-      const child = spawn(bin, ["run", "--agent", agent, message], {
+      const child = spawn(bin, buildWakeArgs({ agent, message, sessionId }), {
         detached: true,
-        stdio: ["ignore", "ignore", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
         ...(cwd ? { cwd } : {}),
         // A wake child loads the same config and would start its own dispatch
         // listener, registering as another executor; then every wake fans out
         // into more waking agents. Keep dispatch to the root instance only.
-        env: { ...process.env, WINCH_DISPATCH_ENABLED: "0" },
+        env: buildWakeEnv({ frame: { ...frame, agent }, harness }),
       });
       const file = child.pid ? recordPath(process.pid, child.pid) : null;
       if (file) {
@@ -61,12 +63,14 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
         }
       }
       const forget = () => { try { if (file) unlinkSync(file); } catch {} };
+      let stdout = "";
       let stderr = "";
-      child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
+      child.stdout?.on("data", (d) => { stdout = (stdout + d.toString()).slice(-4000); });
+      child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-4000); });
       child.on("error", (err) => { forget(); reject(err); });
       child.on("exit", (code) => {
         forget();
-        code === 0 ? resolve() : reject(new Error(`exit ${code}${stderr ? `: ${stderr.trim().split("\n").slice(-2).join(" | ")}` : ""}`));
+        resolve({ code: code ?? 1, stdout, stderr });
       });
       // Unref: an agent run must not hold its caller's event loop open, or a
       // daemon could not shut down while a wake is in flight. A caller that
@@ -83,25 +87,49 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
   const settleUrl = dispatchUrl ? `${String(dispatchUrl).replace(/\/+$/, "")}/dispatch/notify` : null;
 
   // The window frees only when the child reports its exit.
-  const settle = ({ admissionId = null, itemId = null, attemptId = null } = {}) => {
+  const settle = ({ admissionId = null, itemId = null, attemptId = null, attemptNo = null } = {}) => {
     if (!settleUrl || (!admissionId && !itemId)) return;
     const headers = { "content-type": "application/json" };
-    if (bearer) headers.authorization = `Bearer ${bearer}`;
+    if (token) headers.authorization = `Bearer ${token}`;
     void fetch(settleUrl, {
       method: "POST",
       headers,
-      body: JSON.stringify({ type: "settle", admissionId, itemId, attemptId, consumerId }),
+      body: JSON.stringify({ type: "settle", admissionId, itemId, attemptId, attemptNo, consumerId }),
       signal: AbortSignal.timeout(3000),
-    }).catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
+    })
+      .then((res) => {
+        if (!res?.ok) logger?.warn?.(`winch: settle ${admissionId ?? itemId} returned ${res?.status}`);
+        return res;
+      })
+      .catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
   };
 
-  const wake = ({ agent, message, key = null, admissionId = null, itemId = null, attemptId = null, cwd = null }) => {
+  const wake = (frame = {}) => {
+    const { agent, message, key = null, admissionId = null, itemId = null, attemptId = null, attemptNo = null, cwd = null } = frame;
     if (key && inflight.has(key)) return Promise.resolve({ deduped: true });
     if (key) inflight.add(key);
-    return spawnWake({ agent, message, cwd }).finally(() => {
-      if (key) inflight.delete(key);
-      settle({ admissionId, itemId, attemptId });
-    });
+    const run = (async () => {
+      try {
+        const resumeId = frame.kind === "resume" && frame.externalSessionId
+          ? frame.externalSessionId
+          : null;
+        let outcome = await spawnWake({ agent, message, sessionId: resumeId, frame, cwd });
+        let fellBack = false;
+        if (resumeId && isInvalidSessionSignal(outcome.stderr, outcome.stdout)) {
+          fellBack = true;
+          logger?.warn?.(`winch: resume ${itemId ?? ""} cannot load ${resumeId}; starting a fresh session`);
+          outcome = await spawnWake({ agent, message, sessionId: null, frame, cwd });
+        }
+        if (outcome.code !== 0) {
+          throw new Error(`exit ${outcome.code}${outcome.stderr ? `: ${outcome.stderr.trim().split("\n").slice(-2).join(" | ")}` : ""}`);
+        }
+        return { code: outcome.code, fellBack };
+      } finally {
+        if (key) inflight.delete(key);
+        settle({ admissionId, itemId, attemptId, attemptNo });
+      }
+    })();
+    return run;
   };
 
   // Kill wake children whose spawning owner is no longer alive. Called at
@@ -146,7 +174,8 @@ function start({ cfg = {}, harness, logger }) {
   const consumerId = consumerIdFor(harness, cfg);
   const bearer = process.env.WINCH_WEBHOOK_BEARER;
   const dispatchUrl = process.env.WINCH_DISPATCH_URL ?? DEFAULT_DISPATCH_URL;
-  const runner = createWakeRunner({ logger, stateDir: cfg.wakeStateDir, dispatchUrl, bearer, consumerId });
+  const token = process.env.WINCH_DISPATCH_TOKEN ?? null;
+  const runner = createWakeRunner({ logger, stateDir: cfg.wakeStateDir, dispatchUrl, token, consumerId, harness });
   runner.reapOrphans();
 
   if (!executorId || !bearer) {
@@ -190,22 +219,47 @@ export default {
     const agents = new Map();
     const reported = new Set();
     const engaged = new Set();
+    const rebound = new Set();
     let dispatch = null;
     const ensureDispatch = () => {
       if (dispatch) return;
       if (cfg.dispatchEnabled === false || process.env.WINCH_DISPATCH_ENABLED === "0") return;
       dispatch = start({ cfg, harness, logger: console });
     };
-    await ctx.session.hook("context", (event) => {
+    ensureDispatch();
+    const rebind = ({ sessionID, agent }) => (process.env.WINCH_WAKE_SESSION_ID
+      ? rebindWakeAlias({ sessionID, agent, harness, logger: console, seen: rebound })
+      : null);
+    await ctx.session.hook("context", async (event) => {
       if (event?.sessionID && event.agent) agents.set(event.sessionID, event.agent);
+      const pending = rebind({ sessionID: event?.sessionID, agent: event?.agent ?? process.env.WINCH_AGENT ?? null });
+      if (pending) await pending;
       ensureDispatch();
     });
-    await ctx.tool.hook("execute.before", (event) => {
-      const agent = agents.get(event.sessionID) ?? process.env.WINCH_AGENT ?? null;
-      // Unconditional: unknown agent blanks the slot, the server refuses
-      // rather than trusting whatever the model wrote there.
-      if (stampWinchEvent(event, agent, consumerId, executorId) && carriesItemId(event.input)) remember(engaged, event.sessionID);
+    await ctx.tool.hook("execute.before", async (event) => {
+      const toolName = event?.tool;
+      try {
+        const agent = agents.get(event.sessionID) ?? process.env.WINCH_AGENT ?? null;
+        const pending = rebind({ sessionID: event.sessionID, agent });
+        if (pending) await pending;
+        // Unconditional: unknown agent blanks the slot, the server refuses
+        // rather than trusting whatever the model wrote there.
+        if (stampWinchEvent(event, agent, consumerId, executorId) && armsUsage(event.tool, event.input)) remember(engaged, event.sessionID);
+      } catch (err) {
+        console.warn(`winch: identity guard failed: ${err?.message ?? err}`);
+        if (isWinchTool(toolName)) throw new Error("winch: identity guard failed; winch tool call refused");
+      }
     });
+    const hitl = await attachOpenCodeHitl({
+      ctx,
+      cfg,
+      harness,
+      consumerId,
+      agents,
+      env: process.env,
+      logger: console,
+    });
+    let disposeEvents = null;
     if (typeof ctx.event?.subscribe === "function") {
       const controller = new AbortController();
       // The current host has no message.* events: it validates subscription types and
@@ -215,7 +269,18 @@ export default {
       const models = new Map();
       void (async () => {
         try {
-          for await (const event of ctx.event.subscribe({ types: ["session.step.ended"], signal: controller.signal })) {
+          for await (const event of ctx.event.subscribe({
+            types: ["session.step.ended", "form.created", "form.replied", "form.cancelled"],
+            signal: controller.signal,
+          })) {
+            if (event?.type === "form.created") {
+              hitl?.onFormCreated?.(event.data?.form);
+              continue;
+            }
+            if (event?.type === "form.replied" || event?.type === "form.cancelled") {
+              hitl?.onFormSettled?.(event.data);
+              continue;
+            }
             if (event?.type !== "session.step.ended") continue;
             const data = event.data ?? {};
             if (!data.sessionID || !engaged.has(data.sessionID)) continue;
@@ -234,20 +299,54 @@ export default {
           }
         } catch { /* subscription closed */ }
       })();
-      return () => controller.abort();
+      disposeEvents = () => controller.abort();
+    } else if (hitl) {
+      console.warn("winch: event subscription unavailable; OpenCode poll forms cannot be bridged");
+    }
+    if (disposeEvents || hitl || dispatch) {
+      return () => {
+        disposeEvents?.();
+        hitl?.dispose?.();
+        if (dispatch) {
+          const closing = dispatch.close();
+          if (closing?.catch) void closing.catch(() => {});
+        }
+      };
     }
   },
   async server() {
     const harness = process.env.WINCH_HARNESS ?? "opencode";
     const consumerId = consumerIdFor(harness);
     const executorId = process.env.WINCH_EXECUTOR_ID ?? null;
-    const hooks = createWinchHooks({ consumerId, instanceId: executorId, harness, logger: console });
+    const rebound = new Set();
+    const rebind = ({ sessionID, agent }) => (process.env.WINCH_WAKE_SESSION_ID
+      ? rebindWakeAlias({ sessionID, agent, harness, logger: console, seen: rebound })
+      : null);
+    const hooks = createWinchHooks({ consumerId, instanceId: executorId, harness, logger: console, rebind });
     let dispatch = null;
     const ensureDispatch = () => {
       if (dispatch) return;
       if (process.env.WINCH_DISPATCH_ENABLED === "0") return;
       dispatch = start({ cfg: {}, harness, logger: console });
     };
+    ensureDispatch();
+    const legacyHitl = attachLegacyOpenCodeHitl({
+      hooks,
+      cfg: {},
+      harness,
+      consumerId,
+      env: process.env,
+      logger: console,
+    });
+    if (legacyHitl || dispatch) {
+      hooks.dispose = () => {
+        legacyHitl?.dispose?.();
+        if (dispatch) {
+          const closing = dispatch.close();
+          if (closing?.catch) void closing.catch(() => {});
+        }
+      };
+    }
     const origMessage = hooks["chat.message"];
     hooks["chat.message"] = async (input) => {
       if (typeof origMessage === "function") await origMessage(input);

@@ -1,7 +1,7 @@
 // usage.test.js — pure mapping and HTTP shape for the opencode usage reporter.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { carriesItemId, isFinalAssistant, usageFromAssistantMessage, usageBody, postUsage, remember } from "../../../../../../plugins/adapters/opencode/winch/usage.js";
+import { armsUsage, carriesItemId, isFinalAssistant, usageFromAssistantMessage, usageBody, postUsage, remember } from "../../../../../../plugins/adapters/opencode/winch/usage.js";
 
 test("a final assistant message maps cost and tokens", () => {
   const info = {
@@ -84,4 +84,12 @@ test("carriesItemId mirrors the server's item-binding keys", () => {
   assert.equal(carriesItemId({ admissionId: "ADM-1" }), false);
   assert.equal(carriesItemId({ id: "   " }), false);
   assert.equal(carriesItemId(null), false);
+});
+
+test("armsUsage treats accept_wake and item-id calls as binding", () => {
+  assert.equal(armsUsage("winch__backlog_accept_wake", { admissionId: "ADM-1" }), true);
+  assert.equal(armsUsage("backlog_accept_wake", {}), true);
+  assert.equal(armsUsage("winch__backlog_get", { taskId: "TASK-1" }), true);
+  assert.equal(armsUsage("winch__backlog_get", { admissionId: "ADM-1" }), false);
+  assert.equal(armsUsage("read", {}), false);
 });

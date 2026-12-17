@@ -12,10 +12,11 @@ Contributor and agent invariants: [AGENTS.md](AGENTS.md).
 
 | adapter | package | package README |
 |---|---|---|
+| `claude` | `@igorjpimenta/winch-claude` | [Claude Code adapter](claude/winch/README.md) |
 | `openclaw` | `@igorjpimenta/winch-openclaw` | [OpenClaw adapter](openclaw/winch/README.md) |
 | `opencode` | `@igorjpimenta/winch-opencode` | [OpenCode adapter](opencode/winch/README.md) |
 
-Claude Code and Claude Desktop have no adapter package here; they connect as
+Claude Desktop and LangGraph have no adapter package here; they connect as
 generic MCP clients (see [Generic MCP clients](#generic-mcp-clients-no-adapter))
 and stamp agent/session per call themselves.
 
@@ -46,19 +47,81 @@ construction.
 
 ## Usage reporting
 
-Both companions also report LLM usage per turn to winch's `POST /usage` under
-the same `harness:agent:session` key, so cost lands on the item the session is
+All companions report LLM usage per turn to winch's `POST /usage` under the
+same `harness:agent:session` key, so cost lands on the item the session is
 bound to. openclaw sums `llm_output` attempt snapshots per run and flushes at
 `agent_end` (the host leaves `usageState` off reply hooks on agent-command
 runs — the wake path — so `reply_payload_sending` is only the inbound
 fallback); this needs `plugins.entries.winch.hooks.allowConversationAccess=true`.
-opencode
-reads final `message.updated` assistant messages (accumulated `cost` plus the
-last step's token snapshot). Both post fire-and-forget with `WINCH_DISPATCH_URL`
-and `WINCH_DISPATCH_TOKEN`; a failed post never affects the host turn, and the
+opencode reads finalized `session.step.ended` frames on the current host
+(accumulated `cost` plus the last step's token snapshot; legacy hosts use
+`message.updated`). claude reports finalized in-process
+`turn.complete` events with a stable `turnRef`, and its headless wake runner
+parses the `claude -p --output-format json` result (delta-tracking cumulative
+resume cost). All post fire-and-forget with `WINCH_DISPATCH_URL` and
+`WINCH_DISPATCH_TOKEN`; a failed post never affects the host turn, and the
 server dedups on the turn id.
 
+## claude
+
+`@igorjpimenta/winch-claude` is the Claude Code companion. It runs in-process
+mods on Claude Code ≥ 2.1.287 (no classic hook/settings patch) and ships the
+plugin name `winch`, harness `claude`, and a bundled stdio winch MCP entry in
+`plugins/adapters/claude/winch/.mcp.json` (`WINCH_HARNESS=${user_config.harness}`).
+
+- **Identity**: the mod captures the main agent from `agent_type` / `--agent`
+  (falling back to `WINCH_AGENT`) and the session from `session_id`, then
+  overwrites the whole pair on every winch MCP call (`mcp__winch__*` or the
+  bundled `mcp__plugin_winch_winch__*`). Subagents inherit the main agent and
+  share the session; an unknown pair blanks and the server refuses; a failing
+  guard denies the call.
+- **Sidecar and wakes**: `SessionStart` runs `lib/ensure-sidecar.js`, which
+  starts one detached lockfile-guarded sidecar per store
+  (`~/.winch/claude-sidecar.lock`, guarded by PID and live command). The
+  sidecar owns `POST /wake`, dispatch register/recover, the headless wake
+  runner, settle-on-exit, startup and periodic orphan reaping
+  (`WINCH_CLAUDE_WAKE_SWEEP_MS`) and `winch hitl sweep`. Wakes run
+  `claude -p --output-format json --permission-mode auto --permission-prompts
+  host --permission-prompt-tool mcp__winch__permission_prompt --mcp-config …`
+  and resume the original transcript by default; only explicit
+  missing-session/invalid-resume signals start a fresh child, whose
+  `SessionStart` posts `POST /dispatch/rebind` before any winch MCP call.
+- **HITL**: unresolved wake tool permissions and `AskUserQuestion` polls go
+  through the bundled `permission_prompt` tool. Ownership (`backlog_claim` or
+  `backlog_accept_wake`) is required before any pending row; pre-claim
+  unresolved prompts deny immediately. Waits are indefinite while the waiter
+  heartbeats; `winch permission list|allow|deny <id> [--note] [--interrupt]`
+  and `winch hitl answer <id> --answers-json JSON [--response TEXT]` decide
+  them (`winch hitl` prints `{hitl, permissions, polls}`). Decisions survive a
+  dead waiter as one-shot carry-over scoped to item + agent + tool + canonical
+  input, with `reused_from`.
+- **Config**: `userConfig` (`harness`, `consumer_id`, `executor_id`,
+  `dispatch_url`, `sidecar_port`) with environment overrides taking
+  precedence; dispatch arms only with an executor id and
+  `WINCH_WEBHOOK_BEARER`. Setup and env table:
+  [claude/winch/README.md](claude/winch/README.md).
+
+Install from this repo's marketplace:
+
+```sh
+claude plugin marketplace add igorjpimenta/winch
+claude plugin install winch@winch --config executor_id=<unique-id>
+```
+
 ## openclaw
+
+**HITL**: wake children (`WINCH_WAKE_ITEM_ID` / `WINCH_WAKE_SESSION_ID`) can
+gate tools named in `hitlTools` (exact names or `*` globs, default `[]`)
+through the dispatch server's HTTP HITL bridge (`POST /hitl/open`,
+`/hitl/wait`, `/hitl/cancel`). The gate runs in `before_tool_call`; allow
+passes through, deny blocks with `{block: true, blockReason}`. Waits are
+bounded by `hitlTimeoutMs` (clamp 1s–2147000000ms, OpenClaw's timer ceiling);
+timeout, host abort or bridge failure cancels the pending row and blocks the
+call (fail closed). OpenClaw's `hooks.timeoutMs` policy overrides it and caps
+at 600000ms. Winch tools and `ask_user` are never gated; OpenClaw exposes no hook
+for native `ask_user` or host approvals, so those stay host-local. Set
+`WINCH_HITL_ENABLED=0` or `hitlEnabled: false` to disable the gate. Operators
+decide rows with `winch permission list|allow|deny`.
 
 Setup verified against the existing extension wiring: every loaded extension
 id is listed in `openclaw.json` → `plugins.allow` (e.g. `browser-lease`), and
@@ -117,16 +180,22 @@ resumes assigned `in_progress` work. A wake carries the opaque item id, or a
 `resume` wake carries the task id, `attemptId`, `leaseEpoch`, and owner; the
 row's `kind` says whether to claim, break down, or review. The session is
 started through the gateway's own CLI entry (`agent --session-key agent:<agent>:winch:<id>`),
-because the host only lets bundled plugins schedule turns in-process.
+because the host only lets bundled plugins schedule turns in-process. Resume
+wakes reuse the stored native session key; only an explicit invalid-session
+signal starts a fresh key, rebound to the same winch session through
+`POST /dispatch/rebind` before the child starts.
 
-A wake names the capabilities that apply, never their data. When the list
-includes `workspace`, the adapter reads `GET /capabilities/workspace?item=…`
-with `WINCH_DISPATCH_TOKEN` before starting the turn and runs the session in
-the returned path, so a task's checkout is the directory winch created for it.
-OpenClaw takes a turn's cwd from the session entry rather than the spawned
-process, so the adapter creates the wake session with that cwd before the turn
-starts on it. A failed read, or the capability turned off, leaves the session
-where it would have started without it; the wake still runs.
+A wake names the capabilities that apply (`repo`, `workspace`), never their
+data. When the list includes `repo` or `workspace`, the adapter reads
+`GET /capabilities/{repo,workspace}?item=…` with `WINCH_DISPATCH_TOKEN` before
+starting the turn: an existing worktree wins, then the returned workspace, so a
+task's checkout is the directory winch created for it. A task bound to a repo
+without a worktree still starts in its workspace and the prompt says so.
+Claude and OpenCode pass the resolved path as the child's cwd; OpenClaw takes a
+turn's cwd from the session entry rather than the spawned process, so it
+creates the wake session with that cwd before the turn starts on it. A failed
+read, or the capability turned off, leaves the session where it would have
+started without it; the wake still runs.
 
 Routing, one row per decision:
 
@@ -180,12 +249,30 @@ work with `attemptId`, `leaseEpoch`, `ownerInstance`, `sessionId`, `sessionKey`
 and lease expiry. The winning claim records its consumer on the work attempt,
 so only that consumer gets the resume; a claim that never named a consumer is
 not fanned out to any of them.
-The plugin dedupes by task id and resumes the same attempt. Its first action is
-`backlog_update` with the returned `attemptId` and `leaseEpoch`; a stale attempt
-or epoch gets `stale_claim`, and only an expired lease returns the item to
-`ready` for a normal wake and claim.
+The plugin dedupes by task id and resumes the same attempt and native session
+using the returned `externalSessionId`; only an explicit missing-session /
+invalid-resume signal starts a fresh session, remapped to the same winch
+session through the alias table and `POST /dispatch/rebind`. Its first action
+is `backlog_update` with the returned `attemptId` and `leaseEpoch`; a stale
+attempt or epoch gets `stale_claim`, and only an expired lease returns the item
+to `ready` for a normal wake and claim.
 
 ## opencode
+
+**HITL**: wake children (`WINCH_WAKE_ITEM_ID` / `WINCH_WAKE_SESSION_ID`) bridge
+OpenCode's permission `evaluate` hook (and legacy `permission.ask`) and
+question forms into winch HITL rows. `effect: "ask"` permissions open winch
+permission rows and map allow/deny back to `event.effect`; `metadata.kind ===
+"question"` forms become winch polls and answers are delivered via
+`ctx.session.form.reply` (deny/cancel calls `form.cancel`). Pending forms are
+also caught up from `ctx.session.form.list` at attach. The `question` action's
+own permission check and winch tool actions are allowed so the form bridge owns
+that decision and a winch tool is never gated by winch itself. Waits are
+bounded by `hitlTimeoutMs` (or `WINCH_HITL_TIMEOUT_MS`, clamp 1s–2147000000ms);
+timeout, host abort or dispose cancels the pending row and denies the call
+(fail closed). Permissions reuse the event's stable tool-use id. Interactive
+sessions (no wake env) keep OpenCode's native prompts. Operators decide with
+`winch permission list|allow|deny` and `winch hitl answer <id>`.
 
 opencode's `tool.execute.before` hook can mutate the outgoing call's `args`
 but cannot reach request `_meta` (its MCP path sends only name + arguments).
@@ -204,7 +291,8 @@ the session's agent from `ctx.session.hook("context")` and stamps in
 ### Auto-wake dispatch (opencode)
 
 The opencode companion ships its own dispatch receiver
-(`plugins/adapters/opencode/winch/dispatch.js`). It opens a loopback listener, registers
+(`plugins/adapters/opencode/winch/dispatch.js`). It starts with the plugin
+(`setup()` / `server()`), not lazily on the first session event, opens a loopback listener, registers
 with `WINCH_CONSUMER_ID` (default `harness:hostname`),
 `WINCH_EXECUTOR_ID` as the instance id, and `WINCH_WEBHOOK_BEARER`, and calls
 `POST /dispatch/recover` on startup and on its reconcile interval. The wake
@@ -223,8 +311,9 @@ session after local dedupe by `admissionId + attemptNo`, and only when
 `202` is delivery; the task claim or planner acceptance picks the winner.
 
 The plugin config mirrors OpenClaw: `dispatchEnabled`, `winchHarness`,
-`winchConsumerId`, `winchExecutorId`, `dispatchReconcileMs`, and a port for the
-loopback listener.
+`winchConsumerId`, `winchExecutorId`, `dispatchReconcileMs`, a port for the
+loopback listener, `hitlEnabled`, `hitlTimeoutMs`, `wakeStateDir` and
+`wakeSweepMs`.
 `dispatchUrl` and the state path are gone; use `WINCH_DISPATCH_URL` and
 `WINCH_WEBHOOK_BEARER` instead. Legacy OpenCode reads only the environment;
 the current host reads `ctx.options` first.
@@ -306,23 +395,16 @@ declared harness/agent/session says *whose work* this is.
 | openclaw | `mcp.servers.winch = {command, args, env}` | same object plus `url`, `transport: "sse" \| "streamable-http"`, `headers` | the `headers` map, e.g. `Authorization` |
 | opencode | `"type": "local", command, environment` | `"type": "remote", url, headers` | the `headers` map |
 | langgraph | stdio entry in `mcpServers` | SSE/HTTP transport entry per its adapter | the adapter's header/auth config |
-| claude | `claude mcp add winch --env WINCH_HARNESS=generic -- winch serve --mcp stdio` | `claude mcp add --transport http <name> <url> -H "Authorization: Bearer …"` | the `-H` flags, stored in its config |
+| claude | bundled `.mcp.json` in the adapter, `WINCH_HARNESS=${user_config.harness}` | `claude mcp add --transport http <name> <url> -H "Authorization: Bearer …"` | the `-H` flags, stored in its config |
 
-`claude` and `langgraph` have no adapter package in this repository; use the
-generic client setup below.
+`langgraph` has no adapter package in this repository; use the generic client
+setup below.
 
 ## Generic MCP clients (no adapter)
 
-Claude Code and Claude Desktop are generic MCP clients here, not adapters.
-There is no `winch-claude` package, hook, wake receiver or usage reporter:
-declare the harness and stamp agent/session per call yourself.
-
-```
-claude mcp add winch --env WINCH_HARNESS=generic -- winch serve --mcp stdio
-```
-
-No plugin: declare the harness in the environment and stamp agent/session
-per call yourself, or the server refuses:
+Claude Desktop and LangGraph are generic MCP clients here, not adapters.
+There is no adapter package, hook, wake receiver or usage reporter for Claude
+Desktop: declare the harness and stamp agent/session per call yourself.
 
 ```
 WINCH_HARNESS=generic winch serve --mcp stdio

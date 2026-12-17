@@ -175,11 +175,6 @@ export const workSessions = sqliteTable("work_sessions", {
   itemId: text("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
   harness: text("harness").notNull(),
   agentId: text("agent_id").notNull(),
-  externalSessionId: text("external_session_id").notNull(),
-  sessionKey: text("session_key").generatedAlwaysAs(
-    sql`${sql.identifier("harness")} || ':' || ${sql.identifier("agent_id")} || ':' || ${sql.identifier("external_session_id")}`,
-    { mode: "virtual" },
-  ),
   kind: text("kind").notNull().default("claim"),
   parentSessionId: text("parent_session_id").references(() => workSessions.id, { onDelete: "set null" }),
   createdAt: integer("created_at").notNull(),
@@ -187,9 +182,63 @@ export const workSessions = sqliteTable("work_sessions", {
   deletedAt: integer("deleted_at"),
 }, (table) => [
   check("work_sessions_kind", sql`${table.kind} IN (${inList(SESSION_KINDS)})`),
-  uniqueIndex("uq_sessions_identity").on(table.harness, table.agentId, table.externalSessionId),
   index("idx_sessions_item").on(table.itemId),
   index("idx_sessions_parent").on(table.parentSessionId),
+]);
+
+export const workSessionExternalIds = sqliteTable("work_session_external_ids", {
+  sessionId: text("session_id").notNull().references(() => workSessions.id, { onDelete: "cascade" }),
+  harness: text("harness").notNull(),
+  agentId: text("agent_id").notNull(),
+  externalSessionId: text("external_session_id").notNull(),
+  isCurrent: integer("is_current").notNull().default(1),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.harness, table.agentId, table.externalSessionId] }),
+  check("wse_current", sql`${table.isCurrent} IN (0, 1)`),
+  uniqueIndex("uq_wse_current").on(table.sessionId).where(sql`${table.isCurrent} = 1`),
+  index("idx_wse_session").on(table.sessionId),
+]);
+
+export const HITL_KINDS = ["permission", "poll"];
+export const HITL_STATUSES = ["pending", "allowed", "denied", "answered", "cancelled"];
+
+export const hitlRequests = sqliteTable("hitl_requests", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(),
+  harness: text("harness").notNull(),
+  agentId: text("agent_id").notNull(),
+  externalSessionId: text("external_session_id").notNull(),
+  sessionId: text("session_id").notNull().references(() => workSessions.id, { onDelete: "cascade" }),
+  itemId: text("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
+  attemptId: text("attempt_id").references(() => attempts.id, { onDelete: "set null" }),
+  admissionId: text("admission_id"),
+  consumerId: text("consumer_id"),
+  toolUseId: text("tool_use_id").notNull(),
+  toolName: text("tool_name").notNull(),
+  toolInputJson: text("tool_input_json").notNull(),
+  promptFingerprint: text("prompt_fingerprint"),
+  status: text("status").notNull(),
+  decisionNote: text("decision_note"),
+  decidedBy: text("decided_by"),
+  interrupt: integer("interrupt").notNull().default(0),
+  responseJson: text("response_json"),
+  waiterLostAt: integer("waiter_lost_at"),
+  decidedAt: integer("decided_at"),
+  consumedAt: integer("consumed_at"),
+  reusedFrom: text("reused_from").references(() => hitlRequests.id, { onDelete: "set null" }),
+  createdAt: integer("created_at").notNull(),
+  heartbeatAt: integer("heartbeat_at"),
+}, (table) => [
+  check("hitl_kind", sql`${table.kind} IN (${inList(HITL_KINDS)})`),
+  check("hitl_status", sql`${table.status} IN (${inList(HITL_STATUSES)})`),
+  uniqueIndex("uq_hitl_tool_use").on(table.harness, table.agentId, table.externalSessionId, table.toolUseId),
+  index("idx_hitl_item").on(table.itemId),
+  index("idx_hitl_status").on(table.status, table.waiterLostAt),
+  index("idx_hitl_carry").on(table.itemId, table.agentId, table.promptFingerprint)
+    .where(sql`${table.consumedAt} IS NULL AND ((${table.kind} = 'permission' AND ${table.status} IN ('allowed','denied')) OR (${table.kind} = 'poll' AND ${table.status} = 'answered'))`),
+  index("idx_hitl_pending_takeover").on(table.itemId, table.agentId, table.toolName, table.promptFingerprint)
+    .where(sql`${table.status} = 'pending' AND ${table.waiterLostAt} IS NOT NULL`),
 ]);
 
 export const attempts = sqliteTable("attempts", {

@@ -7,7 +7,7 @@ import { resolveDbPath } from "../store/paths.js";
 import { loadPlugins } from "../plugins/loader.js";
 import { USAGE } from "./usage.js";
 import { fail, makeLogger } from "./runtime.js";
-import { runWatch, runResume, runNext, runHitl, runResolve } from "./items.js";
+import { runWatch, runResume, runNext, runHitl, runPermission, runResolve } from "./items.js";
 import { runServe } from "./serve.js";
 import { runWebhook } from "./webhook.js";
 import { runCapability } from "./capability.js";
@@ -20,6 +20,7 @@ const COMMANDS = {
   resume: runResume,
   next: runNext,
   hitl: runHitl,
+  permission: runPermission,
   resolve: runResolve,
   serve: runServe,
   webhook: runWebhook,

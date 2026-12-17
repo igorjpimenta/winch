@@ -98,10 +98,12 @@ test("childKey makes delegation retry-safe and visitSeq starts a new round", asy
   const child = h.store.task.get(first.details.childId);
   assert.equal(child.child_key, "docs");
   assert.equal(child.visit_seq, 0);
-  assert.equal(child.state_json.fanout.parentSessionId, h.store.session.forItem(task.id).find((s) => s.external_session_id === ATLAS.session).id);
+  const atlasSession = h.store.session.findExternal({ harness: "test", agentId: ATLAS.agent, externalSessionId: ATLAS.session });
+  assert.equal(child.state_json.fanout.parentSessionId, atlasSession.session_id);
 
   assert.equal((await h.call("backlog_claim", { taskId: child.id }, WORKER)).details.status, "ok");
-  const session = h.store.session.forItem(child.id).find((s) => s.external_session_id === WORKER.session);
+  const workerExternal = h.store.session.findExternal({ harness: "test", agentId: WORKER.agent, externalSessionId: WORKER.session });
+  const session = h.store.session.get(workerExternal.session_id);
   assert.equal(session.kind, "fanout");
   assert.equal(session.parent_session_id, child.state_json.fanout.parentSessionId);
 });

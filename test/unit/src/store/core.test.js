@@ -1,5 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, rmSync } from "node:fs";
+import Database from "better-sqlite3";
+import { createStore } from "../../../../src/store/index.js";
+import { recover } from "../../../../src/dispatch/core.js";
 import {
   createCore,
   now,
@@ -16,7 +20,7 @@ import {
   EXECUTION_KINDS,
   ITEM_KINDS,
 } from "../../../../src/store/core.js";
-import { makeStore } from "./_helpers.js";
+import { makeStore, tempDb } from "./_helpers.js";
 
 function coreFor(store) {
   return createCore({ db: store.db, cfg: store.config });
@@ -394,10 +398,9 @@ test("ensureSession reuses identity, retargets the item, and promotes a fanout",
   assert.equal(created.item_id, task.id);
   assert.equal(created.harness, "h");
   assert.equal(created.agent_id, "a");
-  assert.equal(created.external_session_id, "ext");
+  assert.equal(store.session.current(created.id).external_session_id, "ext");
   assert.equal(created.kind, "claim");
   assert.equal(created.parent_session_id, null);
-  assert.equal(created.session_key, "h:a:ext");
   assert.ok(created.created_at > 0);
 
   const reused = core.ensureSession({
@@ -443,7 +446,7 @@ test("systemSession creates a reusable system session per identity", (t) => {
   assert.match(first.id, /^SES-/);
   assert.equal(first.harness, "system");
   assert.equal(first.agent_id, "system");
-  assert.equal(first.external_session_id, "system");
+  assert.equal(store.session.current(first.id).external_session_id, "system");
   assert.equal(first.kind, "system");
   assert.equal(first.item_id, task.id);
   const again = core.systemSession(task.id);
@@ -559,4 +562,140 @@ test("liveAttempt returns only the attempt with ended_at null", (t) => {
   assert.equal(core.liveAttempt(task.id), null);
   const a2 = core.createAttempt({ itemId: task.id, sessionId: session.id, claimedAt: 2000, leaseSeconds: 60 });
   assert.equal(core.liveAttempt(task.id).id, a2.id);
+});
+
+function seedTask(store, { agent = "worker", harness = "test" } = {}) {
+  const epic = store.epic.create({ title: "E", status: "in_progress" });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  return store.task.create({
+    storyId: story.id, title: "T", status: "ready",
+    assigned: agent, assigneeHarness: harness,
+    consume: false,
+  });
+}
+
+test("claim mints one session and one current alias; resolveKey finds it", (t) => {
+  const store = makeStore(t);
+  const task = seedTask(store);
+  store.task.claim({ id: task.id, agentId: "worker", harness: "test", session: "ext-1" });
+  const sess = store.session.forItem(task.id)[0];
+  const current = store.session.current(sess.id);
+  assert.equal(current.external_session_id, "ext-1");
+  assert.equal(current.is_current, 1);
+  const resolved = store.session.resolveKey("test:worker:ext-1");
+  assert.equal(resolved.sessionId, sess.id);
+  assert.equal(resolved.itemId, task.id);
+  assert.equal(resolved.externalSessionId, "ext-1");
+  assert.equal(store.session.resolveKey("test:worker:missing"), null);
+});
+
+test("session-key resolution keeps colons inside the external id", (t) => {
+  const store = makeStore(t);
+  const task = seedTask(store);
+  store.task.claim({ id: task.id, agentId: "worker", harness: "test", session: "part:with:colons" });
+  const resolved = store.session.resolveKey("test:worker:part:with:colons");
+  assert.ok(resolved);
+  assert.equal(resolved.externalSessionId, "part:with:colons");
+});
+
+test("rebind moves the current pointer and keeps old ids resolvable", (t) => {
+  const store = makeStore(t);
+  const task = seedTask(store);
+  store.task.claim({ id: task.id, agentId: "worker", harness: "test", session: "ext-old" });
+  const sess = store.session.forItem(task.id)[0];
+
+  const result = store.session.rebind({
+    sessionId: sess.id,
+    harness: "test",
+    agentId: "worker",
+    externalSessionId: "ext-new",
+    oldExternalSessionId: "ext-old",
+  });
+  assert.equal(result.isCurrent, true);
+  assert.equal(store.session.forItem(task.id).length, 1, "no second winch session minted");
+
+  const aliases = store.session.listExternal(sess.id);
+  assert.deepEqual(aliases.map((a) => [a.external_session_id, a.is_current]).sort(), [
+    ["ext-new", 1],
+    ["ext-old", 0],
+  ]);
+  assert.equal(store.session.resolveKey("test:worker:ext-old").sessionId, sess.id);
+  assert.equal(store.session.resolveKey("test:worker:ext-new").sessionId, sess.id);
+  assert.equal(store.session.resolveKey("test:worker:ext-old").isCurrent, false);
+  assert.equal(store.session.current(sess.id).external_session_id, "ext-new");
+
+  // Idempotent retry: the same rebind stays a single current alias.
+  store.session.rebind({
+    sessionId: sess.id,
+    harness: "test",
+    agentId: "worker",
+    externalSessionId: "ext-new",
+    oldExternalSessionId: "ext-old",
+  });
+  const again = store.session.listExternal(sess.id);
+  assert.equal(again.filter((a) => a.is_current === 1).length, 1);
+  assert.equal(again.length, 2);
+});
+
+test("rebind refuses an external id owned by another winch session", (t) => {
+  const store = makeStore(t);
+  const first = seedTask(store);
+  const second = seedTask(store);
+  store.task.claim({ id: first.id, agentId: "worker", harness: "test", session: "ext-a" });
+  store.task.claim({ id: second.id, agentId: "worker", harness: "test", session: "ext-b" });
+  const sess = store.session.forItem(first.id)[0];
+  assert.throws(
+    () => store.session.rebind({ sessionId: sess.id, harness: "test", agentId: "worker", externalSessionId: "ext-b" }),
+    /already belongs/,
+  );
+  assert.equal(store.session.current(sess.id).external_session_id, "ext-a");
+});
+
+test("recover returns the current alias after a fresh-fallback rebind", (t) => {
+  const store = makeStore(t);
+  const task = seedTask(store);
+  store.task.claim({ id: task.id, agentId: "worker", harness: "test", session: "ext-old", consumerId: "c1" });
+  const sess = store.session.forItem(task.id)[0];
+  store.session.rebind({
+    sessionId: sess.id, harness: "test", agentId: "worker",
+    externalSessionId: "ext-fresh", oldExternalSessionId: "ext-old",
+  });
+  const recovered = recover(store, { harness: "test", consumerId: "c1", mutate: false });
+  assert.equal(recovered.resume.length, 1);
+  assert.equal(recovered.resume[0].sessionId, sess.id);
+  assert.equal(recovered.resume[0].externalSessionId, "ext-fresh");
+  assert.equal(recovered.resume[0].sessionKey, "test:worker:ext-fresh");
+});
+
+test("latest migration backfills an existing work session into the alias map", (t) => {
+  const { dir, dbPath } = tempDb("winch-alias-migrate-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  {
+    const db = new Database(dbPath);
+    db.pragma("foreign_keys = OFF");
+    for (let i = 0; i <= 18; i++) {
+      const idx = String(i).padStart(4, "0");
+      const entry = JSON.parse(readFileSync(new URL("../../../../.migrations/meta/_journal.json", import.meta.url), "utf8"))
+        .entries.find((e) => e.idx === i);
+      const sql = readFileSync(new URL(`../../../../.migrations/${entry.tag}.sql`, import.meta.url), "utf8");
+      for (const stmt of sql.split("--> statement-breakpoint")) if (stmt.trim()) db.exec(stmt);
+    }
+    db.exec(`
+      INSERT INTO items(id, kind, title, created_at) VALUES ('ITM-1', 'epic', 'E', 1000);
+      INSERT INTO item_state(item_id, status, state_json, updated_at) VALUES ('ITM-1', 'in_progress', '{}', 1000);
+      INSERT INTO work_sessions(id, item_id, harness, agent_id, external_session_id, kind, created_at)
+        VALUES ('SES-legacy', 'ITM-1', 'claude', 'builder', 'ext-legacy', 'claim', 1000);
+    `);
+    db.exec(`CREATE TABLE IF NOT EXISTS __drizzle_migrations (id INTEGER PRIMARY KEY, hash TEXT NOT NULL, created_at NUMERIC NOT NULL);
+      INSERT INTO __drizzle_migrations(hash, created_at) VALUES ('0018-ledger', 1797185474934);`);
+    db.close();
+  }
+  const store = createStore({ dbPath });
+  t.after(() => store.close());
+  const alias = store.session.findExternal({ harness: "claude", agentId: "builder", externalSessionId: "ext-legacy" });
+  assert.equal(alias.session_id, "SES-legacy");
+  assert.equal(alias.is_current, 1);
+  assert.throws(() => store.db.prepare("SELECT external_session_id FROM work_sessions WHERE id='SES-legacy'").get(), /no such column/);
+  assert.equal(store.db.prepare("PRAGMA table_info(work_sessions)").all().some((c) => c.name === "session_key"), false);
+  assert.equal(store.session.resolveKey("claude:builder:ext-legacy").sessionId, "SES-legacy");
 });

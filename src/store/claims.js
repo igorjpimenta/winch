@@ -7,7 +7,7 @@ import { describeUnmet } from "../capabilities/index.js";
 
 export function createClaimMethods({ core, apis }) {
   const {
-    db, cfg, now, splitSessionKey, ensureSession,
+    db, cfg, now, resolveSessionKey, ensureSession,
     liveAttempt, endAttempt, createAttempt, appendEvent, eventById,
   } = core;
 
@@ -15,10 +15,10 @@ export function createClaimMethods({ core, apis }) {
     claim({ id, agentId, harness = null, session = null, sessionKey = null, watchdogMs = null, consumerId = null, ownerInstance = null }) {
       const row = apis.item.get(id);
       if (!row || row.kind !== "task") return null;
-      const parsed = splitSessionKey(sessionKey);
+      const parsed = resolveSessionKey(sessionKey);
       const h = harness ?? parsed?.harness ?? "system";
       if (agentId === HUMAN_AGENT || h === HUMAN_HARNESS) return null;
-      const extSession = session ?? parsed?.session ?? `store-${agentId}`;
+      const extSession = session ?? parsed?.externalSessionId ?? `store-${agentId}`;
       const t = now();
       const leaseMs = watchdogMs ?? cfg.leaseSeconds * 1000;
       const leaseSeconds = Math.floor(leaseMs / 1000);

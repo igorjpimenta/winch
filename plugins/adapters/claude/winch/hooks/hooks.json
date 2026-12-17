@@ -1,0 +1,4 @@
+{
+  "description": "Winch Claude Code mods: identity stamping, usage reporting, sidecar lifecycle and wake rebind",
+  "modules": ["./register.js"]
+}

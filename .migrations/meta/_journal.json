@@ -141,6 +141,13 @@
       "when": 1797431900964,
       "tag": "0019_plugin_migrations",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1797536178500,
+      "tag": "0020_hitl_requests_session_aliases",
+      "breakpoints": true
     }
   ]
 }

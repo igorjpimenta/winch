@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { hostname } from "node:os";
+import { hostname, tmpdir } from "node:os";
+import { mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import path from "node:path";
 import { Readable } from "node:stream";
 import { registerHooks } from "node:module";
 
@@ -33,12 +35,16 @@ const WINCH_ENV = [
   "WINCH_WEBHOOK_BEARER",
   "WINCH_DISPATCH_URL",
   "WINCH_DISPATCH_TOKEN",
+  "WINCH_OPENCLAW_WAKE_STATE_DIR",
 ];
 
 function setEnv(t, vars = {}) {
   const saved = {};
+  const stateDir = mkdtempSync(path.join(tmpdir(), "winch-openclaw-state-"));
   for (const key of new Set([...WINCH_ENV, ...Object.keys(vars)])) {
-    const value = Object.hasOwn(vars, key) ? vars[key] : undefined;
+    const value = Object.hasOwn(vars, key)
+      ? vars[key]
+      : (key === "WINCH_OPENCLAW_WAKE_STATE_DIR" ? stateDir : undefined);
     saved[key] = process.env[key];
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -48,6 +54,7 @@ function setEnv(t, vars = {}) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+    rmSync(stateDir, { recursive: true, force: true });
   });
 }
 
@@ -112,6 +119,11 @@ test("the package exposes the winch plugin entry and config schema", () => {
     "dispatchOpenclawBin",
     "dispatchPublicBaseUrl",
     "dispatchReconcileMs",
+    "hitlEnabled",
+    "hitlTimeoutMs",
+    "hitlTools",
+    "wakeStateDir",
+    "wakeSweepMs",
     "winchConsumerId",
     "winchExecutorId",
     "winchHarness",
@@ -377,5 +389,101 @@ test("dispatch service start registers and recovers against the dispatch server"
   assert.equal(calls[0].body.url, "http://127.0.0.1:18789/api/winch/dispatch");
   assert.equal(calls[0].body.bearer, "secret");
   assert.equal(calls[1].url, "/dispatch/recover");
+  await service.stop();
+});
+
+
+test("identity guard fails closed for winch tools and passes others through", (t) => {
+  setEnv(t);
+  const { api, handlers, logs } = makeApi();
+  plugin.register(api);
+  const before = handlers.get("before_tool_call");
+  const params = {};
+  Object.defineProperty(params, "taskId", {
+    enumerable: true,
+    get() { throw new Error("boom"); },
+  });
+  const blocked = before({ toolName: "mcp__winch__backlog_get", params }, { agentId: "scout", sessionKey: "ses_1" });
+  assert.equal(blocked.block, true);
+  assert.match(blocked.blockReason, /identity guard failed/);
+  assert.ok(logs.warn.some((line) => /identity guard failed: boom/.test(line)));
+
+  const other = before({ toolName: "read", params: {} }, { agentId: "scout", sessionKey: "ses_1" });
+  assert.equal(other, undefined);
+});
+
+test("accept_wake arms usage reporting for a wake child", async (t) => {
+  setEnv(t, {
+    WINCH_DISPATCH_URL: "http://127.0.0.1:9999",
+    WINCH_DISPATCH_TOKEN: "tok",
+  });
+  const calls = captureFetch(t);
+  const { api, handlers } = makeApi();
+  plugin.register(api);
+  const before = handlers.get("before_tool_call");
+  const llmOutput = handlers.get("llm_output");
+  const agentEnd = handlers.get("agent_end");
+
+  llmOutput({ runId: "r1", resolvedRef: "acme/model", usage: { input: 3, output: 1 } }, { sessionKey: "ses_planner", agentId: "planner" });
+  before(
+    { toolName: "mcp__winch__backlog_accept_wake", params: { admissionId: "ADM-1", attemptNo: 1 } },
+    { agentId: "planner", sessionKey: "ses_planner" },
+  );
+  agentEnd({ runId: "r1" }, { sessionKey: "ses_planner" });
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.equal(JSON.parse(calls[0].opts.body).sessionKey, "openclaw:planner:ses_planner");
+});
+
+test("settle is armed without a route and uses the dispatch token and attemptNo", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-openclaw-settle-"));
+  const bin = path.join(dir, "fake-openclaw.mjs");
+  writeFileSync(bin, `#!${process.execPath}\nprocess.exit(0);\n`);
+  chmodSync(bin, 0o755);
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => { raw += chunk; });
+    req.on("end", () => {
+      const body = raw ? JSON.parse(raw) : null;
+      calls.push({ url: req.url, auth: req.headers.authorization, body });
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/dispatch/register") return res.end(JSON.stringify({ ok: true }));
+      if (req.url === "/dispatch/recover") {
+        return res.end(JSON.stringify({
+          resume: [],
+          start: [{ admissionId: "ADM-7", itemId: "TASK-7", agent: "worker", kind: "task", attemptNo: 2, leaseEpoch: 1, capabilities: [] }],
+        }));
+      }
+      res.statusCode = 202;
+      res.end("{}");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  setEnv(t, {
+    WINCH_WEBHOOK_BEARER: "secret",
+    WINCH_DISPATCH_TOKEN: "mgmt",
+    WINCH_EXECUTOR_ID: "exec_7",
+    WINCH_CONSUMER_ID: "cons_7",
+    WINCH_DISPATCH_URL: `http://127.0.0.1:${server.address().port}`,
+  });
+  const { api, getRoute, getService } = makeApi({
+    hasRoute: false,
+    pluginConfig: { dispatchReconcileMs: 0, dispatchOpenclawBin: bin, dispatchPublicBaseUrl: "http://127.0.0.1:18789" },
+  });
+  plugin.register(api);
+  assert.equal(getRoute(), null);
+  const service = getService();
+  await service.start();
+  const deadline = Date.now() + 2000;
+  while (!calls.some((c) => c.url === "/dispatch/notify") && Date.now() < deadline) await sleep(10);
+  const settle = calls.find((c) => c.url === "/dispatch/notify");
+  assert.ok(settle, "the guarded wake still settles without a receiver route");
+  assert.equal(settle.auth, "Bearer mgmt");
+  assert.equal(settle.body.type, "settle");
+  assert.equal(settle.body.admissionId, "ADM-7");
+  assert.equal(settle.body.attemptNo, 2);
   await service.stop();
 });

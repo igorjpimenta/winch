@@ -21,7 +21,7 @@ OpenClaw companion for [winch](https://github.com/igorjpimenta/winch). Four jobs
    (fallback) flush it to winch's `POST /usage` under the session's
    `harness:agent:session` key with `turnRef = runId`, so the server's unique
    index dedupes a double flush. Only sessions bound to an item (a winch call
-   carrying an item id) flush. The host does not attach `usageState` to reply
+   carrying an item id, or `backlog_accept_wake`) flush. The host does not attach `usageState` to reply
    hooks on agent-command runs — it consumes the recorded snapshot only for
    inbound replies — so the accumulator is the primary source and `usageState`
    the inbound fallback. Posts are fire-and-forget and never delay or fail the
@@ -71,6 +71,11 @@ on each release; there is no npm dependency on the core server.
 | `winchConsumerId` | `WINCH_CONSUMER_ID` or `harness:hostname` | stable webhook identity |
 | `dispatchReconcileMs` | `30000` | recovery interval |
 | `dispatchOpenclawBin` | shim beside the gateway entry | CLI used to start a wake session |
+| `hitlTools` | `[]` | wake-child tool names (exact or `*` globs) gated through winch permissions; `ask_user` and winch tools are never gated |
+| `hitlEnabled` | `true` | set `false` (or `WINCH_HITL_ENABLED=0`) to disable the permission gate |
+| `hitlTimeoutMs` | `2147000000` | how long `before_tool_call` waits for a winch decision; clamped to 1s–2147000000ms (~24.8 days). Do not also set OpenClaw `plugins.entries.winch.hooks.timeoutMs` / `.timeouts.before_tool_call`: that policy takes precedence and caps at 600000ms (10 min) |
+| `wakeStateDir` | `~/.openclaw/state/winch-wakes` | orphan wake pid record directory (override `WINCH_OPENCLAW_WAKE_STATE_DIR`) |
+| `wakeSweepMs` | `60000` | periodic orphan wake sweep interval; `0` disables the timer (startup sweep still runs) |
 
 Environment:
 
@@ -81,14 +86,35 @@ Environment:
 | `WINCH_WEBHOOK_BEARER` | receiver token; generate with `winch webhook bearer` |
 | `WINCH_DISPATCH_URL` | winch base URL, default `http://127.0.0.1:38293` |
 | `WINCH_DISPATCH_PUBLIC_BASE_URL` | fallback for `dispatchPublicBaseUrl` |
-| `WINCH_DISPATCH_TOKEN` | management bearer for register/recover/notify; required for a non-loopback winch bind |
+| `WINCH_DISPATCH_TOKEN` | management bearer for register/recover/notify/rebind/settle; required for a non-loopback winch bind |
+| `WINCH_OPENCLAW_BIN` | OpenClaw CLI entry fallback when `dispatchOpenclawBin` is unset |
+| `WINCH_OPENCLAW_WAKE_STATE_DIR` | wake pid record directory fallback for `wakeStateDir` |
 
 Requires OpenClaw ≥ 2026.5.18 (declared as `openclaw.install.minHostVersion`).
 
+## Permission gating (HITL)
+
+For wake children (`WINCH_WAKE_ITEM_ID` or `WINCH_WAKE_SESSION_ID`), tools
+named in `hitlTools` are intercepted by a `before_tool_call` hook and opened as
+winch permission rows through `POST /hitl/open` + `/hitl/wait` on
+`WINCH_DISPATCH_URL` (authenticated with `WINCH_DISPATCH_TOKEN` when set). Set
+`WINCH_HITL_ENABLED=0` or `hitlEnabled: false` to disable the gate.
+
+- Allow lets the tool call proceed; deny blocks it with the operator's reason.
+- A pre-ownership request denies immediately with no row.
+- Timeout, host abort, or a bridge failure cancels any pending row and blocks
+  the call (fail closed). The effective wait is `hitlTimeoutMs`, up to
+  OpenClaw's timer ceiling of 2147000000ms (~24.8 days; practical no-timeout).
+  OpenClaw's `plugins.entries.winch.hooks.timeoutMs` /
+  `.timeouts.before_tool_call` policy overrides it and caps at 600000ms, and the
+  agent run timeout still ends the turn.
+- Winch tools and `ask_user` are never gated. OpenClaw exposes no hook for
+  native `ask_user` or host-managed approvals, so those remain in the host UI.
+
 ## Human artifacts (HITL)
 
-This plugin adds no HITL logic — the server owns it. What an OpenClaw session
-needs to know:
+The server owns the human review queue. What an OpenClaw session needs to
+know:
 
 - **Agents** get the PR protocol from the claim handoff's `receiverPrompt`:
   put `Backlog:` / `Backlog-Task:` in the PR body, attach with

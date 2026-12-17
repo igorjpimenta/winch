@@ -158,19 +158,24 @@ test("runHitl lists open HITL children, dedupes parent artifacts and filters sta
         return id === "TASK-P" ? parent : null;
       },
     },
+    hitl: {
+      list() { return []; },
+    },
     close() { closed = true; },
   };
   runHitl({ rest: [], openStore: () => store });
-  const rows = JSON.parse(logs[0]);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].taskId, "TASK-1");
-  assert.deepEqual(rows[0].parents.map((p) => p.id), ["TASK-P"]);
-  assert.deepEqual(rows[0].artifacts.map((a) => [a.uri, a.via ?? null]), [["u1", null], ["u2", "TASK-P"]]);
+  const out = JSON.parse(logs[0]);
+  assert.equal(out.hitl.length, 1);
+  assert.equal(out.hitl[0].taskId, "TASK-1");
+  assert.deepEqual(out.hitl[0].parents.map((p) => p.id), ["TASK-P"]);
+  assert.deepEqual(out.hitl[0].artifacts.map((a) => [a.uri, a.via ?? null]), [["u1", null], ["u2", "TASK-P"]]);
+  assert.deepEqual(out.permissions, []);
+  assert.deepEqual(out.polls, []);
   assert.equal(closed, true);
 
   const store2 = { ...store, close() { closed = true; } };
   runHitl({ rest: ["--status", "done"], openStore: () => store2 });
-  assert.deepEqual(JSON.parse(logs[1]).map((r) => r.taskId), ["TASK-2"]);
+  assert.deepEqual(JSON.parse(logs[1]).hitl.map((r) => r.taskId), ["TASK-2"]);
 });
 
 test("runResolve closes a HITL child and refuses non-HITL and missing tasks", (t) => {

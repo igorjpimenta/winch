@@ -6,7 +6,15 @@ export const USAGE = `usage: winch <command>
   watch                                  one watcher tick (JSON manifest on stdout)
   resume <taskId> [--actor <name>]       resolve a human gate: blocked → ready
   next                                   list the current ready queue
-  hitl [--status S]                      list the human-in-the-loop queue (review children)
+  hitl [--status S]                      list {hitl, permissions, polls} queues
+  hitl sweep                             mark quiet pending HITL waiters waiter-lost
+  hitl answer <id> --answers-json JSON [--response T]
+                                         answer a pending agent poll (poll ids only)
+  permission list [--status S] [--item ID] [--agent A]
+                                         list permission gate requests
+  permission allow <id> [--note N]       allow a pending permission request (exact input returned)
+  permission deny <id> [--note N] [--interrupt]
+                                         deny a pending permission request
   resolve <taskId> [--note N]            human closes a HITL child; frees parked parents
   doctor [--fix]                         diagnose plugin pins and installed package versions; --fix installs exact pins
   plugins <namespace> <subcommand> …     plugin-provided commands (e.g. plugins github login|status|logout)

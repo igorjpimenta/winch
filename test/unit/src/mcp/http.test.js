@@ -80,3 +80,71 @@ test("mcp-http accepts loopback Host and Origin", async () => {
   assert.equal(await post(base, { headers: { host: `localhost:${port}`, ...auth() } }), 200);
   assert.equal(await post(base, { headers: { origin: `http://127.0.0.1:${port}`, ...auth() } }), 200);
 });
+
+function rpc(base, payload, headers = {}) {
+  const url = new URL(`${base}/mcp`);
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: url.hostname,
+      port: url.port,
+      path: "/mcp",
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...headers,
+      },
+    }, (res) => {
+      let raw = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => { raw += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, raw }));
+    });
+    req.on("error", reject);
+    req.end(JSON.stringify(payload));
+  });
+}
+
+function rpcJson(raw) {
+  const line = raw.split("\n").find((entry) => entry.startsWith("data:"));
+  return JSON.parse(line ? line.slice(5).trim() : raw);
+}
+
+test("mcp-http exposes permission_prompt for Streamable HTTP MCP clients", async () => {
+  const base = await start();
+  const init = await rpc(base, JSON.parse(INIT), auth());
+  assert.equal(init.status, 200);
+  const sessionId = init.headers["mcp-session-id"];
+  assert.ok(sessionId);
+  const sessionHeaders = { ...auth(), "mcp-session-id": sessionId };
+  const notified = await rpc(base, { jsonrpc: "2.0", method: "notifications/initialized" }, sessionHeaders);
+  assert.equal(notified.status, 202);
+
+  const listed = await rpc(base, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, sessionHeaders);
+  assert.equal(listed.status, 200);
+  const names = (rpcJson(listed.raw).result?.tools ?? []).map((tool) => tool.name);
+  assert.ok(names.includes("permission_prompt"), "HTTP MCP exposes permission_prompt");
+  assert.ok(names.includes("backlog_claim"));
+
+  const called = await rpc(base, {
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: {
+      name: "permission_prompt",
+      arguments: {
+        tool_name: "Bash",
+        tool_use_id: "tu-http",
+        input: { command: "ls" },
+        winch_agent: "atlas",
+        winch_session: "sess-http",
+      },
+    },
+  }, sessionHeaders);
+  assert.equal(called.status, 200);
+  const result = rpcJson(called.raw).result;
+  assert.equal(result.isError, undefined);
+  const decision = JSON.parse(result.content[0].text);
+  assert.equal(decision.behavior, "deny");
+  assert.match(decision.message, /claim or accept the wake before requesting tools/);
+});

@@ -22,10 +22,10 @@ surface.
 - **Human-gated artifacts** - attaching a `pr`/`release`/`design` artifact spawns a review child for the reserved `human` pair and parks the parent until it resolves.
 - **Content-addressed evidence** - artifacts recorded on close, carried into downstream handoffs.
 
-It is local-first and harness-neutral: OpenCode and OpenClaw ship optional
-adapters, while other harnesses, including Claude Code, connect as generic MCP
-clients that stamp agent/session per call. Adapters are not the product. A
-work order is self-contained - no external planner task id is required.
+It is local-first and harness-neutral: Claude Code, OpenCode and OpenClaw ship
+optional adapters, while other harnesses connect as generic MCP clients that
+stamp agent/session per call. Adapters are not the product. A work order is
+self-contained - no external planner task id is required.
 
 [Why the name?](#why-the-name)
 
@@ -38,7 +38,8 @@ Requires Node.js 22+.
 
 The harness adapters publish on their own release lines and can use the same or
 different winch versions than the daemon:
-`@igorjpimenta/winch-openclaw` and `@igorjpimenta/winch-opencode`.
+`@igorjpimenta/winch-claude`, `@igorjpimenta/winch-openclaw` and
+`@igorjpimenta/winch-opencode`.
 A `beta` dist-tag tracks prereleases (`YYYY.MM.DD-beta.N`); until an adapter's
 first stable exists, its versionless install serves the newest beta.
 
@@ -93,10 +94,10 @@ them from the running server.
   registration and recovery, pumps `admission_queue`, and fans wakes out to
   consumer webhooks. Tasks accept with MCP `backlog_claim`; planner wakes accept
   with `backlog_accept_wake`.
-- **Harness adapters** (`@igorjpimenta/winch-openclaw`, `@igorjpimenta/winch-opencode`)
-  stamp identity, checkpoint on turn end (OpenClaw), receive dispatch webhooks
-  on a plugin-local listener, and reconcile assigned `in_progress` work after a
-  restart.
+- **Harness adapters** (`@igorjpimenta/winch-claude`, `@igorjpimenta/winch-openclaw`,
+  `@igorjpimenta/winch-opencode`) stamp identity, report per-turn usage,
+  receive dispatch webhooks on a plugin-local listener (a detached sidecar for
+  Claude Code), and reconcile assigned `in_progress` work after a restart.
 
     harness agent --MCP (stdio | HTTP + X-Winch-Harness)--> MCP server --> SQLite store
                                                               |
@@ -184,8 +185,12 @@ notify; a non-loopback bind refuses without it. See
 [Webhooks](docs/webhooks.md).
 
 `POST /dispatch/recover` returns assigned `in_progress` work with its
-`attemptId`, `leaseEpoch`, and `ownerInstance`, so a restarted harness resumes
-that attempt instead of re-claiming it. The winner is recorded on the work
+`attemptId`, `leaseEpoch`, `ownerInstance`, and current `sessionId` /
+`externalSessionId` / `sessionKey`, so a restarted harness resumes that attempt
+and its original native transcript instead of re-claiming it. Only an explicit
+missing-session / invalid-resume signal falls back to a fresh session, remapped
+to the same winch session through the authoritative alias map and
+`POST /dispatch/rebind`. The winner is recorded on the work
 attempt; only that consumer gets the resume, and a claim that never named a
 consumer is not handed out at all. A resume is handed once per attempt per
 consumer until the receiver settles it or the delivery lease expires. Its
@@ -204,8 +209,10 @@ An adapter attaches to an existing order; it never creates work.
 
 **OpenClaw** - `@igorjpimenta/winch-openclaw` stamps `_meta.winch`,
 checkpoints on turn end, resumes from the latest checkpoint, receives dispatch
-wakes at `POST /api/winch/dispatch`, and reconciles `in_progress` attempts
-after a restart.
+wakes at `POST /api/winch/dispatch`, reconciles `in_progress` attempts after a
+restart, and can gate configured wake-child tools through winch permissions
+(`hitlTools`, exact names or `*` globs) with the host hook timeout failing
+closed. Native `ask_user` and host-managed approvals stay in OpenClaw's UI.
 
     openclaw plugins install npm:@igorjpimenta/winch-openclaw@beta
 
@@ -271,9 +278,39 @@ Or via the CLI:
       --header "Authorization=Bearer <WINCH_BEARER>"
     opencode plugin add @igorjpimenta/winch-opencode
 
-Automatic checkpoint/resume is not part of the OpenCode adapter; the agent uses
-the winch MCP tools directly. The plugin listens for dispatch wakes on a
-loopback endpoint and starts a claimable session with `opencode run`.
+The agent uses the winch MCP tools directly; the plugin stamps identity, reports
+turn usage, listens for dispatch wakes on a loopback endpoint, and starts a
+claimable session with `opencode run`. Resume wakes continue the stored native
+session by id; only an explicit invalid-session signal starts a fresh one,
+rebound to the same winch session through the alias map. Wake children also
+bridge unresolved permission `ask` events and `question` forms into winch
+HITL rows; interactive sessions keep OpenCode's native prompts.
+
+**Claude Code** - `@igorjpimenta/winch-claude` runs in-process mods on Claude
+Code ≥ 2.1.287, stamps the whole agent+session pair on every winch MCP call,
+reports per-turn usage, starts a detached lockfile-guarded sidecar from
+`SessionStart`, and gates unresolved wake tool permissions and
+`AskUserQuestion` polls through winch HITL.
+
+    claude plugin marketplace add igorjpimenta/winch
+    claude plugin install winch@winch \
+      --config executor_id=<unique-id> \
+      --config dispatch_url=http://127.0.0.1:38293
+
+The plugin bundles the stdio winch MCP server with `WINCH_HARNESS=claude`.
+Set `WINCH_WEBHOOK_BEARER` (from `winch webhook bearer`) and keep
+`WINCH_DISPATCH_URL` pointed at `winch webhook serve`; `executor_id` is
+required before the sidecar arms. Wakes run headless `claude -p` with
+`--permission-mode auto --permission-prompts host` and resume the original
+transcript by default. Operator decisions:
+
+    winch hitl
+    winch permission list
+    winch permission allow <id>
+    winch permission deny <id> [--note "reason"] [--interrupt]
+    winch hitl answer <id> --answers-json '{"Question":"Option"}' [--response "text"]
+
+Full setup, config precedence and lifecycle: [plugins/adapters/claude/winch/README.md](plugins/adapters/claude/winch/README.md).
 
 ## MCP tools
 
@@ -322,7 +359,11 @@ The PR body carries `Backlog:` / `Backlog-Task:` markers; the claim handoff's
 self-complete while a child is open). Resolution is human-only: merge the PR
 and the GitHub plugin's sync/poll closes the child and frees the parent, or
 run `winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
-queue; `winch next` excludes it.
+review queue together with pending permissions and agent polls
+(`{hitl, permissions, polls}`); `winch next` excludes human review children.
+`winch permission list|allow|deny` decides unresolved tool prompts and
+`winch hitl answer` answers agent polls; pre-claim prompts are denied with no
+pending row, and decisions survive a dead waiter as one-shot carry-over.
 
 ```mermaid
 flowchart LR
@@ -373,7 +414,10 @@ directory. [Capabilities](docs/capabilities/README.md).
 | `watch` | one watcher tick (JSON manifest on stdout) |
 | `resume <taskId> [--actor <name>]` | resolve a human gate: blocked to ready |
 | `next` | list the current ready queue (agent work only — human HITL children are excluded) |
-| `hitl [--status S]` | list the human-in-the-loop queue (review children, with artifacts and parents) |
+| `hitl [--status S]` | list `{hitl, permissions, polls}`: human review children (artifacts and parents), unresolved tool permissions, and agent polls |
+| `hitl answer <id> --answers-json JSON [--response TEXT]` | answer a pending agent poll by id (permission ids rejected; keys and labels validated) |
+| `hitl sweep` | mark quiet pending permission/poll waiters waiter-lost (run by the Claude sidecar and the dispatch server sweep) |
+| `permission list\|allow\|deny <id> [--note N] [--interrupt]` | decide pending tool permissions; allow returns the exact original input, deny carries an optional reason and `interrupt: false` unless `--interrupt` |
 | `resolve <taskId> [--note N]` | operator closes a HITL child; frees parents parked on it |
 | `doctor [--fix]` | diagnose plugin manifest pins/installed versions; `--fix` installs exact pinned packages |
 | `plugins <namespace> <subcommand> …` | plugin-provided commands, e.g. `plugins github login\|status\|logout` |
@@ -452,9 +496,9 @@ winch's, not the launching harness's.
 Schema lives in `src/store/schema.js` as Drizzle tables. The schema is one recursive
 `items` tree (`kind` = epic/story/task, `parent_id` for nesting), with
 `item_state`, `item_tags`, `item_edges`, `attempts`, `work_sessions`,
-`artifacts`, `item_events`, `admission_queue`, `admission_attempts`,
-`dispatch_events`, `webhook_deliveries`, `webhook_delivery_attempts` and
-`webhooks`. Item ids are opaque; `kind`
+`work_session_external_ids`, `hitl_requests`, `artifacts`, `item_events`,
+`admission_queue`, `admission_attempts`, `dispatch_events`,
+`webhook_deliveries`, `webhook_delivery_attempts` and `webhooks`. Item ids are opaque; `kind`
 is the discriminator, never an id prefix. `npm run db:generate`
 turns schema changes into SQL in `.migrations/`; `src/store/db.js` applies pending
 migrations on open, and `npm run db:migrate` does the same explicitly for a
