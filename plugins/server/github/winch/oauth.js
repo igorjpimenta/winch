@@ -19,16 +19,6 @@ export function redact(text, secrets = []) {
   return out.replace(/[\r\n]+/g, " ").slice(0, 400);
 }
 
-export function parseDeviceClientId(env = process.env) {
-  const raw = env?.WINCH_GITHUB_CLIENT_ID;
-  if (raw === undefined || raw === null || String(raw).trim() === "") {
-    return DEFAULT_DEVICE_CLIENT_ID;
-  }
-  const id = String(raw).trim();
-  if (/\s/.test(id)) throw new Error("github: WINCH_GITHUB_CLIENT_ID must not contain whitespace");
-  return id;
-}
-
 export async function requestDeviceCode({
   fetchImpl = fetch,
   clientId,
@@ -208,7 +198,7 @@ export async function runDeviceLoginFlow({
 } = {}) {
   const keyInfo = parseTokenKey(env);
   if (!keyInfo.ok) throw new Error(`plugin disabled: ${keyInfo.reason}`);
-  const clientId = parseDeviceClientId(env);
+  const clientId = DEFAULT_DEVICE_CLIENT_ID;
   const device = await requestDeviceCode({ fetchImpl, clientId, version, timeoutMs });
   stdout.write(
     `Open this URL in your browser and enter the code:\n` +

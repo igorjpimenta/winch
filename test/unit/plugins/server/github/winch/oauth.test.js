@@ -5,20 +5,12 @@ import {
   DEVICE_GRANT_TYPE,
   OAUTH_SCOPE,
   fetchAccountLogin,
-  parseDeviceClientId,
   pollDeviceToken,
   requestDeviceCode,
   runDeviceLoginFlow,
 } from "../../../../../../plugins/server/github/winch/oauth.js";
 import { readTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
 import { TOKEN_KEY, makePluginStore, response } from "./_helpers.js";
-
-test("device client id defaults to the public GitHub CLI app and accepts an override", () => {
-  assert.equal(parseDeviceClientId({}), DEFAULT_DEVICE_CLIENT_ID);
-  assert.equal(parseDeviceClientId({ WINCH_GITHUB_CLIENT_ID: "  " }), DEFAULT_DEVICE_CLIENT_ID);
-  assert.equal(parseDeviceClientId({ WINCH_GITHUB_CLIENT_ID: "custom-id" }), "custom-id");
-  assert.throws(() => parseDeviceClientId({ WINCH_GITHUB_CLIENT_ID: "bad id" }), /must not contain whitespace/);
-});
 
 test("device code request posts the client id and scope and parses the response", async () => {
   const calls = [];
@@ -126,7 +118,11 @@ test("device token polling handles pending, slow_down and token success", async 
 
 test("runDeviceLoginFlow prints the URL and code and stores the encrypted token", async (t) => {
   const { store } = await makePluginStore(t);
-  const env = { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY };
+  const env = {
+    WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY,
+    WINCH_GITHUB_CLIENT_ID: "ignored-client-id",
+    WINCH_GITHUB_CLIENT_SECRET: "ignored-client-secret",
+  };
   const printed = [];
   const stdout = { write(text) { printed.push(text); } };
   let opened = null;
@@ -138,8 +134,9 @@ test("runDeviceLoginFlow prints the URL and code and stores the encrypted token"
     version: "1.2.3",
     openBrowser: async (url) => { opened = url; },
     sleep: async () => {},
-    fetchImpl: async (url) => {
+    fetchImpl: async (url, opts) => {
       if (url === "https://github.com/login/device/code") {
+        assert.equal(JSON.parse(opts.body).client_id, DEFAULT_DEVICE_CLIENT_ID);
         return response(200, {
           device_code: "device-code-123",
           user_code: "ABCD-EFGH",

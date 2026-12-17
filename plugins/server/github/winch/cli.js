@@ -11,7 +11,6 @@ import {
   readTokenRow,
 } from "./tokens.js";
 import {
-  parseDeviceClientId,
   redact,
   runDeviceLoginFlow,
 } from "./oauth.js";
@@ -81,7 +80,6 @@ export async function runGithubCommand(argv = [], ctx = {}) {
     try {
       const keyInfo = parseTokenKey(env);
       if (!keyInfo.ok) throw new Error(`plugin disabled: ${keyInfo.reason}`);
-      parseDeviceClientId(env);
     } catch (err) {
       stderr.write(`winch: ${redact(String(err?.message ?? err), secretList(env))}\n`);
       return 1;

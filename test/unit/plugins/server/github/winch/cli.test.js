@@ -40,7 +40,7 @@ test("unknown subcommands and malformed flags return usage exit codes", async ()
   assert.equal(await runGithubCommand(["logout", "--bad"], { stderr: stderr5 }), 2);
 });
 
-test("login validates key and client id before opening the store", async (t) => {
+test("login validates the token key before opening the store", async () => {
   let opened = 0;
   const open = () => { opened++; throw new Error("should not open"); };
   const stderr = memoryWriter();
@@ -49,17 +49,6 @@ test("login validates key and client id before opening the store", async (t) => 
   });
   assert.equal(codeKey, 1);
   assert.match(stderr.toString(), /plugin disabled: token_key_missing/);
-
-  const stderr2 = memoryWriter();
-  const codeCreds = await runGithubCommand(["login"], {
-    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY, WINCH_GITHUB_CLIENT_ID: "bad id" },
-    openStore: open,
-    stdout: memoryWriter(),
-    stderr: stderr2,
-  });
-  assert.equal(codeCreds, 1);
-  assert.match(stderr2.toString(), /WINCH_GITHUB_CLIENT_ID must not contain whitespace/);
-  assert.equal(stderr2.toString().includes(TOKEN_KEY), false);
   assert.equal(opened, 0);
 });
 
@@ -95,7 +84,10 @@ test("login CLI uses GitHub device flow and stores encrypted credentials", async
   const stdout = memoryWriter();
   const stderr = memoryWriter();
   const code = await runGithubCommand(["login", "--no-open"], {
-    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    env: {
+      WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY,
+      WINCH_GITHUB_CLIENT_ID: "ignored-client-id",
+    },
     openStore: () => openStore(store),
     stdout,
     stderr,

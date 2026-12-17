@@ -35,7 +35,6 @@ and absolute-path entries are reported as `manual-path`.
 | variable | when | rule |
 |---|---|---|
 | `WINCH_GITHUB_TOKEN_KEY` | whenever the plugin is enabled | 32 random bytes as 64 hex characters or standard base64. Missing/malformed disables only the plugin (`token_key_missing`/`token_key_invalid`); winch keeps running and never invents a fallback key |
-| `WINCH_GITHUB_CLIENT_ID` | optional login override | OAuth App client id for device flow; defaults to the public GitHub CLI OAuth app client id (`178c6fc778ccc68e1d6a`); never needed by serving or polling |
 | `WINCH_GITHUB_POLL_MS` | optional | positive integer milliseconds, default `60000`; `0` disables the background poll loop; invalid or negative refuses startup while the plugin is enabled |
 
 `github.com` is the only supported host in v1. The token is stored only as
@@ -53,15 +52,15 @@ winch plugins github status
 winch plugins github logout [--host github.com]
 ```
 
-`login` uses the GitHub OAuth device flow, so no client secret is needed: it
-requests a device code, prints `https://github.com/login/device` and the
-one-time user code (scope `repo read:user`), opens the browser unless
-`--no-open`, polls until the user authorizes the device, resolves the account
-login when available, and stores the encrypted token. `status` prints JSON with
-plugin versions, connection/disabled state, account login, key fingerprint,
-poll lease and repository cursors; it never prints a token, ciphertext or key.
-`logout` deletes the host row and returns `{ host, loggedOut }`; other hosts
-are refused.
+`login` uses the GitHub OAuth device flow only, with the built-in public GitHub
+CLI OAuth app client id (`178c6fc778ccc68e1d6a`): it requests a device code,
+prints `https://github.com/login/device` and the one-time user code (scope
+`repo read:user`), opens the browser unless `--no-open`, polls until the user
+authorizes the device, resolves the account login when available, and stores
+the encrypted token. `status` prints JSON with plugin versions,
+connection/disabled state, account login, key fingerprint, poll lease and
+repository cursors; it never prints a token, ciphertext or key. `logout`
+deletes the host row and returns `{ host, loggedOut }`; other hosts are refused.
 
 ## Repo verbs and read block
 
@@ -117,9 +116,9 @@ No tag, epic release, `Release:` marker or `release.shipped` event exists in v1.
 - Credential failures disable only this plugin: `repo` remains registered and
   core `repo` verbs keep working; `push`/`pr_open`/`sync` refuse
   `plugin disabled: <reason>`; the read reports `disabled: true, reason`.
-- `login` refuses invalid key/client configuration before opening the store;
-  device-flow authorization denial/expiry and provider errors exit 1 without
-  storing a token.
+- `login` refuses a missing/invalid key before opening the store; device-flow
+  authorization denial/expiry and provider errors exit 1 without storing a
+  token.
 - Out of scope in v1: GitHub Enterprise/multi-host, webhook receiver,
   release/tag automation, per-agent tokens, and CLI mirrors of the verbs.
 
