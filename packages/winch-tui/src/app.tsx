@@ -58,7 +58,7 @@ import {
   describeActionResult,
   validateAssignForm,
   validateCapabilityVerbForm,
-} from "./core/actions.ts";
+} from "./state/actions.ts";
 import {
   formatActionError,
   makeAssignDialog,
