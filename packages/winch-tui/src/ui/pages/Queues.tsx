@@ -12,8 +12,8 @@ import { Spinner } from "../atoms/Spinner.tsx";
 import { DetailSection } from "../molecules/DetailSection.tsx";
 import { KbdLine } from "../molecules/KbdLine.tsx";
 import { actionDescriptors, subtabListFor } from "../../state/viewModel.ts";
-import { formatAge, formatList, formatPair, statusColor, statusGlyph, truncate } from "../../core/format.ts";
-import { theme } from "../../core/theme.ts";
+import { formatAge, formatList, formatPair, statusColor, statusGlyph, truncate } from "../format.ts";
+import { theme } from "../theme.ts";
 
 export function QueuesView(props: any) {
   const subTab = () => props.nav.subTabs.queues;

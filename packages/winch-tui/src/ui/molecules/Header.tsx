@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import { TextAttributes } from "@opentui/core";
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 
 export function Header(props: {
   baseUrl: string;

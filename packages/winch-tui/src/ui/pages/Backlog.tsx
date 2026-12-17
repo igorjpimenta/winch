@@ -9,8 +9,8 @@ import { EmptyState } from "../atoms/EmptyState.tsx";
 import { SelectRow } from "../atoms/SelectRow.tsx";
 import { Spinner } from "../atoms/Spinner.tsx";
 import { DetailSection } from "../molecules/DetailSection.tsx";
-import { formatAge, formatList, formatPair, statusColor, statusGlyph, truncate } from "../../core/format.ts";
-import { theme } from "../../core/theme.ts";
+import { formatAge, formatList, formatPair, statusColor, statusGlyph, truncate } from "../format.ts";
+import { theme } from "../theme.ts";
 
 const KIND_LABEL = { epic: "EPIC", story: "STORY", task: "TASK" };
 

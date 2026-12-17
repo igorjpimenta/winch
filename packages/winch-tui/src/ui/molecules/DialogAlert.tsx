@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { DialogFrame, DialogFooterHints } from "./DialogFrame.tsx";
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 
 export function DialogAlert(props: {
   title: string;

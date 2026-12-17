@@ -11,8 +11,8 @@ import { SelectRow } from "../atoms/SelectRow.tsx";
 import { Spinner } from "../atoms/Spinner.tsx";
 import { DetailSection } from "../molecules/DetailSection.tsx";
 import { subtabListFor } from "../../state/viewModel.ts";
-import { formatAge, formatClock, formatCost, formatCountdown, formatDuration, formatPair, formatTokens, statusColor, statusGlyph, truncate } from "../../core/format.ts";
-import { theme } from "../../core/theme.ts";
+import { formatAge, formatClock, formatCost, formatCountdown, formatDuration, formatPair, formatTokens, statusColor, statusGlyph, truncate } from "../format.ts";
+import { theme } from "../theme.ts";
 
 export function ActivityView(props: any) {
   const subTab = () => props.nav.subTabs.activity;

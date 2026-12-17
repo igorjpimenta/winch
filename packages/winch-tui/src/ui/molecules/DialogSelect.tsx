@@ -2,7 +2,7 @@ import { For, Show, createEffect } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { DialogFrame, DialogFooterHints } from "./DialogFrame.tsx";
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 
 export interface DialogSelectEntry {
   key?: string;

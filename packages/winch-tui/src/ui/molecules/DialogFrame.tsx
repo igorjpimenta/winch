@@ -1,7 +1,7 @@
 import { Show } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 
 export type DialogSize = "medium" | "large" | "xlarge";
 

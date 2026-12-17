@@ -1,4 +1,4 @@
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 
 export function PaneBox(props: {
   focused?: boolean;

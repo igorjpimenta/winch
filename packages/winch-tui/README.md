@@ -136,9 +136,10 @@ From the repo root, `npm test` discovers the mirrored pure unit tests under
 | `scripts/build.mjs` | Bun Solid build to `dist/` |
 | `src/cli.tsx`, `src/version.ts` | Entry point, startup flow and package version |
 | `src/app.tsx` | Root app controller: tabs, detail layout, modal stack and actions |
-| `src/core/` | Pure helpers: args, format, fuzzy, keymap, form, session, startup, theme |
-| `src/services/` | Operator REST client, SSE parser, reconnect and stream state |
-| `src/state/` | Navigation, view models, history, event feed, palette, toasts, actions and action dialogs |
+| `src/core/` | Pure primitives: CLI args parsing and fuzzy matching |
+| `src/services/` | Operator REST client, SSE parser, stream reconnect/state and session ids |
+| `src/state/` | Navigation, view models, history, event feed, palette, toasts, keymap, forms, startup and actions |
+| `src/ui/theme.ts`, `src/ui/format.ts` | Design tokens and display formatting |
 | `src/ui/atoms/` | Detail lines, pane/scroll wrappers, rows, spinner, empty state |
 | `src/ui/molecules/` | Tabs, header/footer, dialogs, palette shell, detail sections |
 | `src/ui/organisms/` | Action modal, event detail dialog, toast host |

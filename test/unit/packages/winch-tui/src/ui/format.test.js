@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { truncate, formatAge, formatDuration, formatCountdown, formatClock, formatTokens, formatCost, formatPair, formatList, statusGlyph, statusColor } from "../../../../../../packages/winch-tui/src/core/format.ts";
+import { truncate, formatAge, formatDuration, formatCountdown, formatClock, formatTokens, formatCost, formatPair, formatList, statusGlyph, statusColor } from "../../../../../../packages/winch-tui/src/ui/format.ts";
 
 test("format helpers handle truncation, ages, durations, tokens, cost, pairs and status", () => {
   assert.equal(truncate("abcdef", 4), "abc…");

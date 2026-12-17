@@ -1,8 +1,8 @@
 import { For, Show } from "solid-js";
 import { useTerminalDimensions } from "@opentui/solid";
 import { DialogFrame, DialogFooterHints } from "../molecules/DialogFrame.tsx";
-import { theme } from "../../core/theme.ts";
-import { formatClock } from "../../core/format.ts";
+import { theme } from "../theme.ts";
+import { formatClock } from "../format.ts";
 
 export function eventDetailLinks(ev: any) {
   const links: Array<{ id: string; label: string; kind?: string; title?: string; status?: string; epicId?: string; storyId?: string; parentId?: string; terminal?: boolean }> = [];
