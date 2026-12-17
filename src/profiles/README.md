@@ -43,13 +43,16 @@ profiles:
 - `tools` keys are exact tool names or globs (`backlog_accept_*`). Exact keys
   beat wildcards; the most-specific literal wins; unmatched patterns and
   ambiguous ties are load errors. A wildcard matching both direct and
-  capability tools must use `{}`.
-- Direct tools take a top-level constraint object (`{}` = unrestricted).
-  Verb-dispatch tools take `capability → verb → constraint`; an empty capability
-  entry (`workspace: {}`, `repo: {}`) grants only the default read envelope, and
-  an empty exact tool body (`backlog_capability_read: {}`) grants nothing.
-  Verbs must be admitted by the tool's class (`read`, `bind`, `prepare`, or
-  `admin`); `'*'` expands only admitted verbs and must match at least one.
+  dispatched tools must use `{}`.
+- Grants are descriptor-driven: direct tools take a top-level constraint object
+  (`{}` = unrestricted); dispatched tools (currently the capability verbs) take
+  `capability → verb → constraint`. An empty capability entry
+  (`workspace: {}`, `repo: {}`) grants only the empty-action default read
+  envelope, and an empty exact tool body (`backlog_capability_read: {}`) grants
+  nothing. Verbs must be admitted by the tool's class (`read`, `bind`,
+  `prepare`, or `admin`); `'*'` expands only admitted verbs and must match at
+  least one. A capability wildcard that skips an entity reports a warning; an
+  empty expansion is a load error.
 - Constraint keys are `allow`, `deny`, `allowValues`, `denyValues`. `allow` and
   `deny` name top-level schema properties; every required arg must be in
   `allow`; unknown arg keys are load errors. `allowValues` and `denyValues` map
@@ -62,7 +65,8 @@ profiles:
   before validation; maps deep-merge and child constraint fields replace
   inherited fields individually. Unknown, self, and cyclic parents are load
   errors; baselines are ordinary token-issuable profiles. `bypassOwnership` is
-  inherited unless overridden and defaults to `false`.
+  inherited unless overridden and defaults to `false`; it bypasses ownership
+  checks uniformly across direct and dispatched tools.
 - Wildcards are expanded at load into an immutable snapshot. `tools/list`
   filters by the request's access and returns `cacheScope: "private"` with the
   original input schemas unchanged.
@@ -100,8 +104,10 @@ revoked rows; `revoke` takes effect on the next request without a restart.
   JSON-RPC error body `code: -32003`, `message: "forbidden"`, and a distinct
   `data.reason`: `profile_not_found`, `tool_not_granted`,
   `capability_not_granted`, `verb_not_granted`, `arg_key_not_allowed`,
-  `arg_key_denied`, `arg_value_not_allowed`, or `arg_value_denied`. Admitted
-  class/toggle/ownership/schema refusals remain ordinary rejected tool results.
+  `arg_key_denied`, `arg_value_not_allowed`, or `arg_value_denied`. Profile
+  authorization runs before tool-side class admission, toggle, ownership and
+  schema checks, so an ungranted capability/verb is denied by profile first;
+  checks that run after authorization remain ordinary rejected tool results.
 - Request scope is read from the token on every request, not pinned to the MCP
   session. `tools/list` and `tools/call` both require the header on each
   request when profiles are loaded.

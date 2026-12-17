@@ -1,7 +1,7 @@
 // report.test.js — report.js: update, done (with the epic marker), block, resume.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { makeHarness, ATLAS, WORKER } from "./_harness.js";
+import { makeHarness, profileAccess, ATLAS, WORKER } from "./_harness.js";
 
 let h;
 beforeEach(() => { h = makeHarness("winch-report-"); });
@@ -145,4 +145,21 @@ test("gate type opens through openGate and resume accepts only the caller", asyn
   assert.equal(resumed.details.status, "ok");
   assert.equal(h.store.task.get(task.id).status, "ready");
   assert.equal((await h.call("backlog_resume", { taskId: task.id })).details.reason, "not_resumable");
+});
+
+test("bypassOwnership applies to core ownership gates", async () => {
+  const access = profileAccess(`profiles:
+  operator:
+    bypassOwnership: true
+    tools:
+      backlog_done: {}
+      backlog_update: {}
+      backlog_block: {}
+`, "operator");
+  const { task } = h.seedReadyTask({ assigned: "other", taskStatus: "in_progress" });
+  const done = await h.handle("backlog_done", { taskId: task.id, resultSummary: "x" }, WORKER, null, access);
+  assert.equal(done.details.status, "ok");
+  const blocked = h.seedReadyTask({ assigned: "other", taskStatus: "in_progress" }).task;
+  const block = await h.handle("backlog_block", { taskId: blocked.id, reason: "x" }, WORKER, null, access);
+  assert.equal(block.details.status, "ok");
 });

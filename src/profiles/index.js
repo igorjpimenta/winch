@@ -14,6 +14,8 @@ export {
   parseProfiles,
 } from "./compile.js";
 
+export { createToolSurface } from "./surface.js";
+
 export {
   ProfilesManager,
   createProfilesManager,

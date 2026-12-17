@@ -28,13 +28,12 @@ import { VERSION } from "../version.js";
 import { toolErrorResult } from "./stdio.js";
 import { toMcpResult } from "../tools/shared.js";
 import {
-  accessAllowsTool,
-  checkToolAccess,
+  authorizeToolCall,
   fullAccess,
   resolveAccess,
   visibleTools,
 } from "../profiles/access.js";
-import { checkVerbAdmission } from "../tools/capability.js";
+import { createRuntimeToolSurface } from "../tools/capability-grants.js";
 import {
   createProfilesManager,
   defaultProfilesPath,
@@ -131,7 +130,10 @@ function fieldFromJson(schema) {
   if (schema.type === "integer" || schema.type === "number") return z.number();
   if (schema.type === "boolean") return z.boolean();
   if (schema.type === "array") return z.array(fieldFromJson(schema.items));
-  if (schema.type === "object") return z.object(shapeFromJson(schema));
+  if (schema.type === "object") {
+    if (schema.additionalProperties !== false && !schema.properties) return z.record(z.string(), z.unknown());
+    return z.object(shapeFromJson(schema));
+  }
   return z.unknown();
 }
 
@@ -199,11 +201,12 @@ export async function startMcpHttpServer({
   }
   const home = env?.HOME || os.homedir();
   const fixedProfilesPath = profilesPath ?? defaultProfilesPath(home);
+  const surface = createRuntimeToolSurface({ capabilities: store.capability?.modules });
   const profiles = createProfilesManager({
     filePath: fixedProfilesPath,
     logger,
     watchIntervalMs,
-    capabilities: store.capability?.modules,
+    surface,
   });
   profiles.start();
 
@@ -238,14 +241,13 @@ export async function startMcpHttpServer({
         throw new McpError(ErrorCode.InvalidParams, `unknown tool: ${name}`);
       }
       const toolArgs = request.params?.arguments ?? {};
-      if (!accessAllowsTool(access, name)) {
-        throw new McpError(FORBIDDEN_CODE, "forbidden", { reason: "tool_not_granted" });
-      }
-      if (checkVerbAdmission(store, name, toolArgs).ok) {
-        const verdict = checkToolAccess(access, def, toolArgs);
-        if (!verdict.ok) {
-          throw new McpError(FORBIDDEN_CODE, "forbidden", { reason: verdict.reason });
-        }
+      const verdict = authorizeToolCall(access, def, toolArgs);
+      if (!verdict.ok) {
+        throw new McpError(FORBIDDEN_CODE, "forbidden", {
+          reason: verdict.reason,
+          ...(verdict.arg ? { arg: verdict.arg } : {}),
+          ...(verdict.extra ?? {}),
+        });
       }
       let args;
       try {
@@ -353,21 +355,13 @@ export async function startMcpHttpServer({
           const def = defsByName.get(toolName);
           if (def) {
             const toolArgs = body.params?.arguments ?? {};
-            if (!accessAllowsTool(access, toolName)) {
-              sendForbidden(res, body, "tool_not_granted");
+            const verdict = authorizeToolCall(access, def, toolArgs);
+            if (!verdict.ok) {
+              const extra = {};
+              if (verdict.arg) extra.arg = verdict.arg;
+              if (verdict.extra) Object.assign(extra, verdict.extra);
+              sendForbidden(res, body, verdict.reason, extra);
               return;
-            }
-            const admission = checkVerbAdmission(store, toolName, toolArgs);
-            if (admission.ok) {
-              const verdict = checkToolAccess(access, def, toolArgs);
-              if (!verdict.ok) {
-                const extra = {};
-                if (verdict.arg) extra.arg = verdict.arg;
-                if (verdict.capability) extra.capability = verdict.capability;
-                if (verdict.verb) extra.verb = verdict.verb;
-                sendForbidden(res, body, verdict.reason, extra);
-                return;
-              }
             }
           }
         }

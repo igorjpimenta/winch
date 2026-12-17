@@ -16,8 +16,9 @@
 #   grants nothing, so the tool stays hidden.
 # - Capability verbs must belong to the tool's class: read, bind, prepare or
 #   admin. Use '*' inside a capability to grant every verb that class admits.
-# - bypassOwnership: true lets a profile act on items assigned to other agents.
-#   Reserve it for coordinator and operator profiles.
+# - bypassOwnership: true lets a profile act on items assigned to other agents
+#   across direct and capability tools. Reserve it for coordinator and operator
+#   profiles.
 # - extends inherits tools and bypassOwnership from one baseline profile in this
 #   file. Child maps deep-merge; child constraint fields replace inherited
 #   fields individually. Baselines are themselves usable profiles.

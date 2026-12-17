@@ -4,7 +4,7 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "../../../../src/identity/reserved.js";
 import { tick } from "../../../../src/watcher.js";
-import { ATLAS, WORKER, makeHarness } from "./_harness.js";
+import { ATLAS, WORKER, makeHarness, profileAccess } from "./_harness.js";
 
 let h;
 beforeEach(() => { h = makeHarness("winch-delegate-"); });
@@ -104,4 +104,16 @@ test("childKey makes delegation retry-safe and visitSeq starts a new round", asy
   const session = h.store.session.forItem(child.id).find((s) => s.external_session_id === WORKER.session);
   assert.equal(session.kind, "fanout");
   assert.equal(session.parent_session_id, child.state_json.fanout.parentSessionId);
+});
+
+test("bypassOwnership lets a profile delegate a parent assigned to another agent", async () => {
+  const { task } = h.seedReadyTask({ assigned: "other" });
+  const access = profileAccess(`profiles:
+  operator:
+    bypassOwnership: true
+    tools:
+      backlog_delegate: {}
+`, "operator");
+  const res = await h.handle("backlog_delegate", { taskId: task.id, agent: "worker", title: "child" }, ATLAS, null, access);
+  assert.equal(res.details.status, "ok");
 });

@@ -5,6 +5,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createStore } from "../../../../src/store/index.js";
 import { createToolHandlers } from "../../../../src/tools/index.js";
+import { compileProfilesText } from "../../../../src/profiles/index.js";
+import { resolveAccess } from "../../../../src/profiles/access.js";
+import { CAPABILITIES } from "../../../../src/capabilities/index.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
+
+const TEST_SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
+
+export function profileAccess(yaml, profileName) {
+  const { snapshot } = compileProfilesText(yaml, { surface: TEST_SURFACE });
+  return resolveAccess(snapshot, profileName);
+}
 
 export const ATLAS = { harness: "test", agent: "atlas", session: "sess-atlas" };
 export const WORKER = { harness: "test", agent: "worker", session: "sess-worker" };

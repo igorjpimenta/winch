@@ -8,9 +8,12 @@ import {
   parseProfiles,
 } from "../../../../src/profiles/compile.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
+
+const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 
 function compile(text, options) {
-  return compileProfilesText(text, options);
+  return compileProfilesText(text, { surface: SURFACE, ...options });
 }
 
 const BASIC = `profiles:
@@ -53,7 +56,7 @@ test("compileProfilesText compiles the shipped profiles.yaml.example cleanly", (
   const examplePath = path.join(import.meta.dirname, "..", "..", "..", "..", "profiles.yaml.example");
   const { snapshot, warnings } = compileProfilesText(
     fs.readFileSync(examplePath, "utf8"),
-    { filePath: examplePath },
+    { filePath: examplePath, surface: SURFACE },
   );
   assert.deepEqual(warnings, []);
   assert.deepEqual(snapshot.profileNames, ["operator", "planner", "reviewer", "worker"]);
@@ -61,11 +64,11 @@ test("compileProfilesText compiles the shipped profiles.yaml.example cleanly", (
   assert.equal(snapshot.profiles.get("operator").bypassOwnership, true);
   assert.equal(snapshot.profiles.get("reviewer").tools.has("backlog_plan"), true);
   const reviewerList = snapshot.profiles.get("reviewer").tools
-    .get("backlog_capability_read").capabilities.get("repo").verbs.get("list");
+    .get("backlog_capability_read").entities.get("repo").get("list");
   assert.deepEqual(reviewerList.allow, ["storyId", "itemId"]);
   const admin = snapshot.profiles.get("operator").tools
-    .get("backlog_capability_admin").capabilities.get("repo");
-  assert.deepEqual([...admin.verbs.keys()].sort(), ["prune", "remote_add"]);
+    .get("backlog_capability_admin").entities.get("repo");
+  assert.deepEqual([...admin.keys()].sort(), ["prune", "remote_add"]);
 });
 
 test("compileProfilesText builds a sorted snapshot with tool counts and aliases", () => {
@@ -84,9 +87,9 @@ test("compileProfilesText builds a sorted snapshot with tool counts and aliases"
 test("extends deep-merges constraint fields and lets the child override one field", () => {
   const { snapshot } = compile(BASIC);
   const reviewer = snapshot.profiles.get("reviewer");
-  const list = reviewer.tools.get("backlog_capability_read").capabilities.get("repo").verbs.get("list");
+  const list = reviewer.tools.get("backlog_capability_read").entities.get("repo").get("list");
   assert.deepEqual(list.allow, ["epicId"], "child allow replaces inherited allow");
-  const read = reviewer.tools.get("backlog_capability_read").capabilities.get("repo").verbs.get("read");
+  const read = reviewer.tools.get("backlog_capability_read").entities.get("repo").get("read");
   assert.deepEqual(read.deny, []);
   assert.equal(reviewer.tools.has("backlog_plan"), true, "unmentioned tools inherit");
   assert.equal(reviewer.tools.get("backlog_plan").constraint.allow.join(","), "epic,stories");
@@ -183,8 +186,16 @@ test("compileProfilesText accepts capability extensions supplied at runtime", ()
       },
     },
   };
-  const { snapshot } = compile(yaml, { capabilities });
+  const extensionSurface = createRuntimeToolSurface({ capabilities });
+  const { snapshot } = compile(yaml, { surface: extensionSurface });
   const verb = snapshot.profiles.get("operator").tools
-    .get("backlog_capability_prepare").capabilities.get("repo").verbs.get("github_sync");
+    .get("backlog_capability_prepare").entities.get("repo").get("github_sync");
   assert.deepEqual(verb.allow, ["storyId"]);
+});
+
+test("compileProfilesText refuses to compile without an explicit tool surface", () => {
+  assert.throws(
+    () => compileProfilesText("profiles:\n  p:\n    tools:\n      backlog_get: {}\n"),
+    /requires a tool grant surface/,
+  );
 });

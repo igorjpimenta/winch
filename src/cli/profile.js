@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { defaultProfilesPath, loadProfilesForCli } from "../profiles/index.js";
+import { createRuntimeToolSurface } from "../tools/capability-grants.js";
 import { fail, makeLogger } from "./runtime.js";
 
 export async function runProfile({ rest, openStore }) {
@@ -40,7 +41,7 @@ export async function runProfile({ rest, openStore }) {
         snapshot = loadProfilesForCli({
           filePath: defaultProfilesPath(),
           logger,
-          capabilities: store.capability?.modules,
+          surface: createRuntimeToolSurface({ capabilities: store.capability?.modules }),
         });
       } catch (e) {
         fail(String(e?.message ?? e), 1);

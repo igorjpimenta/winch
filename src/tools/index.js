@@ -9,7 +9,7 @@ import { assertCleanTriple } from "../identity/index.js";
 import { resolveRequestConfig } from "../config.js";
 import { TOOL_DEFS } from "./definitions.js";
 import { err } from "./shared.js";
-import { accessAllowsTool, checkToolAccess } from "../profiles/access.js";
+import { authorizeToolCall } from "../profiles/access.js";
 import { createCapabilityTools } from "./capability.js";
 import { createClaimTools } from "./claim.js";
 import { createAcceptWakeTools } from "./accept-wake.js";
@@ -35,32 +35,17 @@ export function createToolHandlers(store, logger) {
     ...createReportTools({ store, logger }),
   };
 
-  const verbDispatch = new Set([
-    "backlog_capability_read",
-    "backlog_capability_bind",
-    "backlog_capability_prepare",
-    "backlog_capability_admin",
-  ]);
-
   async function handle(name, args, identity, meta = null, access = null) {
     assertCleanTriple(identity, `caller identity for ${name}`);
     const fn = handlers[name];
     if (!fn) return err(`unknown tool: ${name}`, "unknown_tool");
-    if (access && !accessAllowsTool(access, name)) {
-      return err(
-        `tool "${name}" is not granted to profile ${access.profileName ?? "unknown"}`,
-        "forbidden",
-        { reason: "tool_not_granted" },
-      );
-    }
-    if (!verbDispatch.has(name)) {
-      const verdict = checkToolAccess(access, name, args);
-      if (!verdict.ok) {
-        return err(verdict.message, "forbidden", {
-          reason: verdict.reason,
-          ...(verdict.arg ? { arg: verdict.arg } : {}),
-        });
-      }
+    const verdict = authorizeToolCall(access, name, args);
+    if (!verdict.ok) {
+      return err(verdict.message, "forbidden", {
+        reason: verdict.reason,
+        ...(verdict.arg ? { arg: verdict.arg } : {}),
+        ...(verdict.extra ?? {}),
+      });
     }
     const cfg = resolveRequestConfig(baseConfig, meta);
     // Implicit session bind: an item-touching call binds the session to that

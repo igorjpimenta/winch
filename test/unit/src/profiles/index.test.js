@@ -4,6 +4,7 @@ import * as facade from "../../../../src/profiles/index.js";
 import * as common from "../../../../src/profiles/common.js";
 import * as compile from "../../../../src/profiles/compile.js";
 import * as lifecycle from "../../../../src/profiles/lifecycle.js";
+import * as surface from "../../../../src/profiles/surface.js";
 
 test("profiles public surface re-exports the module entry points", () => {
   assert.equal(facade.ProfileError, common.ProfileError);
@@ -16,4 +17,5 @@ test("profiles public surface re-exports the module entry points", () => {
   assert.equal(facade.ProfilesManager, lifecycle.ProfilesManager);
   assert.equal(facade.createProfilesManager, lifecycle.createProfilesManager);
   assert.equal(facade.loadProfilesForCli, lifecycle.loadProfilesForCli);
+  assert.equal(facade.createToolSurface, surface.createToolSurface);
 });

@@ -5,7 +5,9 @@ import { makeHarness, ATLAS, WORKER } from "./_harness.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 import { compileProfilesText } from "../../../../src/profiles/index.js";
 import { resolveAccess } from "../../../../src/profiles/access.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
 
+const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 const SNAPSHOT = compileProfilesText(`profiles:
   worker:
     tools:
@@ -38,7 +40,7 @@ const SNAPSHOT = compileProfilesText(`profiles:
       backlog_capability_bind:
         repo:
           bind: {}
-`).snapshot;
+`, { surface: SURFACE }).snapshot;
 const WORKER_ACCESS = resolveAccess(SNAPSHOT, "worker");
 const PLANNER_ACCESS = resolveAccess(SNAPSHOT, "planner");
 const CONSTRAINED_ACCESS = resolveAccess(SNAPSHOT, "constrained");

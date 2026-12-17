@@ -2,15 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compileProfilesText } from "../../../../src/profiles/index.js";
 import {
+  authorizeToolCall,
   canBypassOwnership,
-  checkCapabilityAccess,
   checkConstraint,
-  checkToolAccess,
   fullAccess,
   resolveAccess,
   visibleTools,
 } from "../../../../src/profiles/access.js";
+import { CAPABILITIES } from "../../../../src/capabilities/index.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
 import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
+
+const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 
 const { snapshot } = compileProfilesText(`profiles:
   reader:
@@ -54,7 +57,7 @@ const { snapshot } = compileProfilesText(`profiles:
     extends: bypass
     bypassOwnership: false
     tools: {}
-`);
+`, { surface: SURFACE });
 const access = (name) => resolveAccess(snapshot, name);
 const full = fullAccess();
 
@@ -64,9 +67,10 @@ test("resolveAccess maps one profile, fails closed on unknown and widens only wi
   assert.equal(worker.profileNotFound, false);
   assert.equal(worker.bypassOwnership, false);
   assert.equal(access("missing").profileNotFound, true);
-  assert.equal(checkToolAccess(access("missing"), "backlog_get", {}).reason, "profile_not_found");
+  assert.equal(authorizeToolCall(access("missing"), "backlog_get", {}).reason, "profile_not_found");
   assert.equal(resolveAccess(null, "anything").full, true);
   assert.equal(resolveAccess(null, "anything").bypassOwnership, true);
+  assert.equal(canBypassOwnership(null), false);
 });
 
 test("bypassOwnership inherits and can be overridden to false", () => {
@@ -90,17 +94,17 @@ test("visibleTools returns only compiled tool grants and full access returns eve
 
 test("direct tool constraints report distinct reasons and deny wins over allowValues", () => {
   const reader = access("reader");
-  assert.equal(checkToolAccess(reader, "backlog_get", { id: "x" }).ok, true);
-  const deniedKey = checkToolAccess(reader, "backlog_get", { id: "x", capabilities: ["a"] });
+  assert.equal(authorizeToolCall(reader, "backlog_get", { id: "x" }).ok, true);
+  const deniedKey = authorizeToolCall(reader, "backlog_get", { id: "x", capabilities: ["a"] });
   assert.equal(deniedKey.reason, "arg_key_denied");
-  const notAllowed = checkToolAccess(reader, "backlog_get", { id: "x", extra: 1 });
+  const notAllowed = authorizeToolCall(reader, "backlog_get", { id: "x", extra: 1 });
   assert.equal(notAllowed.reason, "arg_key_not_allowed");
-  const valueDenied = checkToolAccess(reader, "backlog_claim", { dryRun: true });
+  const valueDenied = authorizeToolCall(reader, "backlog_claim", { dryRun: true });
   assert.equal(valueDenied.reason, "arg_value_denied");
-  const valueNotAllowed = checkToolAccess(reader, "backlog_claim", { taskId: "TASK-2" });
+  const valueNotAllowed = authorizeToolCall(reader, "backlog_claim", { taskId: "TASK-2" });
   assert.equal(valueNotAllowed.reason, "arg_value_not_allowed");
   // Omission is allowed: presence/requiredness belongs to the tool schema.
-  assert.equal(checkToolAccess(reader, "backlog_claim", {}).ok, true);
+  assert.equal(authorizeToolCall(reader, "backlog_claim", {}).ok, true);
 });
 
 test("checkConstraint handles empty allow lists and deep JSON equality", () => {
@@ -124,45 +128,45 @@ test("checkConstraint handles empty allow lists and deep JSON equality", () => {
 
 test("verb dispatch checks capability, default envelope, verb and nested args with distinct reasons", () => {
   const reader = access("reader");
-  assert.equal(checkToolAccess(reader, "backlog_capability_read", { name: "repo", itemId: "T" }).ok, true);
-  assert.equal(checkToolAccess(reader, "backlog_capability_read", { name: "workspace", itemId: "T" }).ok, true);
+  assert.equal(authorizeToolCall(reader, "backlog_capability_read", { name: "repo", itemId: "T" }).ok, true);
+  assert.equal(authorizeToolCall(reader, "backlog_capability_read", { name: "workspace", itemId: "T" }).ok, true);
   assert.equal(
-    checkToolAccess(reader, "backlog_capability_read", { name: "repo", verb: "list", args: { itemId: "T" } }).ok,
+    authorizeToolCall(reader, "backlog_capability_read", { name: "repo", verb: "list", args: { itemId: "T" } }).ok,
     true,
   );
   assert.equal(
-    checkToolAccess(reader, "backlog_capability_read", { name: "repo", verb: "list", args: { bogus: 1 } }).reason,
+    authorizeToolCall(reader, "backlog_capability_read", { name: "repo", verb: "list", args: { bogus: 1 } }).reason,
     "arg_key_not_allowed",
   );
   assert.equal(
-    checkToolAccess(reader, "backlog_capability_read", { name: "repo", verb: "check" }).reason,
+    authorizeToolCall(reader, "backlog_capability_read", { name: "repo", verb: "check" }).reason,
     "verb_not_granted",
   );
   assert.equal(
-    checkToolAccess(reader, "backlog_capability_read", { name: "nope" }).reason,
+    authorizeToolCall(reader, "backlog_capability_read", { name: "nope" }).reason,
     "capability_not_granted",
   );
-  assert.equal(checkToolAccess(reader, "backlog_capability_bind", {}).reason, "tool_not_granted");
+  assert.equal(authorizeToolCall(reader, "backlog_capability_bind", {}).reason, "tool_not_granted");
 
   const worker = access("worker");
   assert.equal(
-    checkToolAccess(worker, "backlog_capability_bind", { capability: "repo", verb: "bind", args: { remote: "k" } }).ok,
+    authorizeToolCall(worker, "backlog_capability_bind", { capability: "repo", verb: "bind", args: { remote: "k" } }).ok,
     true,
   );
   assert.equal(
-    checkToolAccess(worker, "backlog_capability_bind", { capability: "repo", verb: "bind", args: { remote: "k", force: true } }).reason,
+    authorizeToolCall(worker, "backlog_capability_bind", { capability: "repo", verb: "bind", args: { remote: "k", force: true } }).reason,
     "arg_key_denied",
   );
-  const prepare = checkToolAccess(reader, "backlog_capability_prepare", {
+  const prepare = authorizeToolCall(reader, "backlog_capability_prepare", {
     capability: "repo", verb: "checkout", args: { force: true },
   });
   assert.equal(prepare.reason, "arg_value_denied");
-  const prepareFalse = checkToolAccess(reader, "backlog_capability_prepare", {
+  const prepareFalse = authorizeToolCall(reader, "backlog_capability_prepare", {
     capability: "repo", verb: "checkout", args: { force: false },
   });
   assert.equal(prepareFalse.ok, true);
   assert.equal(
-    checkCapabilityAccess(reader, "backlog_capability_read", "repo", "prune", {}).reason,
+    authorizeToolCall(reader, "backlog_capability_read", { name: "repo", verb: "prune" }).reason,
     "verb_not_granted",
   );
 });

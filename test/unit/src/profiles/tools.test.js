@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 import { parseYaml } from "../../../../src/profiles/yaml.js";
 import { compileProfileTools } from "../../../../src/profiles/tools.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
 
 const FILE = "/tmp/profiles.yaml";
+const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 
 function compileTools(text) {
   const { doc, lineCounter, value } = parseYaml(text, FILE);
@@ -14,6 +17,7 @@ function compileTools(text) {
     doc,
     lineCounter,
     warnings,
+    SURFACE,
   );
   return { tools, warnings };
 }
@@ -36,7 +40,7 @@ test("compileProfileTools expands wildcards and lets exact keys win", () => {
   assert.equal(tools.get("backlog_claim").kind, "direct");
 });
 
-test("compileProfileTools compiles verb-dispatch grants by class and defaults", () => {
+test("compileProfileTools compiles dispatch grants by admitted actions and defaults", () => {
   const { tools, warnings } = compileTools(`profiles:
   p:
     tools:
@@ -60,20 +64,20 @@ test("compileProfileTools compiles verb-dispatch grants by class and defaults", 
 `);
   assert.deepEqual(warnings, []);
   const read = tools.get("backlog_capability_read");
-  assert.equal(read.capabilities.get("workspace").defaultEnvelope, true);
-  assert.equal(read.capabilities.get("repo").defaultEnvelope, true);
-  assert.deepEqual([...read.capabilities.get("repo").verbs.keys()].sort(), ["list", "read"]);
+  assert.equal(read.kind, "dispatch");
+  assert.deepEqual([...read.entities.get("workspace").keys()], [""]);
+  assert.deepEqual([...read.entities.get("repo").keys()].sort(), ["", "list", "read"]);
 
-  const bind = tools.get("backlog_capability_bind").capabilities.get("repo").verbs.get("bind");
+  const bind = tools.get("backlog_capability_bind").entities.get("repo").get("bind");
   assert.deepEqual(bind.allow, ["remote", "base", "branch"]);
   assert.deepEqual(bind.deny, ["force"]);
 
   assert.deepEqual(
-    [...tools.get("backlog_capability_prepare").capabilities.get("repo").verbs.keys()],
+    [...tools.get("backlog_capability_prepare").entities.get("repo").keys()],
     ["checkout"],
   );
   assert.deepEqual(
-    [...tools.get("backlog_capability_admin").capabilities.get("repo").verbs.keys()].sort(),
+    [...tools.get("backlog_capability_admin").entities.get("repo").keys()].sort(),
     ["prune", "remote_add"],
   );
   assert.equal(tools.has("backlog_capability_list"), true);
@@ -87,7 +91,7 @@ test("compileProfileTools fails closed on unknown or ambiguous tools and verbs",
   );
   assert.throws(
     () => compileTools("profiles:\n  p:\n    tools:\n      backlog_capability_*:\n        repo:\n          bind: {}\n"),
-    /matches both direct and capability tools and must use \{\}/,
+    /matches both direct and dispatched tools and must use \{\}/,
   );
   assert.throws(
     () =>
@@ -130,7 +134,7 @@ test("compileProfileTools fails closed on unknown or ambiguous tools and verbs",
   );
 });
 
-test("compileProfileTools hides exact empty verb tools and wildcard-all grants every class verb", () => {
+test("compileProfileTools hides exact empty dispatch tools and wildcard-all grants every admitted action", () => {
   const hidden = compileTools("profiles:\n  p:\n    tools:\n      backlog_capability_read: {}\n");
   assert.equal(hidden.tools.has("backlog_capability_read"), false);
 
@@ -144,4 +148,19 @@ test("compileProfileTools hides exact empty verb tools and wildcard-all grants e
   assert.equal(all.tools.has("backlog_capability_admin"), true);
   assert.equal(all.tools.has("backlog_capability_list"), true);
   assert.equal(all.tools.has("backlog_capability_describe"), true);
+});
+
+test("entity wildcard reports skipped capabilities instead of swallowing errors", () => {
+  const { tools, warnings } = compileTools(`profiles:
+  p:
+    tools:
+      backlog_capability_read:
+        '*':
+          read: {}
+`);
+  const read = tools.get("backlog_capability_read");
+  assert.equal(read.entities.has("repo"), true);
+  assert.equal(read.entities.has("workspace"), false);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0].message, /capability wildcard skipped workspace for backlog_capability_read/);
 });

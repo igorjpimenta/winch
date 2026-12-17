@@ -350,8 +350,8 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
   assert.equal(directNotAllowed.status, 403);
   assert.equal(directNotAllowed.message.error.data.reason, "arg_key_not_allowed");
 
-  // Class admission runs before profile policy: a wrong-class verb is a
-  // rejected tool result, not a 403.
+  // Profile policy runs before capability admission: planner has no workspace
+  // grant, so the wrong-class verb is denied by profile before class checks.
   const wrongClass = await callTool(base, {
     profileToken: planner, sessionId, name: "backlog_capability_read",
     args: {
@@ -359,9 +359,25 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
       winch_agent: "a", winch_session: "s",
     },
   });
-  assert.equal(wrongClass.status, 200);
-  assert.equal(wrongClass.message.result.isError, true);
-  assert.match(wrongClass.message.result.content[0].text, /workspace: provision is a prepare verb/);
+  assert.equal(wrongClass.status, 403);
+  assert.equal(wrongClass.message.error.code, -32003);
+  assert.equal(wrongClass.message.error.data.reason, "capability_not_granted");
+});
+
+test("allowed capability calls preserve nested args through HTTP argument validation", async () => {
+  const base = await start({ profiles: PROFILES });
+  const planner = store.mcpToken.add({ profile: "planner" }).token;
+  const sessionId = await openSession(base, planner);
+  const res = await callTool(base, {
+    profileToken: planner, sessionId, name: "backlog_capability_read",
+    args: {
+      name: "repo", verb: "list", args: { itemId: "TASK-nope" },
+      winch_agent: "a", winch_session: "s",
+    },
+  });
+  assert.equal(res.status, 200, res.text);
+  assert.notEqual(res.message.result.isError, true, res.text);
+  assert.deepEqual(JSON.parse(res.message.result.content[0].text), []);
 });
 
 test("the same session follows the profile token on each request, not connection state", async () => {

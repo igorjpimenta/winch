@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { lastGoodPath } from "../../../../src/profiles/common.js";
+import { CAPABILITIES } from "../../../../src/capabilities/index.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
 import {
   ProfilesManager,
   createProfilesManager,
@@ -11,6 +13,7 @@ import {
 } from "../../../../src/profiles/lifecycle.js";
 
 const FIXED = () => new Date("2026-12-15T15:03:00Z");
+const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 
 function tempDir(t, prefix = "winch-profiles-") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -30,7 +33,7 @@ async function waitFor(fn, timeoutMs = 2000) {
 test("createProfilesManager returns a manager with the configured path", (t) => {
   const dir = tempDir(t);
   const file = path.join(dir, "profiles.yaml");
-  const manager = createProfilesManager({ filePath: file, clock: FIXED });
+  const manager = createProfilesManager({ filePath: file, clock: FIXED, surface: SURFACE });
   t.after(() => manager.close());
   assert.ok(manager instanceof ProfilesManager);
   assert.equal(manager.filePath, file);
@@ -54,7 +57,7 @@ test("warning comments are appended once before last-good refresh and watcher se
 `);
   const logs = [];
   const logger = { info: (m) => logs.push(m), warn: (m) => logs.push(m) };
-  const manager = new ProfilesManager({ filePath: file, logger, clock: FIXED, watchIntervalMs: 50 });
+  const manager = new ProfilesManager({ filePath: file, logger, clock: FIXED, watchIntervalMs: 50, surface: SURFACE });
   t.after(() => manager.close());
   const started = manager.start();
   assert.equal(started.mode, "loaded");
@@ -74,7 +77,7 @@ test("startup invalid without last-good refuses and leaves a rejected copy with 
   const file = path.join(dir, "profiles.yaml");
   const body = "profiles:\n  worker:\n    tools:\n      backlog_typo: {}\n";
   fs.writeFileSync(file, body);
-  const manager = new ProfilesManager({ filePath: file, logger: null, clock: FIXED });
+  const manager = new ProfilesManager({ filePath: file, logger: null, clock: FIXED, surface: SURFACE });
   assert.throws(() => manager.start(), /refused profiles file/);
   assert.equal(fs.existsSync(file), false, "invalid active file was renamed");
   const rejected = fs.readdirSync(dir).find((name) => name.endsWith(".rejected"));
@@ -95,12 +98,12 @@ test("invalid startup with last-good restores it and serves; rejected copies nev
     tools:
       backlog_get: {}
 `);
-  const first = new ProfilesManager({ filePath: file, logger: null, clock: FIXED });
+  const first = new ProfilesManager({ filePath: file, logger: null, clock: FIXED, surface: SURFACE });
   first.start();
   first.close();
   const lastGood = fs.readFileSync(lastGoodPath(file), "utf8");
   fs.writeFileSync(file, "profiles:\n  p:\n    tools:\n      missing_tool: {}\n");
-  const second = new ProfilesManager({ filePath: file, logger: null, clock: FIXED });
+  const second = new ProfilesManager({ filePath: file, logger: null, clock: FIXED, surface: SURFACE });
   t.after(() => second.close());
   const result = second.start();
   assert.equal(result.mode, "last-good");
@@ -123,7 +126,7 @@ test("reload swaps a valid snapshot, rejects bad edits and keeps serving last-go
     tools:
       backlog_get: {}
 `);
-  const manager = new ProfilesManager({ filePath: file, logger: null, clock: FIXED, watchIntervalMs: 50 });
+  const manager = new ProfilesManager({ filePath: file, logger: null, clock: FIXED, watchIntervalMs: 50, surface: SURFACE });
   t.after(() => manager.close());
   manager.start();
   assert.equal(manager.snapshot.profiles.has("p"), true);
@@ -152,7 +155,7 @@ test("reload swaps a valid snapshot, rejects bad edits and keeps serving last-go
 test("watcher starts when the fixed path is absent and loads a file created later", async (t) => {
   const dir = tempDir(t);
   const file = path.join(dir, "profiles.yaml");
-  const manager = new ProfilesManager({ filePath: file, logger: null, clock: FIXED, watchIntervalMs: 50 });
+  const manager = new ProfilesManager({ filePath: file, logger: null, clock: FIXED, watchIntervalMs: 50, surface: SURFACE });
   t.after(() => manager.close());
   const started = manager.start();
   assert.equal(started.mode, "absent");
@@ -174,11 +177,16 @@ test("CLI loader refuses absent active file even with last-good, and falls back 
     tools:
       backlog_get: {}
 `);
-  assert.throws(() => loadProfilesForCli({ filePath: file, logger: null, clock: FIXED }), /profiles file not found/);
+  assert.throws(() => loadProfilesForCli({ filePath: file, logger: null, clock: FIXED, surface: SURFACE }), /profiles file not found/);
 
   fs.writeFileSync(file, "profiles:\n  q:\n    tools:\n      nope: {}\n");
-  const snapshot = loadProfilesForCli({ filePath: file, logger: null, clock: FIXED });
+  const snapshot = loadProfilesForCli({ filePath: file, logger: null, clock: FIXED, surface: SURFACE });
   assert.equal(snapshot.profiles.has("p"), true);
   assert.equal(fs.existsSync(file), true);
   assert.equal(fs.readdirSync(dir).filter((name) => name.endsWith(".rejected")).length, 1);
+});
+
+test("profiles manager and CLI loader refuse to run without an explicit tool surface", () => {
+  assert.throws(() => new ProfilesManager({ filePath: "/tmp/none.yaml" }), /requires a tool grant surface/);
+  assert.throws(() => loadProfilesForCli({ filePath: "/tmp/none.yaml" }), /requires a tool grant surface/);
 });

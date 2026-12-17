@@ -1,19 +1,6 @@
-import { CAPABILITIES } from "../capabilities/index.js";
-import { CAPABILITY_TOOL_META, TOOL_DEFS } from "../tools/definitions.js";
 import { isPlainObject } from "./common.js";
 import { frameError } from "./yaml.js";
 import { parseConstraint } from "./constraints.js";
-
-const VERB_DISPATCH_TOOLS = new Set(Object.keys(CAPABILITY_TOOL_META));
-const TOOL_BY_NAME = new Map(TOOL_DEFS.map((def) => [def.name, def]));
-
-function toolClass(toolName) {
-  return CAPABILITY_TOOL_META[toolName]?.class;
-}
-
-function isDefaultEnvelopeTool(toolName) {
-  return toolClass(toolName) === "read";
-}
 
 function globRegex(pattern) {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
@@ -24,158 +11,157 @@ function specificity(pattern) {
   return pattern.replace(/\*/g, "").length;
 }
 
-function verbNames(capability, capabilities) {
-  return Object.keys(capabilities[capability]?.meta?.verbs ?? {});
-}
-
-function admittedVerbs(capability, toolName, capabilities) {
-  const verbs = capabilities[capability]?.meta?.verbs ?? {};
-  const matchClass = toolClass(toolName);
-  return Object.entries(verbs)
-    .filter(([, meta]) => meta.class === matchClass)
-    .map(([verb]) => verb)
-    .sort();
-}
-
-function isAdmittedVerb(capability, verb, toolName, capabilities) {
-  const meta = capabilities[capability]?.meta?.verbs?.[verb];
-  if (!meta) return false;
-  return meta.class === toolClass(toolName);
-}
-
-function compileVerbEntry(capability, body, toolName, segments, doc, lineCounter, warnings, capabilities) {
-  if (!capabilities[capability]) {
-    throw frameError(
-      doc,
-      lineCounter,
-      segments,
-      `unknown capability "${capability}" (known: ${Object.keys(capabilities).join(", ")})`,
-    );
-  }
-  if (!isPlainObject(body)) {
-    throw frameError(doc, lineCounter, segments, "capability body must be a map of verbs");
-  }
-  const keys = Object.keys(body);
-  if (keys.length === 0) {
-    if (isDefaultEnvelopeTool(toolName)) {
-      return { defaultEnvelope: true, verbs: new Map() };
-    }
-    throw frameError(
-      doc,
-      lineCounter,
-      segments,
-      "empty capability entry grants no verbs (use verb names or '*')",
-    );
-  }
-  const verbs = new Map();
-  let defaultEnvelope = false;
-  for (const verbKey of keys) {
-    const verbBody = body[verbKey];
-    if (verbKey === "*") {
-      const admitted = admittedVerbs(capability, toolName, capabilities);
-      if (admitted.length === 0) {
-        throw frameError(
-          doc,
-          lineCounter,
-          [...segments, verbKey],
-          `wildcard admits no ${toolName} verbs for ${capability}`,
-        );
-      }
-      for (const verb of admitted) {
-        const syntax = capabilities[capability].meta.verbs[verb].args ?? { type: "object", properties: {} };
-        verbs.set(
-          verb,
-          parseConstraint(verbBody, [...segments, verbKey], syntax, doc, lineCounter, warnings),
-        );
-      }
-      if (isDefaultEnvelopeTool(toolName)) defaultEnvelope = true;
-      continue;
-    }
-    if (!capabilities[capability].meta.verbs?.[verbKey]) {
-      throw frameError(
-        doc,
-        lineCounter,
-        [...segments, verbKey],
-        `unknown verb "${verbKey}" for capability ${capability} (declared: ${verbNames(capability, capabilities).join(", ") || "(none)"})`,
-      );
-    }
-    if (!isAdmittedVerb(capability, verbKey, toolName, capabilities)) {
-      const actual = capabilities[capability].meta.verbs[verbKey].class;
-      throw frameError(
-        doc,
-        lineCounter,
-        [...segments, verbKey],
-        `verb "${verbKey}" is class ${actual} and is not admitted by ${toolName}`,
-      );
-    }
-    const syntax = capabilities[capability].meta.verbs[verbKey].args ?? { type: "object", properties: {} };
-    verbs.set(
-      verbKey,
-      parseConstraint(verbBody, [...segments, verbKey], syntax, doc, lineCounter, warnings),
-    );
-    if (isDefaultEnvelopeTool(toolName) && verbKey === "read") defaultEnvelope = true;
-  }
-  return { defaultEnvelope, verbs };
-}
-
 function compileUnrestrictedConstraint() {
   return { allow: null, deny: [], allowValues: new Map(), denyValues: new Map() };
 }
 
-function compileVerbToolBody(body, toolName, segments, doc, lineCounter, warnings, capabilities, { wildcardAll = false } = {}) {
+function actionNames(actions) {
+  return [...actions.keys()].sort();
+}
+
+function compileDispatchEntry(entity, body, descriptor, segments, doc, lineCounter, warnings) {
+  const actions = descriptor.entities.get(entity);
+  if (!actions) {
+    throw frameError(
+      doc,
+      lineCounter,
+      segments,
+      `unknown ${descriptor.entityLabel} "${entity}" (known: ${[...descriptor.entities.keys()].join(", ")})`,
+    );
+  }
+  if (!isPlainObject(body)) {
+    throw frameError(
+      doc,
+      lineCounter,
+      segments,
+      `${descriptor.entityLabel} body must be a map of ${descriptor.actionLabel}s`,
+    );
+  }
+  const hasDefaultEnvelope = descriptor.defaultEnvelopeAction !== null;
+  const keys = Object.keys(body);
+  const compiled = new Map();
+  if (keys.length === 0) {
+    if (hasDefaultEnvelope) {
+      compiled.set("", compileUnrestrictedConstraint());
+      return compiled;
+    }
+    throw frameError(
+      doc,
+      lineCounter,
+      segments,
+      `empty ${descriptor.entityLabel} entry grants no ${descriptor.actionLabel}s (use ${descriptor.actionLabel} names or '*')`,
+    );
+  }
+  for (const actionKey of keys) {
+    const actionBody = body[actionKey];
+    if (actionKey === "*") {
+      const admitted = actionNames(actions).filter((name) => actions.get(name).admitted);
+      if (admitted.length === 0) {
+        throw frameError(
+          doc,
+          lineCounter,
+          [...segments, actionKey],
+          `wildcard admits no ${descriptor.toolName} ${descriptor.actionLabel}s for ${entity}`,
+        );
+      }
+      for (const actionName of admitted) {
+        const meta = actions.get(actionName);
+        compiled.set(
+          actionName,
+          parseConstraint(actionBody, [...segments, actionKey], meta.schema, doc, lineCounter, warnings),
+        );
+      }
+      if (hasDefaultEnvelope) compiled.set("", compileUnrestrictedConstraint());
+      continue;
+    }
+    const meta = actions.get(actionKey);
+    if (!meta) {
+      throw frameError(
+        doc,
+        lineCounter,
+        [...segments, actionKey],
+        `unknown ${descriptor.actionLabel} "${actionKey}" for ${descriptor.entityLabel} ${entity} (declared: ${actionNames(actions).join(", ") || "(none)"})`,
+      );
+    }
+    if (!meta.admitted) {
+      throw frameError(
+        doc,
+        lineCounter,
+        [...segments, actionKey],
+        `${descriptor.actionLabel} "${actionKey}" is class ${meta.class} and is not admitted by ${descriptor.toolName}`,
+      );
+    }
+    compiled.set(
+      actionKey,
+      parseConstraint(actionBody, [...segments, actionKey], meta.schema, doc, lineCounter, warnings),
+    );
+    if (hasDefaultEnvelope && actionKey === descriptor.defaultEnvelopeAction) {
+      compiled.set("", compileUnrestrictedConstraint());
+    }
+  }
+  return compiled;
+}
+
+function unrestrictedEntityGrant(actions, hasDefaultEnvelope) {
+  const compiled = new Map();
+  for (const actionName of actionNames(actions)) {
+    if (actions.get(actionName).admitted) compiled.set(actionName, compileUnrestrictedConstraint());
+  }
+  if (hasDefaultEnvelope) compiled.set("", compileUnrestrictedConstraint());
+  return compiled;
+}
+
+function compileDispatchBody(body, descriptor, segments, doc, lineCounter, warnings, { wildcardAll = false } = {}) {
   if (!isPlainObject(body)) {
     throw frameError(doc, lineCounter, segments, "tool body must be a map");
   }
   const keys = Object.keys(body);
+  const hasDefaultEnvelope = descriptor.defaultEnvelopeAction !== null;
   if (keys.length === 0) {
     if (wildcardAll) {
-      const caps = new Map();
-      for (const capability of Object.keys(capabilities)) {
-        const admitted = admittedVerbs(capability, toolName, capabilities);
-        const verbs = new Map();
-        for (const verb of admitted) verbs.set(verb, compileUnrestrictedConstraint());
-        if (isDefaultEnvelopeTool(toolName) || admitted.length) {
-          caps.set(capability, {
-            defaultEnvelope: isDefaultEnvelopeTool(toolName),
-            verbs,
-          });
-        }
+      const grants = new Map();
+      for (const [entity, actions] of descriptor.entities) {
+        const compiled = unrestrictedEntityGrant(actions, hasDefaultEnvelope);
+        if (hasDefaultEnvelope || compiled.size > 0) grants.set(entity, compiled);
       }
-      return caps;
+      return grants;
     }
-    // Exact verb-dispatch tool body {} grants nothing, so the tool is hidden.
+    // Exact dispatched tool body {} grants nothing, so the tool is hidden.
     return new Map();
   }
-  const caps = new Map();
-  let wildcardCaps = null;
-  for (const capKey of Object.keys(body)) {
-    const entryBody = body[capKey];
-    if (capKey === "*") {
-      wildcardCaps = entryBody;
+  const grants = new Map();
+  let wildcardBody = null;
+  for (const entityKey of keys) {
+    const entryBody = body[entityKey];
+    if (entityKey === "*") {
+      wildcardBody = entryBody;
       continue;
     }
-    caps.set(
-      capKey,
-      compileVerbEntry(capKey, entryBody, toolName, [...segments, capKey], doc, lineCounter, warnings, capabilities),
+    grants.set(
+      entityKey,
+      compileDispatchEntry(entityKey, entryBody, descriptor, [...segments, entityKey], doc, lineCounter, warnings),
     );
   }
-  if (wildcardCaps !== null) {
+  if (wildcardBody !== null) {
     const expanded = new Map();
-    for (const capability of Object.keys(capabilities)) {
+    for (const entity of descriptor.entities.keys()) {
       try {
-        const compiled = compileVerbEntry(
-          capability,
-          wildcardCaps,
-          toolName,
+        const compiled = compileDispatchEntry(
+          entity,
+          wildcardBody,
+          descriptor,
           [...segments, "*"],
           doc,
           lineCounter,
           [],
-          capabilities,
         );
-        if (compiled.verbs.size > 0 || compiled.defaultEnvelope) expanded.set(capability, compiled);
-      } catch {
-        // A capability whose verbs make this spec invalid is simply not matched.
+        if (compiled.size > 0) expanded.set(entity, compiled);
+      } catch (err) {
+        const detail = err?.detail ?? err?.message ?? String(err);
+        warnings.push({
+          path: [...segments, "*"].join("."),
+          message: `${descriptor.entityLabel} wildcard skipped ${entity} for ${descriptor.toolName}: ${detail}`,
+        });
       }
     }
     if (expanded.size === 0) {
@@ -183,36 +169,40 @@ function compileVerbToolBody(body, toolName, segments, doc, lineCounter, warning
         doc,
         lineCounter,
         [...segments, "*"],
-        "capability wildcard '*' matched no capability valid for this tool",
+        `${descriptor.entityLabel} wildcard '*' matched no ${descriptor.entityLabel} valid for this tool`,
       );
     }
-    for (const [capability, compiled] of expanded) {
-      if (!caps.has(capability)) caps.set(capability, compiled);
+    for (const [entity, compiled] of expanded) {
+      if (!grants.has(entity)) grants.set(entity, compiled);
     }
   }
-  if (caps.size === 0) {
-    // Only reachable for exact {} which is handled above; keep fail closed.
-    return new Map();
-  }
-  return caps;
+  return grants;
 }
 
 function compileDirectBody(body, schema, segments, doc, lineCounter, warnings) {
   return parseConstraint(body, segments, schema, doc, lineCounter, warnings);
 }
 
-export function compileProfileTools(profileName, tools, doc, lineCounter, warnings, capabilities = CAPABILITIES) {
+function requireSurface(surface) {
+  if (!surface || typeof surface.dispatchFor !== "function" || !(surface.defsByName instanceof Map)) {
+    throw new Error("winch: profiles compilation requires a tool grant surface");
+  }
+  return surface;
+}
+
+export function compileProfileTools(profileName, tools, doc, lineCounter, warnings, surface) {
+  surface = requireSurface(surface);
   const profilePath = ["profiles", profileName, "tools"];
   const entries = [];
   for (const [pattern, body] of Object.entries(tools ?? {})) {
     const toolPath = [...profilePath, pattern];
-    const exact = TOOL_BY_NAME.has(pattern);
+    const exact = surface.defsByName.has(pattern);
     let matched;
     if (exact) {
       matched = [pattern];
     } else if (pattern.includes("*")) {
       const re = globRegex(pattern);
-      matched = TOOL_DEFS.map((def) => def.name).filter((name) => re.test(name));
+      matched = surface.toolNames.filter((name) => re.test(name));
     } else {
       matched = [];
     }
@@ -224,36 +214,48 @@ export function compileProfileTools(profileName, tools, doc, lineCounter, warnin
         "unknown tool (pattern matched nothing)",
       );
     }
-    const matchedDefs = matched.map((name) => TOOL_BY_NAME.get(name));
-    const hasVerb = matchedDefs.some((def) => VERB_DISPATCH_TOOLS.has(def.name));
-    const hasDirect = matchedDefs.some((def) => !VERB_DISPATCH_TOOLS.has(def.name));
-    if (!exact && hasVerb && hasDirect) {
+    const matchedDefs = matched.map((name) => surface.defsByName.get(name));
+    const hasDispatch = matchedDefs.some((def) => surface.isDispatch(def.name));
+    const hasDirect = matchedDefs.some((def) => !surface.isDispatch(def.name));
+    if (!exact && hasDispatch && hasDirect) {
       if (!isPlainObject(body) || Object.keys(body).length !== 0) {
         throw frameError(
           doc,
           lineCounter,
           toolPath,
-          `wildcard "${pattern}" matches both direct and capability tools and must use {}`,
+          `wildcard "${pattern}" matches both direct and dispatched tools and must use {}`,
         );
       }
     }
     const isWildcard = !exact;
     for (const def of matchedDefs) {
-      const isVerb = VERB_DISPATCH_TOOLS.has(def.name);
+      const descriptor = surface.dispatchFor(def.name);
       let grant;
-      if (isVerb) {
-        const caps = compileVerbToolBody(
+      if (descriptor) {
+        const entities = compileDispatchBody(
           body,
-          def.name,
+          descriptor,
           toolPath,
           doc,
           lineCounter,
           warnings,
-          capabilities,
           { wildcardAll: isWildcard && (!isPlainObject(body) || Object.keys(body).length === 0) },
         );
-        if (caps.size === 0) continue;
-        grant = { kind: "verb", toolName: def.name, capabilities: caps };
+        if (entities.size === 0) continue;
+        grant = {
+          kind: "dispatch",
+          toolName: def.name,
+          selectorPath: descriptor.selectorPath,
+          actionPath: descriptor.actionPath,
+          actionArgsPath: descriptor.actionArgsPath,
+          entityLabel: descriptor.entityLabel,
+          actionLabel: descriptor.actionLabel,
+          entityReason: descriptor.entityReason,
+          actionReason: descriptor.actionReason,
+          detailKeys: descriptor.detailKeys,
+          defaultEnvelopeLabel: descriptor.defaultEnvelopeLabel,
+          entities,
+        };
       } else {
         grant = {
           kind: "direct",

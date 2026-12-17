@@ -6,7 +6,7 @@
 // single-profile policy gate.
 
 import { isDeepStrictEqual } from "node:util";
-import { CAPABILITY_TOOL_META, TOOL_DEFS } from "../tools/definitions.js";
+import { TOOL_DEFS } from "../tools/definitions.js";
 
 const DEFS_BY_NAME = new Map(TOOL_DEFS.map((def) => [def.name, def]));
 
@@ -70,7 +70,7 @@ export function visibleTools(access, defs = TOOL_DEFS) {
 }
 
 export function canBypassOwnership(access) {
-  if (!access) return true;
+  if (!access) return false;
   return Boolean(access.full || access.bypassOwnership);
 }
 
@@ -80,6 +80,15 @@ function denied(reason, message, extra = {}) {
 
 function present(args, key) {
   return Object.hasOwn(args, key) && args[key] !== undefined;
+}
+
+function valueAtPath(root, path) {
+  let current = root;
+  for (const key of path ?? []) {
+    if (current === null || typeof current !== "object") return undefined;
+    current = current[key];
+  }
+  return current;
 }
 
 export function checkConstraint(constraint, rawArgs) {
@@ -133,63 +142,56 @@ export function checkConstraint(constraint, rawArgs) {
   return { ok: true };
 }
 
-const VERB_DISPATCH = new Set(Object.keys(CAPABILITY_TOOL_META));
-
-function capabilityFromArgs(toolName, args) {
-  const meta = CAPABILITY_TOOL_META[toolName];
-  if (!meta) return "";
-  const raw = args?.[meta.capabilityArg];
+function trimmedPathValue(root, path) {
+  const raw = valueAtPath(root, path);
   return typeof raw === "string" ? raw.trim() : "";
 }
 
-export function checkCapabilityAccess(access, toolName, capability, verb, verbArgs) {
-  if (!access || access.full) return { ok: true };
-  if (access.profileNotFound) {
+function checkDispatchAccess(access, grant, args) {
+  const toolName = grant.toolName;
+  const selector = trimmedPathValue(args, grant.selectorPath);
+  const action = trimmedPathValue(args, grant.actionPath);
+  const entityGrant = grant.entities.get(selector);
+  if (!entityGrant) {
+    const extra = {};
+    if (grant.detailKeys?.entity) extra[grant.detailKeys.entity] = selector;
     return denied(
-      "profile_not_found",
-      `profile "${access.profileName ?? ""}" is not present in the current profiles file`,
+      grant.entityReason,
+      `${grant.entityLabel} "${selector}" is not granted for ${toolName}`,
+      { extra },
     );
   }
-  const grant = access.tools?.get(toolName);
-  if (!grant) {
-    return denied("tool_not_granted", `tool "${toolName}" is not granted to profile ${access.profileName}`);
-  }
-  if (grant.kind !== "verb") {
-    return denied("tool_not_granted", `tool "${toolName}" is not granted as a capability tool`);
-  }
-  const capGrant = grant.capabilities?.get(capability);
-  if (!capGrant) {
-    return denied(
-      "capability_not_granted",
-      `capability "${capability}" is not granted for ${toolName}`,
-      { capability },
-    );
-  }
-  const verbName = typeof verb === "string" ? verb.trim() : "";
-  if (!verbName) {
-    if (CAPABILITY_TOOL_META[toolName]?.class === "read" && capGrant.defaultEnvelope) return { ok: true };
-    return denied(
-      "verb_not_granted",
-      `${capability}: default read envelope is not granted`,
-      { capability },
-    );
-  }
-  const constraint = capGrant.verbs?.get(verbName);
+  const actionKey = action || "";
+  const constraint = entityGrant.get(actionKey);
   if (!constraint) {
+    const extra = {};
+    if (grant.detailKeys?.entity) extra[grant.detailKeys.entity] = selector;
+    if (actionKey) {
+      if (grant.detailKeys?.action) extra[grant.detailKeys.action] = action;
+      return denied(
+        grant.actionReason,
+        `${selector}: ${grant.actionLabel} "${action}" is not granted to profile ${access.profileName}`,
+        { extra },
+      );
+    }
     return denied(
-      "verb_not_granted",
-      `${capability}: verb "${verbName}" is not granted to profile ${access.profileName}`,
-      { capability, verb: verbName },
+      grant.actionReason,
+      `${selector}: ${grant.defaultEnvelopeLabel ?? `default ${grant.actionLabel} envelope`} is not granted`,
+      { extra },
     );
   }
-  const verdict = checkConstraint(constraint, verbArgs);
+  const constraintArgs = valueAtPath(args, grant.actionArgsPath ?? []);
+  const verdict = checkConstraint(constraint, constraintArgs);
   if (!verdict.ok) {
-    return { ...verdict, capability, verb: verbName };
+    const extra = {};
+    if (grant.detailKeys?.entity) extra[grant.detailKeys.entity] = selector;
+    if (grant.detailKeys?.action) extra[grant.detailKeys.action] = action;
+    return { ...verdict, extra };
   }
   return { ok: true };
 }
 
-export function checkToolAccess(access, defOrName, args) {
+export function authorizeToolCall(access, defOrName, args) {
   if (!access || access.full) return { ok: true };
   if (access.profileNotFound) {
     return denied(
@@ -205,10 +207,8 @@ export function checkToolAccess(access, defOrName, args) {
   if (grant.kind === "direct") {
     return checkConstraint(grant.constraint, args);
   }
-  if (grant.kind === "verb") {
-    const capability = capabilityFromArgs(toolName, args);
-    const verb = typeof args?.verb === "string" ? args.verb.trim() : "";
-    return checkCapabilityAccess(access, toolName, capability, verb, args?.args);
+  if (grant.kind === "dispatch") {
+    return checkDispatchAccess(access, grant, args);
   }
   return { ok: true };
 }
@@ -216,5 +216,3 @@ export function checkToolAccess(access, defOrName, args) {
 export function assertToolDefRegistered(name) {
   return DEFS_BY_NAME.has(name);
 }
-
-export { VERB_DISPATCH };

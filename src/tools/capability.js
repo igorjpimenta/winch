@@ -1,5 +1,5 @@
 import { ok, err } from "./shared.js";
-import { checkCapabilityAccess, canBypassOwnership } from "../profiles/access.js";
+import { ownershipGate } from "./ownership.js";
 import { CAPABILITY_TOOL_META } from "./definitions.js";
 
 const CLASS_TOOL = Object.fromEntries(
@@ -71,10 +71,9 @@ function validateVerbArgs(name, verb, schema, raw) {
 }
 
 function ownershipRefusal(store, name, itemId, identity, access) {
-  if (canBypassOwnership(access)) return null;
   const item = store.item.get(itemId);
   if (!item) return err(`${name}: not found: ${itemId}`, "not_found", { capability: name, itemId });
-  if (item.assignee_agent !== identity.agent) {
+  if (!ownershipGate({ access, item, identity }).ok) {
     return err(`${name}: ${itemId} is not assigned to you`, "not_owned", { capability: name, itemId });
   }
   return null;
@@ -94,19 +93,6 @@ async function runVerb({ store, name, verb, itemId, args, toolClass, identity, a
       `${name}: ${verb} is a ${actualClass} verb — call ${CLASS_TOOL[actualClass] ?? "the matching capability tool"}`,
       "rejected",
       { capability: name, verb, class: actualClass },
-    );
-  }
-  const verdict = checkCapabilityAccess(access, toolName, name, verb, args);
-  if (!verdict.ok) {
-    return err(
-      verdict.message,
-      "forbidden",
-      {
-        reason: verdict.reason,
-        capability: name,
-        verb,
-        profile: access?.profileName ?? null,
-      },
     );
   }
   if (!store.capability.enabled(name)) {
@@ -150,44 +136,6 @@ function readName(args, toolName) {
   const name = typeof raw === "string" ? raw.trim() : "";
   if (!name) return { error: err(`${toolName}: ${key} is required`, "rejected") };
   return { name };
-}
-
-export function checkVerbAdmission(store, toolName, args) {
-  const meta = CAPABILITY_TOOL_META[toolName];
-  const toolClass = meta?.class;
-  if (!toolClass) return { ok: true };
-  const name = capabilityFromArgs(toolName, args);
-  if (!name) return { ok: false, code: "rejected", message: `${toolName}: name is required` };
-  if (!capabilityModule(store, name)) {
-    return { ok: false, code: "not_found", message: `${toolName}: unknown capability: ${name}`, capability: name };
-  }
-  const verb = typeof args?.verb === "string" ? args.verb.trim() : "";
-  if (!verb) {
-    if (toolClass === "read") return { ok: true };
-    return { ok: false, code: "rejected", message: `${toolName}: verb is required`, capability: name };
-  }
-  const verbMeta = verbsOf(store, name)[verb];
-  if (!verbMeta) {
-    return { ok: false, code: "rejected", message: declaredVerbError(store, name, verb), capability: name, verb };
-  }
-  const admitted = verbMeta.class === toolClass;
-  if (!admitted) {
-    return {
-      ok: false,
-      code: "rejected",
-      message: `${name}: ${verb} is a ${verbMeta.class} verb — call ${CLASS_TOOL[verbMeta.class] ?? "the matching capability tool"}`,
-      capability: name,
-      verb,
-    };
-  }
-  return { ok: true };
-}
-
-function capabilityFromArgs(toolName, args) {
-  const meta = CAPABILITY_TOOL_META[toolName];
-  if (!meta) return "";
-  const raw = args?.[meta.capabilityArg];
-  return typeof raw === "string" ? raw.trim() : "";
 }
 
 export function createCapabilityTools({ store, logger }) {
@@ -269,16 +217,6 @@ export function createCapabilityTools({ store, logger }) {
       }
       if (!capabilityModule(store, name)) {
         return err(`backlog_capability_read: unknown capability: ${name}`, "not_found", { capability: name });
-      }
-      if (access && !access.full) {
-        const verdict = checkCapabilityAccess(access, "backlog_capability_read", name, "", null);
-        if (!verdict.ok) {
-          return err(verdict.message, "forbidden", {
-            reason: verdict.reason,
-            capability: name,
-            profile: access.profileName ?? null,
-          });
-        }
       }
       const itemId = args?.itemId ?? null;
       if (!itemId) return err("backlog_capability_read: itemId is required", "rejected");
