@@ -12,8 +12,10 @@ import {
 } from "./tokens.js";
 import {
   parseClientCredentials,
+  parseDeviceClientId,
   redact,
   resolveRedirectUri,
+  runDeviceLoginFlow,
   runLoginFlow,
 } from "./oauth.js";
 import { parsePollMs, readSyncLease } from "./poll.js";
@@ -79,11 +81,17 @@ export async function runGithubCommand(argv = [], ctx = {}) {
       stderr.write("usage: winch plugins github login [--no-open]\n");
       return 2;
     }
+    const hasClientSecret = typeof env?.WINCH_GITHUB_CLIENT_SECRET === "string" &&
+      env.WINCH_GITHUB_CLIENT_SECRET.trim() !== "";
     try {
       const keyInfo = parseTokenKey(env);
       if (!keyInfo.ok) throw new Error(`plugin disabled: ${keyInfo.reason}`);
-      parseClientCredentials(env);
-      resolveRedirectUri(env);
+      if (hasClientSecret) {
+        parseClientCredentials(env);
+        resolveRedirectUri(env);
+      } else {
+        parseDeviceClientId(env);
+      }
     } catch (err) {
       stderr.write(`winch: ${redact(String(err?.message ?? err), secretList(env))}\n`);
       return 1;
@@ -91,7 +99,8 @@ export async function runGithubCommand(argv = [], ctx = {}) {
     let store = null;
     try {
       store = openStore();
-      await runLoginFlow({
+      const login = hasClientSecret ? runLoginFlow : runDeviceLoginFlow;
+      await login({
         store,
         env,
         stdout,

@@ -75,13 +75,13 @@ test("login validates key and client credentials before opening the store", asyn
 
   const stderr2 = memoryWriter();
   const codeCreds = await runGithubCommand(["login"], {
-    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY, WINCH_GITHUB_CLIENT_ID: "bad id" },
     openStore: open,
     stdout: memoryWriter(),
     stderr: stderr2,
   });
   assert.equal(codeCreds, 1);
-  assert.match(stderr2.toString(), /WINCH_GITHUB_CLIENT_ID is required for login/);
+  assert.match(stderr2.toString(), /WINCH_GITHUB_CLIENT_ID must not contain whitespace/);
   assert.equal(stderr2.toString().includes(TOKEN_KEY), false);
 
   const stderr3 = memoryWriter();
@@ -159,6 +159,56 @@ test("login CLI completes the loopback OAuth flow and stores only encrypted cred
   const stored = JSON.stringify(row);
   assert.equal(stored.includes(accessToken), false);
   assert.equal(stored.includes(TOKEN_KEY), false);
+});
+
+test("login CLI defaults to GitHub device flow and stores encrypted credentials", async (t) => {
+  const { store } = await makePluginStore(t);
+  const accessToken = "gho_device_cli_token";
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url, opts) => {
+    if (String(url) === "https://github.com/login/device/code") {
+      const body = JSON.parse(opts.body);
+      assert.equal(body.scope, "repo read:user");
+      assert.equal(body.client_id, "178c6fc778ccc68e1d6a");
+      return response(200, {
+        device_code: "device-secret-code",
+        user_code: "ABCD-EFGH",
+        verification_uri: "https://github.com/login/device",
+        expires_in: 60,
+        interval: 1,
+      });
+    }
+    if (String(url) === "https://github.com/login/oauth/access_token") {
+      const body = JSON.parse(opts.body);
+      assert.equal(body.device_code, "device-secret-code");
+      assert.equal(body.grant_type, "urn:ietf:params:oauth:grant-type:device_code");
+      return response(200, { access_token: accessToken, token_type: "bearer", scope: "repo,read:user" });
+    }
+    if (String(url) === "https://api.github.com/user") {
+      return response(200, { login: "octocat" });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const stdout = memoryWriter();
+  const stderr = memoryWriter();
+  const code = await runGithubCommand(["login", "--no-open"], {
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    openStore: () => openStore(store),
+    stdout,
+    stderr,
+    pluginInfo: { name: "github", version: PLUGIN_VERSION },
+  });
+  assert.equal(code, 0, stderr.toString());
+  const printed = stdout.toString();
+  assert.match(printed, /https:\/\/github\.com\/login\/device/);
+  assert.match(printed, /ABCD-EFGH/);
+  assert.match(printed, /Logged in to GitHub as octocat/);
+  assert.equal(printed.includes(accessToken), false);
+  assert.equal(printed.includes("device-secret-code"), false);
+  const row = readTokenRow(store);
+  assert.equal(row.account_login, "octocat");
+  assert.equal(JSON.stringify(row).includes(accessToken), false);
 });
 
 test("status reports local credentials, poll config, cursor and lease without secrets", async (t) => {

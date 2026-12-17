@@ -35,9 +35,9 @@ and absolute-path entries are reported as `manual-path`.
 | variable | when | rule |
 |---|---|---|
 | `WINCH_GITHUB_TOKEN_KEY` | whenever the plugin is enabled | 32 random bytes as 64 hex characters or standard base64. Missing/malformed disables only the plugin (`token_key_missing`/`token_key_invalid`); winch keeps running and never invents a fallback key |
-| `WINCH_GITHUB_CLIENT_ID` | `winch plugins github login` | OAuth App client id; never needed by serving or polling |
-| `WINCH_GITHUB_CLIENT_SECRET` | `winch plugins github login` | OAuth App client secret; kept out of storage, argv and logs |
-| `WINCH_GITHUB_REDIRECT_URI` | optional login override | default `http://127.0.0.1:38294/github/callback`; must be an `http://` loopback URL with path `/github/callback` |
+| `WINCH_GITHUB_CLIENT_ID` | optional login override | GitHub OAuth App client id for device flow; defaults to the public GitHub CLI OAuth app client id (`178c6fc778ccc68e1d6a`); never needed by serving or polling |
+| `WINCH_GITHUB_CLIENT_SECRET` | optional loopback login | when set, selects the OAuth App authorization-code flow instead of device flow; kept out of storage, argv and logs |
+| `WINCH_GITHUB_REDIRECT_URI` | optional loopback login override | default `http://127.0.0.1:38294/github/callback`; must be an `http://` loopback URL with path `/github/callback` |
 | `WINCH_GITHUB_POLL_MS` | optional | positive integer milliseconds, default `60000`; `0` disables the background poll loop; invalid or negative refuses startup while the plugin is enabled |
 
 `github.com` is the only supported host in v1. The token is stored only as
@@ -55,14 +55,18 @@ winch plugins github status
 winch plugins github logout [--host github.com]
 ```
 
-`login` binds the loopback callback, prints the GitHub authorize URL (scope
-`repo read:user`), opens the browser unless `--no-open`, validates the
-constant-time `state`, exchanges the code, resolves the account login when
-available, and stores the encrypted token. `status` prints JSON with plugin
-versions, connection/disabled state, account login, key fingerprint, poll
-lease and repository cursors; it never prints a token, ciphertext or key.
-`logout` deletes the host row and returns `{ host, loggedOut }`; other hosts
-are refused.
+`login` defaults to the GitHub OAuth device flow, so no OAuth App client secret
+is needed: it requests a device code, prints `https://github.com/login/device`
+and the one-time user code (scope `repo read:user`), opens the browser unless
+`--no-open`, polls until the user authorizes the device, resolves the account
+login when available, and stores the encrypted token. Set
+`WINCH_GITHUB_CLIENT_SECRET` (plus `WINCH_GITHUB_CLIENT_ID`) to use the OAuth
+App loopback authorization-code flow instead: it binds the callback, prints the
+authorize URL, validates the constant-time `state`, and exchanges the code.
+`status` prints JSON with plugin versions, connection/disabled state, account
+login, key fingerprint, poll lease and repository cursors; it never prints a
+token, ciphertext or key. `logout` deletes the host row and returns
+`{ host, loggedOut }`; other hosts are refused.
 
 ## Repo verbs and read block
 
@@ -118,9 +122,9 @@ No tag, epic release, `Release:` marker or `release.shipped` event exists in v1.
 - Credential failures disable only this plugin: `repo` remains registered and
   core `repo` verbs keep working; `push`/`pr_open`/`sync` refuse
   `plugin disabled: <reason>`; the read reports `disabled: true, reason`.
-- `login` refuses invalid key/client configuration before binding; provider
-  callback errors, timeouts, state mismatches and busy ports exit 1 without
-  storing a token.
+- `login` refuses invalid key/client configuration before opening the store;
+  device-flow authorization denial/expiry, provider callback errors, timeouts,
+  state mismatches and busy ports exit 1 without storing a token.
 - Out of scope in v1: GitHub Enterprise/multi-host, webhook receiver,
   release/tag automation, per-agent tokens, and CLI mirrors of the verbs.
 
@@ -134,7 +138,7 @@ No tag, epic release, `Release:` marker or `release.shipped` event exists in v1.
 | `.migrations/` | generated SQL, `meta/_journal.json` and snapshots |
 | `migrations.js` | reads the `.migrations` journal into ordered migrations for the core runner |
 | `tokens.js` | key parsing, AES-256-GCM encryption, token rows and credential state |
-| `oauth.js` | authorize URL, loopback callback, code exchange, account lookup, login flow |
+| `oauth.js` | device flow, authorize URL, loopback callback, code exchange, account lookup, login flows |
 | `cli.js` | `winch plugins github login\|status\|logout` |
 | `repo-extension.js` | verb schemas/actions and the `github` read extension |
 | `git-push.js` | token-env HTTPS git push and redaction |
