@@ -86,7 +86,7 @@ test("pollOnce skips disabled or unauthenticated states without network", async 
   assert.equal(disabled.reason, "token_key_missing");
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
   const unauth = await pollOnce({ store, fetchImpl });
-  assert.equal(unauth.skipped, "unauthenticated");
+  assert.equal(unauth.skipped, "disabled");
   assert.equal(unauth.reason, "unauthenticated");
   assert.equal(fetchImpl.calls.length, 0);
 });

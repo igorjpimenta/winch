@@ -82,12 +82,17 @@ test("token rows encrypt at rest, invalidate, delete and re-evaluate after repla
   assert.equal(deleteTokenRow(store), true);
   assert.equal(deleteTokenRow(store), false);
 
-  // Missing token with valid key is enabled-but-unauthenticated, not disabled.
+  // Missing token with valid key disables the plugin until login.
   state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } });
   assert.equal(state.connected, false);
-  assert.equal(state.disabled, false);
+  assert.equal(state.disabled, true);
+  assert.equal(state.reason, "unauthenticated");
   assert.equal(state.unauthenticated, true);
-  assert.throws(() => assertUsableCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } }), /unauthenticated — run winch plugins github login/);
+  assert.throws(
+    () => assertUsableCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } }),
+    (err) => err.code === "plugin_disabled" && err.reason === "unauthenticated" &&
+      /plugin disabled: unauthenticated/.test(err.message),
+  );
 
   state = evaluateCredentials({ store, env: {} });
   assert.equal(state.disabled, true);

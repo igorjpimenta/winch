@@ -57,7 +57,8 @@ test("github read is local-only and reports disconnected states", async (t) => {
 
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
   const noRepo = githubRepoRead({ store, itemId: "ITM-none" });
-  assert.equal(noRepo.github.disabled, false);
+  assert.equal(noRepo.github.disabled, true);
+  assert.equal(noRepo.github.reason, "unauthenticated");
   assert.equal(noRepo.github.connected, false);
   assert.equal(noRepo.github.key, undefined);
   assert.equal(noRepo.github.host, null);
@@ -105,7 +106,7 @@ test("github read joins bound repo, latest PR and cursor without writing", async
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, before);
 });
 
-test("github verbs refuse disabled and unauthenticated credentials before any repo lookup", async (t) => {
+test("github verbs refuse disabled credentials including unauthenticated before any repo lookup", async (t) => {
   const { store } = await makePluginStore(t);
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: "short" });
   for (const name of ["create", "push", "pr_open", "sync"]) {
@@ -118,7 +119,8 @@ test("github verbs refuse disabled and unauthenticated credentials before any re
   for (const name of ["create", "push", "pr_open", "sync"]) {
     await assert.rejects(
       () => actions[name]({ store, itemId: "missing", args: {} }),
-      (err) => err.code === "unauthenticated" && /unauthenticated — run winch plugins github login/.test(err.message),
+      (err) => err.code === "plugin_disabled" && err.reason === "unauthenticated" &&
+        /plugin disabled: unauthenticated/.test(err.message),
     );
   }
 });

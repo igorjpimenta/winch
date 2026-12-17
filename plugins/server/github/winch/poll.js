@@ -105,7 +105,7 @@ export async function pollOnce({
     return { skipped: "disabled", reason: initial.reason, repos: [] };
   }
   if (!initial.connected) {
-    return { skipped: "unauthenticated", reason: "unauthenticated", repos: [] };
+    return { skipped: "disabled", reason: "unauthenticated", repos: [] };
   }
   const repos = [];
   for (const repo of listGitHubRepos(store)) {
@@ -114,7 +114,7 @@ export async function pollOnce({
       return { skipped: "disabled", reason: creds.reason, repos };
     }
     if (!creds.connected) {
-      return { skipped: "unauthenticated", reason: "unauthenticated", repos };
+      return { skipped: "disabled", reason: "unauthenticated", repos };
     }
     try {
       const summary = await syncRepo({

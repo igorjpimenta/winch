@@ -283,4 +283,18 @@ test("logout deletes the stored token, reports idempotently and refuses other ho
     0,
   );
   assert.deepEqual(JSON.parse(stdoutAgain.toString()), { host: "github.com", loggedOut: false });
+  const statusOut = memoryWriter();
+  assert.equal(
+    await runGithubCommand(["status"], {
+      env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+      openStore: () => openStore(store),
+      stdout: statusOut,
+      stderr: memoryWriter(),
+    }),
+    0,
+  );
+  const status = JSON.parse(statusOut.toString());
+  assert.equal(status.connected, false);
+  assert.equal(status.disabled, true);
+  assert.equal(status.reason, "unauthenticated");
 });

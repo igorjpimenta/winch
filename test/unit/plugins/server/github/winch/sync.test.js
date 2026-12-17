@@ -124,8 +124,9 @@ test("syncRepo without token or within backoff skips network", async (t) => {
   const { store } = await makePluginStore(t);
   const fetchImpl = pageFetch(() => { throw new Error("no network"); });
   const unauth = await syncRepo({ store, owner: "acme", repo: "site", token: null, fetchImpl, now: () => BASE });
-  assert.equal(unauth.skipped, "unauthenticated");
+  assert.equal(unauth.skipped, "disabled");
   assert.equal(unauth.reason, "unauthenticated");
+  assert.equal(unauth.disabled, true);
   seedCursor(store, { cursor: 100, synced: 200, backoff: BASE + 5000 });
   const backoff = await syncRepo({ store, owner: "acme", repo: "site", token: "t", fetchImpl, now: () => BASE });
   assert.equal(backoff.skipped, "backoff");

@@ -241,7 +241,7 @@ export async function syncRepo({
     return summary({
       ...key, cursorUpdatedAt: cur?.cursor_updated_at ?? null,
       lastSyncedAt: cur?.last_synced_at ?? null, syncedAt: at,
-      skipped: "unauthenticated", reason: "unauthenticated",
+      skipped: "disabled", reason: "unauthenticated", disabled: true,
     });
   }
   const cur = getCursor(store, key);

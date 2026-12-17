@@ -322,6 +322,8 @@ export function evaluateTokenRow({ row, keyInfo, host = HOST }) {
       host,
       keyInfo,
       keyFingerprint: keyInfo.fingerprint,
+      disabled: true,
+      reason: "unauthenticated",
       unauthenticated: true,
     });
   }
@@ -382,8 +384,9 @@ export function assertUsableState(state) {
     throw err;
   }
   if (!state.connected) {
-    const err = new Error("unauthenticated — run winch plugins github login");
-    err.code = "unauthenticated";
+    const err = new Error("plugin disabled: unauthenticated");
+    err.code = "plugin_disabled";
+    err.reason = "unauthenticated";
     throw err;
   }
   return state;

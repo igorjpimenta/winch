@@ -32,21 +32,52 @@ pins, installed/exported versions, core compatibility and disabled state;
 pinned version into `~/.winch`. It never edits the manifest or installs core,
 and absolute-path entries are reported as `manual-path`.
 
+The package being loaded is not the same as the plugin being enabled for
+GitHub operations. Credential state decides that: a missing or invalid key, a
+missing token (fresh install, logout or denied login), an undecryptable or
+invalidated token, and a rejected refresh all leave the plugin **disabled**
+(`disabled: true`, with a machine-readable `reason`). Only a valid key with a
+decryptable, non-invalidated stored token is connected and disabled false.
+The package stays registered while disabled so `login`, `status`, `logout`
+and `doctor` can repair it; GitHub verbs refuse and the `github` read reports
+the disabled state.
+
+```mermaid
+flowchart TD
+  A["Manifest lists plugin at exact pin"] --> B{"Manifest, pin, core version and migrations valid?"}
+  B -->|no| X["Startup refused before the store opens"]
+  B -->|yes| C["Plugin loaded: repo verbs, github read, CLI and task registered"]
+  C --> D{"WINCH_GITHUB_TOKEN_KEY valid?"}
+  D -->|no| E["disabled: true<br/>reason: token_key_missing or token_key_invalid"]
+  D -->|yes| F{"Stored github.com token row?"}
+  F -->|no| G["disabled: true<br/>reason: unauthenticated"]
+  F -->|yes| H{"Decrypts with current key and not invalidated?"}
+  H -->|no| I["disabled: true<br/>reason: token_undecryptable or invalidated reason"]
+  H -->|yes| J["connected: true, disabled: false"]
+  E --> K["winch plugins github login"]
+  G --> K
+  I --> K
+  K --> L{"Device login succeeds?"}
+  L -->|yes| M["Encrypted token row written<br/>next read, action or poll re-evaluates"]
+  L -->|no| N["No row written; plugin stays disabled"]
+  M --> J
+```
+
 ## Environment
 
 | variable | when | rule |
 |---|---|---|
-| `WINCH_GITHUB_TOKEN_KEY` | whenever the plugin is enabled | 32 random bytes as 64 hex characters or standard base64. Missing/malformed disables only the plugin (`token_key_missing`/`token_key_invalid`); winch keeps running and never invents a fallback key |
+| `WINCH_GITHUB_TOKEN_KEY` | whenever the plugin is loaded | 32 random bytes as 64 hex characters or standard base64. Missing/malformed disables only the plugin (`token_key_missing`/`token_key_invalid`); winch keeps running and never invents a fallback key |
 | `WINCH_GITHUB_POLL_MS` | optional | positive integer milliseconds, default `60000`; `0` disables the background poll loop; invalid or negative refuses startup while the plugin is enabled |
 
 `github.com` is the only supported host in v1. The credential payload — access
 token, refresh token (when issued), expiry timestamps, scope and token type — is
 stored only as AES-256-GCM ciphertext bound to the host via AAD
 `winch-github-token:v1:<host>` with a fresh 96-bit IV per write. No stored token
-means enabled but unauthenticated (`connected: false, disabled: false`); a
-missing key, changed key, undecryptable ciphertext, invalidated/expired
-unrefreshable token or GitHub `401` disables the plugin without refusing winch
-startup.
+means disabled (`connected: false, disabled: true, reason: "unauthenticated"`);
+a missing key, changed key, undecryptable ciphertext, invalidated/expired
+unrefreshable token or GitHub `401` also disables the plugin without refusing
+winch startup.
 
 ## Login, status, logout
 
@@ -72,8 +103,41 @@ leave stored credentials in place for retry.
 `status` prints JSON with plugin versions, connection/disabled state, account
 login, key fingerprint, expiry timestamps, refresh-token presence, poll lease
 and repository cursors; it never prints a token, refresh token, ciphertext or
-key. `logout` deletes the host row and returns `{ host, loggedOut }`; other
-hosts are refused.
+key. `logout` deletes the host row and returns `{ host, loggedOut }`; the
+plugin is then disabled with reason `unauthenticated` until a new login.
+Other hosts are refused.
+
+```mermaid
+flowchart TD
+  A["winch plugins github login [--no-open]"] --> B{"Token key valid?"}
+  B -->|no| X["Exit 1: plugin disabled: token_key_missing or token_key_invalid"]
+  B -->|yes| C["POST /login/device/code<br/>client_id + scope repo read:user"]
+  C --> D["Print verification URL and one-time code"]
+  D --> E["Poll POST /login/oauth/access_token<br/>grant_type device code"]
+  E --> F{"Poll reply"}
+  F -->|authorization_pending| E
+  F -->|slow_down| E
+  F -->|access_denied, expired_token or error| Y["Exit 1: no token row written"]
+  F -->|access_token| G["GET /user for account login<br/>failure only warns"]
+  G --> H["Write AES-256-GCM github_tokens row<br/>access token, refresh token, expiry"]
+  H --> I["connected: true, disabled: false"]
+  I --> J["Next API action, sync or poll cycle"]
+  J --> K{"Within 5 minutes of access expiry?"}
+  K -->|no| L["Use stored access token"]
+  K -->|yes| M["Acquire token_refresh:github.com lease"]
+  M --> N["POST /login/oauth/access_token<br/>grant_type refresh_token, no client secret"]
+  N --> O{"Refresh reply"}
+  O -->|access_token| P["Compare-and-swap rotated pair<br/>clear invalidation, release lease"]
+  O -->|transient error| Q["Keep stored row for retry"]
+  O -->|bad_refresh_token or access_denied| R["Invalidate row<br/>disabled: refresh_token_rejected"]
+  P --> L
+  L --> S["GitHub REST request"]
+  S --> T{"HTTP 401?"}
+  T -->|no| U["Return action result"]
+  T -->|yes| V{"Already refreshed once for this call?"}
+  V -->|no| M
+  V -->|yes| W["Invalidate row with token_rejected<br/>disabled until new login"]
+```
 
 ## Repo verbs and read block
 
@@ -86,6 +150,33 @@ is no separate `github` capability and no standalone GitHub CLI for verbs:
 | `push` | pushes `HEAD:refs/heads/<branch>` to `https://github.com/<owner>/<repo>.git`; the token rides only in the child git environment's ephemeral config header (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`), never argv, config files, URLs or errors. No `--force` exists in v1 |
 | `pr_open` | requires the remote branch to already exist (it never pushes); rejects caller `Backlog:`/`Backlog-Task:` marker lines, appends canonical markers, finds/updates an existing open PR for the branch or creates one, upserts the PR row and attaches the `pr` artifact through core `attachArtifact` (idempotent HITL review child) |
 | `sync` | immediately syncs the task's bound GitHub repo through the shared REST cursor/outcome core, without requiring a local worktree or the poll lease |
+
+```mermaid
+flowchart LR
+  T["Task declared repo"] --> C["repo create<br/>POST /user/repos or /orgs/{owner}/repos"]
+  C --> B["Bind canonical github.com/owner/repo<br/>base = API default_branch"]
+  B --> CO["checkout worktree<br/>token in ephemeral GIT_CONFIG env"]
+  CO --> P["push<br/>HEAD:refs/heads/branch"]
+  P --> PR["pr_open<br/>find or update open PR, or create"]
+  PR --> H["Upsert PR row, attach pr artifact<br/>and HITL review child"]
+  H --> M{"PR outcome via sync or poll"}
+  M -->|merged| S["Mark task and HITL child done<br/>cascade ready parents"]
+  M -->|closed unmerged| R["Reopen task ready or backlog"]
+  M -->|still open| O["Keep task in progress"]
+```
+
+When the plugin is disabled, core `repo` bind/checkout still work and the
+GitHub extension is gated on credential state:
+
+```mermaid
+flowchart TD
+  A["GitHub verb or read request"] --> B{"Credential state"}
+  B -->|disabled| C["Verb refuses plugin disabled: reason<br/>Read reports disabled: true, reason"]
+  B -->|connected| D{"Item owned by caller and args valid?"}
+  D -->|no| E["Reject before network"]
+  D -->|yes| F["Run create, push, pr_open or sync"]
+  G["Core repo bind / checkout / read"] --> H["Always available; core repo is not disabled"]
+```
 
 When the plugin is loaded, `backlog_capability_read({ name: "repo", itemId })`
 and `GET /capabilities/repo?item=…` add a local-only `github` block:
@@ -115,15 +206,44 @@ start the plugin's `github.sync` server task after listening; one-shot commands
 never start it. A SQLite lease in `github_poll_leases` keeps one leader across
 processes; the same table holds a `token_refresh:<host>` lease so refresh-token
 rotation is serialized across processes. The leader renews on each tick and
-runs an immediate sync on acquisition. Polling skips API work while disabled or
-unauthenticated, and `WINCH_GITHUB_POLL_MS=0` starts no loop. REST closed-PR
-pages are read newest first with a per-repo `updated_at` cursor and 60-second
-overlap; `403`/`429` persist backoff from `Retry-After`/reset headers without
-advancing the cursor; expiring tokens refresh before a tick and rejected
-refresh credentials disable the plugin; `401` invalidates the token. Applied
-outcomes close merged tasks/HITL children and cascade ready parents, or reopen
-closed-unmerged tasks per the core rules. No tag, epic release, `Release:`
-marker or `release.shipped` event exists in v1.
+runs an immediate sync on acquisition. Polling skips API work while disabled
+(including unauthenticated), and `WINCH_GITHUB_POLL_MS=0` starts no loop. REST
+closed-PR pages are read newest first with a per-repo `updated_at` cursor and
+60-second overlap; `403`/`429` persist backoff from `Retry-After`/reset headers
+without advancing the cursor; expiring tokens refresh before a tick and
+rejected refresh credentials disable the plugin; `401` invalidates the token.
+Applied outcomes close merged tasks/HITL children and cascade ready parents, or
+reopen closed-unmerged tasks per the core rules. No tag, epic release,
+`Release:` marker or `release.shipped` event exists in v1.
+
+```mermaid
+flowchart TD
+  A["Long-lived server listens: stdio, HTTP or webhook serve"] --> B["github.sync task starts"]
+  B --> C{"WINCH_GITHUB_POLL_MS = 0?"}
+  C -->|yes| Z["No poll loop"]
+  C -->|no| D["Acquire github_poll_leases sync lease"]
+  D -->|not leader| E["Wait for next tick"]
+  D -->|leader| F["Renew lease, refresh expiring credentials"]
+  F --> G{"Connected and enabled?"}
+  G -->|no| H["Skip API work; report disabled with reason"]
+  G -->|yes| I["For each github.com repo row"]
+  I --> J{"Repo backoff active?"}
+  J -->|yes| K["Skip until backoff_until"]
+  J -->|no| L["GET /repos/owner/repo/pulls?state=closed<br/>paginate newest first with 60s overlap"]
+  L --> M{"Response"}
+  M -->|401| N["Refresh once and retry<br/>otherwise invalidate token_rejected"]
+  M -->|403 or 429| O["Persist backoff from Retry-After or reset<br/>do not advance cursor"]
+  M -->|other error| P["Record error and keep cursor"]
+  M -->|200| Q["Upsert PR rows and apply outcome"]
+  Q --> R{"PR state"}
+  R -->|MERGED| S["Close task and HITL children<br/>cascade ready parents"]
+  R -->|CLOSED unmerged| T["Reopen task ready or backlog"]
+  R -->|OPEN| U["Record row only"]
+  S --> V["Advance cursor and last_synced_at"]
+  T --> V
+  U --> V
+  V --> W["Shutdown stops task and releases lease"]
+```
 
 ## Failures and boundaries
 
@@ -133,6 +253,8 @@ marker or `release.shipped` event exists in v1.
 - Credential failures disable only this plugin: `repo` remains registered and
   core `repo` verbs keep working; `create`/`push`/`pr_open`/`sync` refuse
   `plugin disabled: <reason>`; the read reports `disabled: true, reason`.
+  Unauthenticated (no stored token) uses reason `unauthenticated`; the plugin
+  is not enabled until `login` stores a valid token.
 - `login` refuses a missing/invalid key before opening the store; device-flow
   authorization denial/expiry and provider errors exit 1 without storing a
   token. Expired access tokens refresh transparently with a valid refresh token;
