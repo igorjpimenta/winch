@@ -322,6 +322,9 @@ test("winch tool asks are never gated and the event id is the stable tool-use id
 });
 
 test("permission timeout, host abort and dispose cancel the row and fail closed", async () => {
+  // The gate timer is unref'd so a host can exit while a permission waits;
+  // hold the loop open here so the test observes the timeout firing.
+  const hold = setInterval(() => {}, 25);
   const makeServer = () => fakeServer({
     "/hitl/open": () => ({ ok: true, id: "H-wait", immediate: false }),
     "/hitl/wait": (body, init) => new Promise((resolve, reject) => {
@@ -336,6 +339,7 @@ test("permission timeout, host abort and dispose cancel the row and fail closed"
     permission: { hook: async (name, cb) => { assert.equal(name, "evaluate"); permissionHook = cb; } },
   };
   const env = { WINCH_WAKE_ITEM_ID: "TASK-1", WINCH_AGENT: "worker", WINCH_DISPATCH_URL: "http://winch.test" };
+  try {
 
   {
     const { calls, fetchImpl } = makeServer();
@@ -382,6 +386,9 @@ test("permission timeout, host abort and dispose cancel the row and fail closed"
     assert.ok(cancel);
     assert.equal(cancel.body.id, "H-wait");
     assert.match(cancel.body.note, /session closed/);
+  }
+  } finally {
+    clearInterval(hold);
   }
 });
 
