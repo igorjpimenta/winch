@@ -1,9 +1,9 @@
-import { For, Show, Switch, Match, createSignal, createEffect, createMemo, onCleanup, onMount } from "solid-js";
+import { Show, Switch, Match, createSignal, createEffect, createMemo, onCleanup, onMount } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
-import { createApiClient } from "./api.ts";
-import { createOperatorStream } from "./stream.ts";
-import { createHistory } from "./history.ts";
+import { createApiClient } from "./services/api.ts";
+import { createOperatorStream } from "./services/stream.ts";
+import { createHistory } from "./state/history.ts";
 import {
   VIEWS,
   clearFilters,
@@ -31,7 +31,7 @@ import {
   clearBufferedEvents,
   snapshotOf,
   applySnapshot,
-} from "./navigation.ts";
+} from "./state/navigation.ts";
 import {
   actionDescriptors,
   buildRows,
@@ -43,9 +43,9 @@ import {
   statusOptionsFor,
   tabBadges,
   visibleRows,
-} from "./viewModel.ts";
-import { mergeEventRows, resumeEvents, feedSinceForWindow } from "./eventsFeed.ts";
-import { startupErrorView, describeStartupError, minSnapshotCursor } from "./startup.ts";
+} from "./state/viewModel.ts";
+import { mergeEventRows, resumeEvents, feedSinceForWindow } from "./state/eventsFeed.ts";
+import { startupErrorView, describeStartupError, minSnapshotCursor } from "./core/startup.ts";
 import {
   actionBusyKey,
   actionRefreshScopes,
@@ -58,9 +58,8 @@ import {
   describeActionResult,
   validateAssignForm,
   validateCapabilityVerbForm,
-} from "./actions.ts";
+} from "./core/actions.ts";
 import {
-  ActionModal,
   formatActionError,
   makeAssignDialog,
   makeCapabilityVerbDialog,
@@ -70,32 +69,33 @@ import {
   makeWebhookRevokeDialog,
   makeWebhookTestDialog,
   makeWebhookTestResult,
-} from "./actions.tsx";
+} from "./state/actionDialogs.ts";
+import { ActionModal } from "./ui/organisms/ActionModal.tsx";
 import {
   buildPaletteEntries,
   createItemSearch,
   filterPaletteEntries,
   flattenPaletteGroups,
   describeSnapshot,
-} from "./palette.ts";
-import { keymap, normalizeKey } from "./keymap.ts";
-import { createToastQueue } from "./toasts.ts";
-import { theme } from "./theme.ts";
-import { Header } from "./nav/Header.tsx";
-import { TopTabs } from "./nav/TopTabs.tsx";
-import { Footer } from "./nav/Footer.tsx";
-import { CommandPalette } from "./nav/CommandPalette.tsx";
-import { QueuesView } from "./views/Queues.tsx";
-import { BacklogView } from "./views/Backlog.tsx";
-import { DispatchView } from "./views/Dispatch.tsx";
-import { ActivityView } from "./views/Activity.tsx";
-import { EventsView } from "./views/Events.tsx";
-import { ToastHost } from "./ui/Toasts.tsx";
-import { DialogFrame, DialogFooterHints } from "./ui/Dialog.tsx";
-import { DialogHelp } from "./ui/DialogHelp.tsx";
-import { DialogPrompt } from "./ui/DialogPrompt.tsx";
-import { EventDetailDialog, eventDetailLinks } from "./ui/EventDetailDialog.tsx";
-import { nextFieldIndex } from "./ui/form.ts";
+} from "./state/palette.ts";
+import { keymap, normalizeKey } from "./core/keymap.ts";
+import { createToastQueue } from "./state/toasts.ts";
+import { theme } from "./core/theme.ts";
+import { Header } from "./ui/molecules/Header.tsx";
+import { TopTabs } from "./ui/molecules/TopTabs.tsx";
+import { Footer } from "./ui/molecules/Footer.tsx";
+import { CommandPalette } from "./ui/molecules/CommandPalette.tsx";
+import { ChoiceDialog } from "./ui/molecules/ChoiceDialog.tsx";
+import { QueuesView } from "./ui/pages/Queues.tsx";
+import { BacklogView } from "./ui/pages/Backlog.tsx";
+import { DispatchView } from "./ui/pages/Dispatch.tsx";
+import { ActivityView } from "./ui/pages/Activity.tsx";
+import { EventsView } from "./ui/pages/Events.tsx";
+import { ToastHost } from "./ui/organisms/ToastHost.tsx";
+import { DialogHelp } from "./ui/molecules/DialogHelp.tsx";
+import { DialogPrompt } from "./ui/molecules/DialogPrompt.tsx";
+import { EventDetailDialog, eventDetailLinks } from "./ui/organisms/EventDetailDialog.tsx";
+import { nextFieldIndex } from "./core/form.ts";
 
 const SCOPES = ["queues", "backlog", "dispatch", "activity", "events"];
 const VIEW_SCOPE = { queues: "queues", backlog: "backlog", dispatch: "dispatch", activity: "activity", events: "events" };
@@ -105,67 +105,6 @@ function shortError(err: any) {
   const status = err.status ? `HTTP ${err.status} ` : "";
   const code = err.code ? `${err.code}: ` : "";
   return `${status}${code}${err.message ?? String(err)}`;
-}
-
-function ChoiceDialog(props: {
-  title: string;
-  subtitle?: string;
-  entries: Array<{ id: string | null; label: string; subtitle?: string }>;
-  selectedIndex: number;
-  onSelect: (entry: any, index: number) => void;
-}) {
-  const dimensions = useTerminalDimensions();
-  const height = () => Math.max(5, Math.min(16, dimensions().height - 14));
-  let scrollRef: any;
-  createEffect(() => {
-    const idx = props.selectedIndex;
-    if (!scrollRef) return;
-    queueMicrotask(() => {
-      try { scrollRef?.scrollChildIntoView(`choice-opt-${idx}`, { align: "nearest" }); } catch { /* layout pending */ }
-    });
-  });
-  return (
-    <DialogFrame
-      title={props.title}
-      subtitle={props.subtitle}
-      size="medium"
-      footer={
-        <DialogFooterHints
-          hints={[
-            { key: "↑↓", label: "move" },
-            { key: "Enter", label: "choose" },
-            { key: "Esc", label: "cancel" },
-          ]}
-        />
-      }
-    >
-      <scrollbox ref={(el: any) => { scrollRef = el; }} height={height()} scrollY={true} scrollX={false}>
-        <For each={props.entries}>
-          {(entry, idx) => {
-            const selected = () => idx() === props.selectedIndex;
-            return (
-              <box
-                id={`choice-opt-${idx()}`}
-                flexDirection="row"
-                width="100%"
-                gap={1}
-                backgroundColor={selected() ? theme.selection : undefined}
-                onMouseUp={() => props.onSelect(entry, idx())}
-              >
-                <text fg={selected() ? theme.accent : theme.dim}>{selected() ? "▌" : " "}</text>
-                <box flexDirection="column" flexGrow={1}>
-                  <text fg={theme.text} attributes={selected() ? TextAttributes.BOLD : undefined}>{entry.label}</text>
-                  <Show when={entry.subtitle}>
-                    <text fg={theme.muted}>{entry.subtitle}</text>
-                  </Show>
-                </box>
-              </box>
-            );
-          }}
-        </For>
-      </scrollbox>
-    </DialogFrame>
-  );
 }
 
 export function App(props: any) {

@@ -52,7 +52,7 @@ Configuration is environment/flags only, with no config file:
 | `WINCH_BEARER` | required daemon bearer (same value as the daemon); never accepted as a CLI flag |
 | `WINCH_OPERATOR_AGENT` | optional agent label for `X-Winch-Operator-Agent` (default `operator`) |
 | `--url <base>` | daemon base URL (default `http://127.0.0.1:38292`; no query, fragment or credentials) |
-| `--help`, `--version` | print usage or version |
+| `--help`, `--version` | print usage or the package version from `package.json` |
 
 Each run generates a random session id sent as `X-Winch-Operator-Session`.
 Missing token, unreachable daemon, `401`, `400 invalid_identity`, or
@@ -121,28 +121,26 @@ actions append JSONL audit records to `operator-audit.jsonl` beside `WINCH_DB`
 ## Test and build
 
 ```sh
-npm test       # node --test pure tests, then bun test OpenTUI render tests
+npm test       # bun test package-local OpenTUI render specs
 bun run build  # compiles src/ with @opentui/solid/bun-plugin to dist/
 ```
 
-From the repo root, `npm test` runs the winch backend suite.
+From the repo root, `npm test` discovers the mirrored pure unit tests under
+`test/unit/packages/winch-tui/src/` and runs the winch backend suite.
 
 ## Files
 
-| file | holds |
+| path | holds |
 |---|---|
 | `bin/winch-tui.js` | CLI launcher: prefers Bun, otherwise Node 26.4+ |
 | `scripts/build.mjs` | Bun Solid build to `dist/` |
-| `src/cli.tsx` | Console entry point and startup flow |
-| `src/args.ts` | Flags, URL normalization and env parsing |
-| `src/startup.ts` | Startup checks and error/retry view |
-| `src/api.ts` | Operator REST client and identity headers |
-| `src/sse.ts`, `src/stream.ts` | SSE parser, reconnect and stream state |
-| `src/eventsFeed.ts` | Item-event dedupe, ordering and buffering |
-| `src/app.tsx` | Root app: tabs, detail layout, modal stack and actions |
-| `src/views/` | Queues, Backlog, Dispatch, Activity and Events views |
-| `src/nav/`, `src/ui/` | Tabs, footer, command palette and dialog primitives |
-| `src/actions.ts`, `src/actions.tsx` | Action payload validation and forms (assign tags, capability verb) |
-| `src/keymap.ts`, `src/navigation.ts`, `src/palette.ts` | Layered shortcuts, filters and command palette |
-| `src/history.ts`, `src/fuzzy.ts`, `src/format.ts`, `src/toasts.ts`, `src/viewModel.ts` | Pure view-model helpers |
-| `src/session.ts`, `src/theme.ts` | Per-run session id and color theme |
+| `src/cli.tsx`, `src/version.ts` | Entry point, startup flow and package version |
+| `src/app.tsx` | Root app controller: tabs, detail layout, modal stack and actions |
+| `src/core/` | Pure helpers: args, actions, format, fuzzy, keymap, form, session, startup, theme |
+| `src/services/` | Operator REST client, SSE parser, reconnect and stream state |
+| `src/state/` | Navigation, view models, history, event feed, palette, toasts, action dialogs |
+| `src/ui/atoms/` | Detail lines, pane/scroll wrappers, rows, spinner, empty state |
+| `src/ui/molecules/` | Tabs, header/footer, dialogs, palette shell, detail sections |
+| `src/ui/organisms/` | Action modal, event detail dialog, toast host |
+| `src/ui/templates/` | Responsive master-detail layout |
+| `src/ui/pages/` | Queues, Backlog, Dispatch, Activity and Events pages |

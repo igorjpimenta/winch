@@ -1,0 +1,31 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { truncate, formatAge, formatDuration, formatCountdown, formatClock, formatTokens, formatCost, formatPair, formatList, statusGlyph, statusColor } from "../../../../../../packages/winch-tui/src/core/format.ts";
+
+test("format helpers handle truncation, ages, durations, tokens, cost, pairs and status", () => {
+  assert.equal(truncate("abcdef", 4), "abc…");
+  assert.equal(truncate("abc", 5), "abc");
+  assert.equal(truncate("abcdef", 1), "…");
+  assert.equal(formatAge(1000, 31_000), "30s");
+  assert.equal(formatAge(1000, 1000 + 5 * 60_000), "5m");
+  assert.equal(formatAge(1000, 1000 + 2 * 3600_000), "2h");
+  assert.equal(formatAge(1000, 1000 + 3 * 86400_000), "3d");
+  assert.equal(formatAge(null), "—");
+  assert.equal(formatDuration(65_000), "1m 05s");
+  assert.equal(formatDuration(3_600_000 + 120_000), "1h 02m");
+  assert.equal(formatCountdown(10_000, 5_000), "5s");
+  assert.match(formatCountdown(10_000, 15_000), /expired/);
+  assert.equal(formatClock(null), "—");
+  assert.match(formatClock(1000), /^\d{2}:\d{2}:\d{2}$/);
+  assert.equal(formatTokens(999), "999");
+  assert.equal(formatTokens(1500), "1.5k");
+  assert.equal(formatTokens(1_500_000), "1.5M");
+  assert.equal(formatCost(1.234), "$1.23");
+  assert.equal(formatCost(123.4), "$123.4");
+  assert.equal(formatPair("codex", "builder"), "builder@codex");
+  assert.equal(formatPair(null, null), "—");
+  assert.equal(formatList(["a", "b", "c", "d"], 2), "a, b +2");
+  assert.equal(statusGlyph("done"), "●");
+  assert.equal(statusGlyph("blocked"), "▪");
+  assert.match(statusColor("done"), /^#/);
+});

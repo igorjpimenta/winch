@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { renderApp, createFakeServer, NOW } from "./helpers.tsx";
+import { renderApp, createFakeServer, NOW } from "./_helpers.tsx";
 
 test("events: live item ingestion, pause buffers, resume applies, unseen badge clears on visit", async () => {
   const app = await renderApp();

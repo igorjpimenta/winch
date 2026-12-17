@@ -1,9 +1,8 @@
 import { render } from "@opentui/solid";
-import { parseArgs, usageText } from "./args.ts";
-import { createSessionId } from "./session.ts";
+import { parseArgs, usageText } from "./core/args.ts";
+import { createSessionId } from "./core/session.ts";
 import { App } from "./app.tsx";
-
-export const VERSION = "0.1.0";
+import { VERSION } from "./version.ts";
 
 function readArgs() {
   return parseArgs(process.argv.slice(2), process.env);
