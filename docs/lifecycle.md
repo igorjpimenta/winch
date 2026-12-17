@@ -48,7 +48,7 @@ flowchart LR
 ## Attempt lifecycle
 
 ```mermaid
-flowchart TD
+flowchart LR
   A[claim] --> B[running]
   B -->|heartbeat| B
   B -->|done| C[done]
@@ -67,7 +67,7 @@ stamp owner and epoch on the work attempt; planner acceptance stamps them on
 the admission attempt.
 
 ```mermaid
-flowchart TD
+flowchart LR
   A[admission offered] -->|task: backlog_claim| B[in_progress<br/>ownerInstance + leaseEpoch]
   A -->|story/append/review: backlog_accept_wake| C[accepted<br/>leaseEpoch]
   A -->|offer TTL, no winner| Q[queued / retry]

@@ -13,11 +13,12 @@ export const actions = {
       itemId: args.itemId ?? itemId ?? undefined,
       storyId: args.storyId,
       epicId: args.epicId,
+      remote: args.remote,
     });
   },
-  bind({ store, itemId, args, toolClass }) {
+  bind({ store, itemId, args, cli = false }) {
     const key = String(args.remote ?? "").trim();
-    if (toolClass !== "admin" && !store.repo.getRepo(key)) {
+    if (!cli && !store.repo.getRepo(key)) {
       throw new Error(`repo: ${args.remote} is not a registered remote — ask an operator to add it`);
     }
     const row = store.repo.bind({
@@ -27,6 +28,7 @@ export const actions = {
       branch: args.branch,
       force: args.force ?? false,
     });
+    if (cli) return row;
     return {
       itemId,
       state: row.state,

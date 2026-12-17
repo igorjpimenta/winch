@@ -1,6 +1,6 @@
 # Releases
 
-Versions are CalVer (YYYY.MM.DD[-beta.N]). All three lines publish to npmjs;
+Versions are CalVer (YYYY.MM.DD[-beta.N]). All release lines publish to npmjs;
 [`publish.yml`](../.github/workflows/publish.yml) admits tags only — do not
 publish by hand.
 
@@ -10,6 +10,7 @@ publish by hand.
 | `YYYY.MM.DD-beta.N` | `@igorjpimenta/winch` | `beta` |
 | `winch-openclaw-<calver>` | `@igorjpimenta/winch-openclaw` | `beta`, or `latest` for a stable |
 | `winch-opencode-<calver>` | `@igorjpimenta/winch-opencode` | `beta`, or `latest` for a stable |
+| `winch-github-<calver>` | `@igorjpimenta/winch-github` | `beta`, or `latest` for a stable |
 
 Tag admission (enforced by the workflow, per package):
 
@@ -23,6 +24,17 @@ Tag admission (enforced by the workflow, per package):
 
 Every tag gets an idempotent GitHub release with the npm link in its notes.
 
+### Plugin package order
+
+`@igorjpimenta/winch-github` depends on an exact `@igorjpimenta/winch`
+version. Before publishing a plugin tag, verify that exact core version exists
+on npm (the `winch-github-*` workflow job fails with a clear message if not):
+publish the matching core tag first — as a beta too when the plugin version is
+a prerelease — then push `winch-github-<calver>`. The plugin's first publish is
+a beta (`-beta.N`), so it follows the new-package bootstrap below with
+`--tag beta` and never moves `latest`; its own trusted-publisher entry is
+`publish.yml`, job `github`.
+
 ## Auth
 
 Trusted Publishing (OIDC) on every line: the workflow exchanges its id-token
@@ -33,9 +45,11 @@ stored token. Each package needs its entry created once on npmjs.com — package
 a freshly created entry can take hours before the exchange accepts it, and the
 first publish within two days or the entry expires uneditable.
 
-A package that has never been on npmjs needs one interactive publish before any
-of that: the exchange answers `package not found`, so the tag workflow cannot
-create it. Run `npm publish --tag beta` from the repo root with 2FA, then
+A package that has never been on npmjs — including `@igorjpimenta/winch-github`
+on its first beta — needs one interactive publish before any of that: the
+exchange answers `package not found`, so the tag workflow cannot create it.
+Run `npm publish --tag beta` from the package directory (repo root for core,
+`plugins/server/github/winch` for the GitHub plugin) with 2FA, then
 `npm trust github <pkg> --repo igorjpimenta/winch --file publish.yml
 --allow-publish`. npm also tags a package's first publish `latest`, so point
 `beta` at it and drop `latest`:

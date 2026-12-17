@@ -1,0 +1,37 @@
+{
+  "name": "@igorjpimenta/winch-openclaw",
+  "version": "2026.12.14-beta.1",
+  "description": "OpenClaw companion for winch: stamps caller identity on winch MCP tool calls, receives HTTP dispatch wakes, tracks gh invocations, and reconciles in-progress work.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/igorjpimenta/winch.git",
+    "directory": "plugins/adapters/openclaw/winch"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "files": [
+    "index.js",
+    "meta.js",
+    "dispatch.js",
+    "wake.js",
+    "openclaw.plugin.json",
+    "README.md",
+    "usage.js",
+    "tool-use.js"
+  ],
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ],
+    "install": {
+      "minHostVersion": ">=2026.5.18"
+    }
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.5.18"
+  }
+}

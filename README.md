@@ -9,8 +9,10 @@ fan every work-making transition out to consumers, so a harness wakes agents
 from the queue instead of polling it.
 
 Winch is harness-agnostic: the server contains no harness-specific code. The
-adapters under `plugins/` are optional and installed per harness; the MCP
-contract itself is the only integration surface.
+harness adapters under `plugins/adapters/` are optional and installed per
+harness, and the server plugins under `plugins/server/` are optional packages
+loaded from winch's manifest; the MCP contract itself is the only integration
+surface.
 
 - **Spec in the records** - goal, acceptance criteria, dependencies, tags all written once by the planner.
 - **Atomic claim** - CAS under a lease; highest-priority ready task selected when no id is given.
@@ -20,9 +22,10 @@ contract itself is the only integration surface.
 - **Human-gated artifacts** - attaching a `pr`/`release`/`design` artifact spawns a review child for the reserved `human` pair and parks the parent until it resolves.
 - **Content-addressed evidence** - artifacts recorded on close, carried into downstream handoffs.
 
-It is local-first and harness-neutral: OpenCode, OpenClaw and future harnesses
-are adapters, not the product. A work order is self-contained - no external
-planner task id is required.
+It is local-first and harness-neutral: OpenCode and OpenClaw ship optional
+adapters, while other harnesses, including Claude Code, connect as generic MCP
+clients that stamp agent/session per call. Adapters are not the product. A
+work order is self-contained - no external planner task id is required.
 
 [Why the name?](#why-the-name)
 
@@ -38,6 +41,22 @@ different winch versions than the daemon:
 `@igorjpimenta/winch-openclaw` and `@igorjpimenta/winch-opencode`.
 A `beta` dist-tag tracks prereleases (`YYYY.MM.DD-beta.N`); until an adapter's
 first stable exists, its versionless install serves the newest beta.
+
+The optional GitHub plugin publishes on its own beta line as
+`@igorjpimenta/winch-github` and extends the core `repo` capability with
+`create`, `push`, `pr_open`, and `sync` for `github.com` repositories. It is loaded from
+`~/.winch/plugins.json` with an exact version pin:
+
+    npm install --prefix ~/.winch @igorjpimenta/winch-github@2026.12.16-beta.1
+
+    { "plugins": { "@igorjpimenta/winch-github": "2026.12.16-beta.1" } }
+
+`winch doctor` checks manifest pins, installed/exported versions and core
+compatibility; `winch doctor --fix` installs missing or mismatched npm entries
+at the exact pin. Install, login, verbs and boundaries:
+[plugins/server/github/winch/README.md](plugins/server/github/winch/README.md);
+plugin classes: [Plugins](plugins/README.md); manifest and doctor:
+[Server plugins](plugins/server/README.md).
 
 From source instead: `npm install`, then `./bin/winch.js <command>` - or
 `npm link` for a global `winch`.
@@ -100,7 +119,7 @@ channel: either `_meta.winch` (`{ agent, session, harness }`) or flat
 `winch_agent` / `winch_session` arguments - halves never splice across
 channels. Mutating calls without a full pair refuse; the adapters do this
 stamping automatically. Full contract, per-dimension table and adapter setup:
-[plugins/README.md](plugins/README.md).
+[plugins/adapters/README.md](plugins/adapters/README.md).
 
 ## Dispatch
 
@@ -298,11 +317,13 @@ in `hitlArtifactKinds` (`WINCH_HITL_ARTIFACT_KINDS`, default
 3. adds `parent → child` on the dependency DAG and parks the parent in a
    deps wait — claim and `backlog_done` refuse until the child resolves.
 
-The PR body carries `Backlog:` / `Backlog-Task:` markers; the claim handoff's
-`receiverPrompt` states the protocol (attach while `in_progress`, never
-self-complete while a child is open). Resolution is human-only: merge the PR
-and `merge-detect` closes the child and frees the parent, or run
-`winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
+The PR body is ordinary user prose (what changed, why, how it was verified) and
+carries no backlog item ids; the PR-to-task link lives in winch's database and
+the GitHub plugin records it when opening or syncing the PR. The claim
+handoff's `receiverPrompt` states the protocol (attach while `in_progress`,
+never self-complete while a child is open). Resolution is human-only: merge the PR
+and the GitHub plugin's sync/poll closes the child and frees the parent, or
+run `winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
 queue; `winch next` excludes it.
 
 ```mermaid
@@ -331,7 +352,7 @@ by winch, at a path derived from the item id. Rows live in `workspaces`
 receiver reads the path with `backlog_capability_read` or
 `GET /capabilities/workspace`. Switching the capability off drains live layers
 without deleting them, and the next dispatch sweep drops a closed task's row and
-directory. [Capabilities](docs/capabilities.md).
+directory. [Capabilities](src/capabilities/README.md).
 
 ## Documentation
 
@@ -340,7 +361,8 @@ directory. [Capabilities](docs/capabilities.md).
 | Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
-| Capability registry, layers, capability read | [Capabilities](docs/capabilities.md) |
+| Capability registry, layers, capability read | [Capabilities](src/capabilities/README.md) |
+| Plugin classes, manifest, migrations, extensions and doctor | [Plugins](plugins/README.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 
@@ -353,10 +375,10 @@ directory. [Capabilities](docs/capabilities.md).
 | `watch` | one watcher tick (JSON manifest on stdout) |
 | `resume <taskId> [--actor <name>]` | resolve a human gate: blocked to ready |
 | `next` | list the current ready queue (agent work only — human HITL children are excluded) |
-| `hitl [--status S]` | list the human-in-the-loop queue (PR/release/design review children, with artifacts and parents) |
+| `hitl [--status S]` | list the human-in-the-loop queue (review children, with artifacts and parents) |
 | `resolve <taskId> [--note N]` | operator closes a HITL child; frees parents parked on it |
-| `release-epic --epic <id> [--task ID] [--version V] [--base B]` | release notes + branch/PR with backlog markers |
-| `merge-detect [--dry-run]` | apply merged/closed PR outcomes (closes HITL children and cascades parents) |
+| `doctor [--fix]` | diagnose plugin manifest pins/installed versions; `--fix` installs exact pinned packages |
+| `plugins <namespace> <subcommand> …` | plugin-provided commands, e.g. `plugins github login\|status\|logout` |
 | `webhook bearer` | generate a dispatch bearer |
 | `webhook register --topic T [--harness H] [--executor E] --url U [--id I] [--bearer B]` | register or replace a webhook subscription; a bearer is generated and printed when omitted |
 | `webhook list [--topic T] [--harness H]` | list webhook subscriptions with bearer redacted |
@@ -367,6 +389,7 @@ directory. [Capabilities](docs/capabilities.md).
 | `capability list` | list capability toggles and settings |
 | `capability set <name> [--enabled\|--disabled] [--config JSON\|PATH]` | toggle a capability or replace its settings (the write side of the registry) |
 | `capability provision <name> --item ID` | create the layer an item is missing, without waiting for a claim |
+| `capability repo <verb> …` | repo capability commands: `bind`, `show`, `list`, `check`, `checkout`, `prune`, `remote add\|list` |
 
 ## Deploy (any server)
 
@@ -403,12 +426,11 @@ server projects these envelopes into wake payloads; see
 
 Kinds are declared by their producer at write time and stored on the row's
 `kind` column. Structural inference covers `task.*` and `gate.*`; producers
-also write `story.assigned`, `deps.*`, and `release.shipped`. A shipped row
-asserts a tag exists: merge-detect tags first and writes nothing on tag
-failure. The emitter feeds the stored kind straight through; otherwise a row
-maps by transition structure alone. Notes never classify anything: they are
-free text and can change, so pre-kind rows keep exactly the meanings they
-were recorded with - an append-only log keeps its history.
+also write `story.assigned` and `deps.*`. The emitter feeds the stored kind
+straight through; otherwise a row maps by transition structure alone. Notes
+never classify anything: they are free text and can change, so pre-kind rows
+keep exactly the meanings they were recorded with - an append-only log keeps
+its history.
 The structural mapping lives in `src/dispatch/envelope.js`; stored producer kinds pass
 through unchanged. History and live rows share one envelope shape.
 
@@ -433,8 +455,8 @@ Schema lives in `src/store/schema.js` as Drizzle tables. The schema is one recur
 `items` tree (`kind` = epic/story/task, `parent_id` for nesting), with
 `item_state`, `item_tags`, `item_edges`, `attempts`, `work_sessions`,
 `artifacts`, `item_events`, `admission_queue`, `admission_attempts`,
-`dispatch_events`, `webhook_deliveries`, `webhook_delivery_attempts` and
-`webhooks`. Item ids are opaque; `kind`
+`dispatch_events`, `usage_events`, `tool_events`, `webhook_deliveries`,
+`webhook_delivery_attempts` and `webhooks`. Item ids are opaque; `kind`
 is the discriminator, never an id prefix. `npm run db:generate`
 turns schema changes into SQL in `.migrations/`; `src/store/db.js` applies pending
 migrations on open, and `npm run db:migrate` does the same explicitly for a
@@ -458,7 +480,7 @@ calling harness's companion plugin (`_meta.winch`), which overwrites
 unconditionally, so model-supplied meta cannot impersonate an agent. A call
 whose agent or session is unstamped fails loudly instead of minting a default
 key. Full contract, per-dimension table and harness adapter setup snippets:
-[plugins/README.md](plugins/README.md).
+[plugins/adapters/README.md](plugins/adapters/README.md).
 
 ## Configuration
 

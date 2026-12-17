@@ -25,7 +25,7 @@ export const EPIC_STATUSES = ITEM_STATUSES;
 export const STORY_STATUSES = ITEM_STATUSES;
 export const TASK_STATUSES = ITEM_STATUSES;
 export const ALL_STATUSES = ITEM_STATUSES;
-export const EXECUTION_KINDS = ["pipeclaw", "subagent", "cli", "gate", "manual"];
+export const EXECUTION_KINDS = ["gate", "manual"];
 export const ITEM_KINDS = ["epic", "story", "task"];
 export const ATTEMPT_STATUSES = ["claimed", "running", "gated", "done", "failed", "released", "cancelled"];
 export const SESSION_KINDS = ["claim", "review", "system", "fanout"];
@@ -283,6 +283,28 @@ export const usageEvents = sqliteTable("usage_events", {
   uniqueIndex("uq_usage_turn").on(table.harness, table.agentId, table.externalSessionId, table.turnRef).where(sql`${table.turnRef} IS NOT NULL`),
 ]);
 
+export const toolEvents = sqliteTable("tool_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  itemId: text("item_id").references(() => items.id, { onDelete: "set null" }),
+  sessionId: text("session_id").references(() => workSessions.id, { onDelete: "set null" }),
+  attemptId: text("attempt_id").references(() => attempts.id, { onDelete: "set null" }),
+  harness: text("harness").notNull(),
+  agentId: text("agent_id").notNull(),
+  externalSessionId: text("external_session_id").notNull(),
+  tool: text("tool").notNull(),
+  command: text("command").notNull(),
+  callRef: text("call_ref"),
+  source: text("source").notNull().default("hook"),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  index("idx_tool_events_item").on(table.itemId),
+  index("idx_tool_events_session").on(table.sessionId),
+  index("idx_tool_events_attempt").on(table.attemptId),
+  index("idx_tool_events_created").on(table.createdAt),
+  index("idx_tool_events_identity").on(table.harness, table.agentId, table.externalSessionId),
+  uniqueIndex("uq_tool_events_call").on(table.harness, table.agentId, table.externalSessionId, table.tool, table.callRef).where(sql`${table.callRef} IS NOT NULL`),
+]);
+
 export const itemEdges = sqliteTable("item_edges", {
   fromItemId: text("from_item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
   toItemId: text("to_item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
@@ -419,4 +441,14 @@ export const webhookDeliveryAttempts = sqliteTable("webhook_delivery_attempts", 
   createdAt: integer("created_at").notNull(),
 }, (table) => [
   index("idx_delivery_attempts_delivery").on(table.deliveryId, table.attemptNo),
+]);
+
+export const pluginMigrations = sqliteTable("plugin_migrations", {
+  plugin: text("plugin").notNull(),
+  migrationId: text("migration_id").notNull(),
+  checksum: text("checksum").notNull(),
+  appliedAt: integer("applied_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.plugin, table.migrationId] }),
+  index("idx_plugin_migrations_plugin").on(table.plugin),
 ]);

@@ -47,8 +47,14 @@ test("required fields are declared for the tools that cannot work without one", 
   assert.deepEqual(required("backlog_claim"), [], "claim works with or without an id");
 });
 
+test("backlog_capability_prepare points at describe for plugin verbs", () => {
+  const prepare = byName.get("backlog_capability_prepare");
+  assert.match(prepare.description, /backlog_capability_describe/);
+  assert.match(prepare.description, /GitHub plugin adds repo create, push, pr_open and sync/);
+});
+
 test("execution kinds stay inside the schema enum", () => {
-  const allowed = ["pipeclaw", "subagent", "cli", "gate", "manual"];
+  const allowed = ["gate", "manual"];
   const planTask = byName.get("backlog_plan").inputSchema.properties.stories.items.properties.tasks.items;
   assert.deepEqual(planTask.properties.executionKind.enum, allowed);
   const appended = byName.get("backlog_append").inputSchema.properties.tasks.items;

@@ -8,7 +8,7 @@ import { clampNote, err, ok } from "./shared.js";
 export function createDelegateTools({ store, logger }) {
   return {
     async backlog_delegate(args, identity, cfg) {
-      const parentId = args?.taskId ?? args?.id;
+      const parentId = args?.taskId;
       if (!parentId) return err("backlog_delegate: taskId is required", "rejected");
       const parent = store.task.get(parentId);
       if (!parent) return err(`backlog_delegate: task not found: ${parentId}`, "not_found");

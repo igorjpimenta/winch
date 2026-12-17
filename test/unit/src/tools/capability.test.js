@@ -124,7 +124,7 @@ test("describe returns verbs at one level and one verb schema at the next", asyn
   assert.match(bad.content[0].text, /unknown verb "fetch".*declared verbs: bind, check, checkout, list, prune, read, remote_add/);
 });
 
-test("bind admits only registered keys; admin admits raw URLs and remote_add", async () => {
+test("bind admits only registered keys; admin refuses bind and supports remote_add", async () => {
   const { task } = h.seedReadyTask();
   const raw = `/tmp/winch-cap-verbs-${task.id}`;
 
@@ -150,13 +150,29 @@ test("bind admits only registered keys; admin admits raw URLs and remote_add", a
   assert.equal(body.branch, `winch/${task.id}`);
   assert.equal(existsSync(body.path), false, "bind never clones");
 
-  // The admin tool is the one that accepts a raw URL for bind.
   const other = h.seedReadyTask().task;
   const adminBind = await h.call("backlog_capability_admin", {
     capability: "repo", verb: "bind", itemId: other.id, args: { remote: `/tmp/winch-admin-bind-${other.id}` },
   }, ATLAS);
-  assert.equal(adminBind.details.status, "ok");
-  assert.equal(JSON.parse(adminBind.content[0].text).state, "bound");
+  assert.equal(adminBind.details.reason, "rejected");
+  assert.match(adminBind.content[0].text, /repo: bind is a bind verb — call backlog_capability_bind/);
+});
+
+test("capability tools accept only their declared argument names", async () => {
+  const { task } = h.seedReadyTask();
+  const wrongName = await h.call("backlog_capability_read", { capability: "repo", itemId: task.id }, ATLAS);
+  assert.equal(wrongName.details.reason, "rejected");
+  assert.match(wrongName.content[0].text, /backlog_capability_read: name is required/);
+
+  const wrongCapability = await h.call("backlog_capability_bind", { name: "repo", verb: "bind", itemId: task.id }, ATLAS);
+  assert.equal(wrongCapability.details.reason, "rejected");
+  assert.match(wrongCapability.content[0].text, /backlog_capability_bind: capability is required/);
+
+  const wrongItem = await h.call("backlog_capability_read", { name: "repo", item: task.id }, ATLAS);
+  assert.match(wrongItem.content[0].text, /backlog_capability_read: itemId is required/);
+
+  const legacyItem = await h.call("backlog_capability_read", { name: "repo", item_id: task.id }, ATLAS);
+  assert.match(legacyItem.content[0].text, /backlog_capability_read: itemId is required/);
 });
 
 test("wrong tool, unknown verb, unknown arg and missing arg each refuse with the fix", async () => {

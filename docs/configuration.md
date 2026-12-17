@@ -30,4 +30,4 @@ overrides starts with dispatch enabled.
 Capability settings are not tuning knobs and have no env form: they live in
 `config_json` on the capability row, written with `winch capability set`, which
 refuses settings the capability cannot honor (an unknown key, a relative root).
-See [capabilities.md](capabilities.md).
+See [capabilities](../src/capabilities/README.md).

@@ -6,7 +6,14 @@ import {
   requiresMet, isSatisfied, declaredCapabilities, unmetCapabilities,
 } from "../capabilities/index.js";
 
-export function createCapabilityApi({ core, capabilities = {} }) {
+function plainObject(value, label) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${label} read extension must return a plain object`);
+  }
+  return value;
+}
+
+export function createCapabilityApi({ core, capabilities = {}, getStore = () => null }) {
   const { db, now } = core;
 
   function decorate(r) {
@@ -103,6 +110,24 @@ export function createCapabilityApi({ core, capabilities = {} }) {
     const applies = !capability.meta.kinds || capability.meta.kinds.includes(item.kind);
     const declared = declaredCapabilities(db, itemId).includes(String(name));
     const missing = unmetCapabilities(db, item).find((m) => m.name === String(name)) ?? null;
+    let data = {};
+    if (applies) {
+      const base = capability.read(itemId) ?? {};
+      data = { ...base };
+      const store = getStore();
+      for (const readExtension of capability.reads ?? []) {
+        const extension = plainObject(
+          readExtension({ store, itemId, base }),
+          `${String(name)} capability`,
+        );
+        for (const [key, value] of Object.entries(extension)) {
+          if (Object.prototype.hasOwnProperty.call(data, key)) {
+            throw new Error(`${String(name)} capability read extension returned duplicate key ${JSON.stringify(key)}`);
+          }
+          data[key] = value;
+        }
+      }
+    }
     return {
       name: String(name),
       itemId,
@@ -111,7 +136,7 @@ export function createCapabilityApi({ core, capabilities = {} }) {
       enabled: applies ? enabled(name) : false,
       satisfied: applies && isSatisfied(db, String(name), itemId),
       ...(missing ? { unmet: missing.reason } : {}),
-      data: applies ? (capability.read(itemId) ?? {}) : {},
+      data,
     };
   }
 
@@ -135,5 +160,5 @@ export function createCapabilityApi({ core, capabilities = {} }) {
     return capability.provision(itemId);
   }
 
-  return { get, enabled, names, set, list, read, unmet, provision };
+  return { get, enabled, names, set, list, read, unmet, provision, modules: capabilities };
 }

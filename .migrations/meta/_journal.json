@@ -134,6 +134,27 @@
       "when": 1797185474934,
       "tag": "0018_repo_worktrees",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797431900964,
+      "tag": "0019_plugin_migrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1797522237145,
+      "tag": "0020_tool_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797545251984,
+      "tag": "0021_drop_stale_execution_kinds",
+      "breakpoints": true
     }
   ]
 }

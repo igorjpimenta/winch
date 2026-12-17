@@ -36,7 +36,7 @@ export const meta = {
         additionalProperties: false,
         required: ["remote"],
         properties: {
-          remote: { type: "string", description: "a registered remote key (the admin tool also accepts a URL)" },
+          remote: { type: "string", description: "a registered remote key" },
           base: { type: "string", description: "start point; defaults to origin/main" },
           branch: { type: "string", description: "task branch; defaults to winch/<item-id>" },
           force: { type: "boolean", description: "discard an uncommitted tree when moving it" },
@@ -119,6 +119,7 @@ export const meta = {
 };
 
 export { actions } from "./actions.js";
+export { runRepo as cli } from "./cli.js";
 
 export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   const { db, now, appendEvent, jsonIn } = core;
@@ -156,14 +157,15 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   }
 
   // `capability provision` creates a layer the item is missing; a checkout is
-  // made by `repo checkout` because it needs the network. Saying so beats
-  // returning the row and looking like it did something.
+  // made by `capability repo checkout` because it needs the network. Saying so
+  // beats returning the row and looking like it did something.
   function provision() {
-    throw new Error("repo: has no provision step — use `winch repo checkout`");
+    throw new Error("repo: has no provision step — use `winch capability repo checkout`");
   }
 
   return {
     get, getRepo, adoptable,
+    taskIds: scope.taskIds,
     bind: bind.bind, bindScope: bind.bindScope,
     ensure, provision,
     read: reads.read, list: reads.list,
