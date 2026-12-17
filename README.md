@@ -389,9 +389,9 @@ directory. [Capabilities](docs/capabilities/README.md).
 | `capability set <name> [--enabled\|--disabled] [--config JSON\|PATH]` | toggle a capability or replace its settings (the write side of the registry) |
 | `capability provision <name> --item ID` | create the layer an item is missing, without waiting for a claim |
 | `capability repo <verb> …` | repo capability commands: `bind`, `show`, `list`, `check`, `checkout`, `prune`, `remote add\|list` |
-| `mcp token add --profile NAME [--name LABEL]` | mint a hashed profile token for `~/.winch/profiles.yaml` (secret printed once) |
-| `mcp token list` | list profile tokens with secrets and hashes redacted |
-| `mcp token revoke <id>` | revoke a profile token immediately |
+| `profile token add --profile NAME [--name LABEL]` | mint a hashed profile token for `~/.winch/profiles.yaml` (secret printed once) |
+| `profile token list` | list profile tokens with secrets and hashes redacted |
+| `profile token revoke <id>` | revoke a profile token immediately |
 
 ## Deploy (any server)
 
@@ -411,7 +411,7 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
   every request. User-shipped MCP profiles live at
   `~/.winch/profiles.yaml` (no profile file = unrestricted with a warning).
   When profiles load, each request also needs an `X-Winch-Profile-Token` minted
-  with `winch mcp token add --profile <name>`; tokens are stored hashed in
+  with `winch profile token add --profile <name>`; tokens are stored hashed in
   SQLite, carry exactly one profile, and revoke immediately. Denied `tools/call`
   requests answer HTTP 403 JSON-RPC `-32003 forbidden` with a distinct
   `data.reason`. See [Profiles and tokens](src/profiles/README.md).
@@ -517,7 +517,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | Webhook delivery timeout | `WINCH_WEBHOOK_TIMEOUT_MS` | 3000 ms |
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
-| MCP HTTP auth | `WINCH_BEARER` | required to serve HTTP; profile scope via `winch mcp token` and `X-Winch-Profile-Token` |
+| MCP HTTP auth | `WINCH_BEARER` | required to serve HTTP; profile scope via `winch profile token` and `X-Winch-Profile-Token` |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits (tick / candidates / blocked list) | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |

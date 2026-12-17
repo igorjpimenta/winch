@@ -24,9 +24,9 @@ export const USAGE = `usage: winch <command>
   capability set <name> [--enabled|--disabled] [--config JSON|PATH]
                                            toggle a capability or replace its settings
   capability provision <name> --item ID    create a layer the item is missing
-  mcp token add --profile NAME [--name LABEL]  mint a hashed profile token for ~/.winch/profiles.yaml
-  mcp token list                          list profile tokens (hash and secret redacted)
-  mcp token revoke <id>                   revoke a profile token immediately
+  profile token add --profile NAME [--name LABEL]  mint a hashed profile token for ~/.winch/profiles.yaml
+  profile token list                          list profile tokens (hash and secret redacted)
+  profile token revoke <id>                   revoke a profile token immediately
   capability repo bind (--item|--story|--epic) ID --remote URL|KEY [--base B] [--branch N] [--force]
                                            bind tasks to a remote; no clone happens here
   capability repo show --item ID           what one task is bound to, and whether a worktree exists

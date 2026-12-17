@@ -37,9 +37,9 @@ Once profiles load, each request must send `Authorization: Bearer
 <WINCH_BEARER>` plus exactly one `X-Winch-Profile-Token`. Mint tokens against the
 same volume after the container is running:
 
-    docker exec winch winch mcp token add --profile worker --name laptop
-    docker exec winch winch mcp token list
-    docker exec winch winch mcp token revoke MTK-...
+    docker exec winch winch profile token add --profile worker --name laptop
+    docker exec winch winch profile token list
+    docker exec winch winch profile token revoke MTK-...
 
 `add` validates the profile name against the live path (falling back only
 to a valid `.last-good` when the active file is invalid; an absent active file

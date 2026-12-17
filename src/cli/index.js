@@ -11,7 +11,7 @@ import { runWatch, runResume, runNext, runHitl, runResolve } from "./items.js";
 import { runServe } from "./serve.js";
 import { runWebhook } from "./webhook.js";
 import { runCapability } from "./capability.js";
-import { runMcp } from "./mcp.js";
+import { runProfile } from "./profile.js";
 import { runDoctorCommand, runPluginsCommand } from "./plugins.js";
 
 export { resolveDbPath };
@@ -25,7 +25,7 @@ const COMMANDS = {
   serve: runServe,
   webhook: runWebhook,
   capability: runCapability,
-  mcp: runMcp,
+  profile: runProfile,
   plugins: runPluginsCommand,
 };
 

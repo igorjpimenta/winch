@@ -77,9 +77,9 @@ exactly one `X-Winch-Profile-Token` header per request. They live hashed in the
 managed through the CLI:
 
 ```sh
-winch mcp token add --profile worker --name laptop
-winch mcp token list
-winch mcp token revoke MTK-...
+winch profile token add --profile worker --name laptop
+winch profile token list
+winch profile token revoke MTK-...
 ```
 
 `add` strictly loads `~/.winch/profiles.yaml` (including inheritance and
@@ -123,9 +123,9 @@ an absent start. Sessions read the current snapshot on each request.
   exists, it is copied back to the active path and the current snapshot keeps
   serving; without `.last-good`, a running server keeps its prior snapshot. Each
   later bad write is rejected again.
-- Startup and `mcp token add` refuse an invalid active file without `.last-good`.
+- Startup and `profile token add` refuse an invalid active file without `.last-good`.
   With `.last-good`, they reject the bad file, restore it, warn, and proceed.
-  An absent active file refuses `mcp token add` even when `.last-good` exists.
+  An absent active file refuses `profile token add` even when `.last-good` exists.
 - A failed warning-comment append is logged and the resolved policy keeps
   serving; `.last-good` uses the original accepted bytes if the active write did
   not land.

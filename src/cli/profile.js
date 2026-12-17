@@ -2,13 +2,13 @@ import { parseArgs } from "node:util";
 import { defaultProfilesPath, loadProfilesForCli } from "../profiles/index.js";
 import { fail, makeLogger } from "./runtime.js";
 
-export async function runMcp({ rest, openStore }) {
+export async function runProfile({ rest, openStore }) {
   const [group, sub, ...subRest] = rest;
   if (group !== "token") {
-    fail(`unknown command: mcp ${group ?? ""}`.trim());
+    fail(`unknown command: profile ${group ?? ""}`.trim());
   }
   if (!["add", "list", "revoke"].includes(sub)) {
-    fail("usage: winch mcp token (add --profile NAME [--name LABEL]|list|revoke <id>)");
+    fail("usage: winch profile token (add --profile NAME [--name LABEL]|list|revoke <id>)");
   }
   if (sub === "add") {
     let values;
@@ -26,10 +26,10 @@ export async function runMcp({ rest, openStore }) {
     }
     const profiles = values.profile ?? [];
     if (profiles.length > 1) {
-      fail("winch mcp token add accepts exactly one --profile (repeat is an error)");
+      fail("winch profile token add accepts exactly one --profile (repeat is an error)");
     }
     if (profiles.length !== 1 || !String(profiles[0]).trim()) {
-      fail("winch mcp token add requires exactly one --profile NAME");
+      fail("winch profile token add requires exactly one --profile NAME");
     }
     const profile = String(profiles[0]).trim();
     const logger = makeLogger();
@@ -76,7 +76,7 @@ export async function runMcp({ rest, openStore }) {
     fail(`winch: ${e.message}`);
   }
   const id = positionals[0] ?? values.id;
-  if (!id) fail("usage: winch mcp token revoke <id>");
+  if (!id) fail("usage: winch profile token revoke <id>");
   const store = openStore();
   try {
     const revoked = store.mcpToken.revoke(id);

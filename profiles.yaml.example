@@ -25,7 +25,7 @@
 #   profiles.yaml.<UTC-timestamp>.rejected and the server keeps serving the
 #   last accepted snapshot (profiles.yaml.last-good).
 # - Mint one token per profile after the file is saved:
-#     winch mcp token add --profile worker --name laptop
+#     winch profile token add --profile worker --name laptop
 #   The secret is printed once. Requests send it in X-Winch-Profile-Token
 #   alongside Authorization: Bearer <WINCH_BEARER> whenever profiles are loaded.
 
