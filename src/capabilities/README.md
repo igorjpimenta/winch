@@ -16,8 +16,8 @@ plugin host contract, manifest and `winch doctor` live in
 
 | capability | applies to | adds | layer table | config | mechanics |
 |---|---|---|---|---|---|
-| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](../../src/capabilities/workspace/README.md) |
-| `repo` | tasks | a worktree of a bound repository, inside that directory; one shared clone per repository | `repo_checkouts` (+ `repos`) | `repoRoot` | [repo](../../src/capabilities/repo/README.md) |
+| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](workspace/README.md) |
+| `repo` | tasks | a worktree of a bound repository, inside that directory; one shared clone per repository | `repo_checkouts` (+ `repos`) | `repoRoot` | [repo](repo/README.md) |
 
 Each capability's mechanics live beside its module, in
 `src/capabilities/<name>/README.md`. This page covers only what is common to
@@ -238,7 +238,7 @@ of four generic MCP tools, so a new capability adds no tool definition:
 | `backlog_capability_read` | class `read` | default envelope; verbs `read`, `list`, `check` (`check` is network, still read) | default envelope |
 | `backlog_capability_describe` | introspection | verbs list, or one verb's `args` JSON Schema | same |
 | `backlog_capability_bind` | class `bind` | `bind` with a registered remote key only | none |
-| `backlog_capability_prepare` | class `prepare` (network) | `checkout` | `provision` |
+| `backlog_capability_prepare` | class `prepare` (network) | `checkout` (GitHub plugin adds `create`, `push`, `pr_open`, `sync`) | `provision` |
 | `backlog_capability_admin` | class `admin` | `prune`, `remote_add` | none |
 
 Every call runs the same gate order: declared verb and class match the tool,

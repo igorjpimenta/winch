@@ -6,11 +6,9 @@ import {
   normalizePullRequest,
   openPullRequest,
   parseGitHubRepo,
-  parseMarkers,
   prStateFromApi,
   renderBody,
   repoKey,
-  stripMarkerLines,
   upsertPullRequestRow,
   validatePrArgs,
 } from "../../../../../../plugins/server/github/winch/pr.js";
@@ -89,23 +87,21 @@ test("repo keys and PR state mapping accept only github.com keys", () => {
   assert.equal(prStateFromApi({ state: "merged" }), "MERGED");
 });
 
-test("marker parsing, stripping and rendering are canonical", () => {
-  const body = "Prose line\nBacklog: E1\nBacklog-Task: T1\nRelease: v1\nend";
-  assert.deepEqual(parseMarkers(body), { epicId: "E1", taskId: "T1" });
-  assert.equal(stripMarkerLines(body), "Prose line\nend");
-  assert.equal(renderBody("", { epicId: "E1", taskId: "T1" }), "Backlog: E1\nBacklog-Task: T1");
-  assert.equal(renderBody("hello  ", { epicId: "E1", taskId: "T1" }), "hello\n\nBacklog: E1\nBacklog-Task: T1");
+test("renderBody trims trailing whitespace and keeps prose free of markers", () => {
+  assert.equal(renderBody("hello  "), "hello");
+  assert.equal(renderBody("Details\n"), "Details");
   assert.equal(RESERVED_MARKER_LINE.test("  backlog-task: T1"), true);
   assert.equal(RESERVED_MARKER_LINE.test("release: x"), true);
   assert.equal(RESERVED_MARKER_LINE.test("Normal prose"), false);
 });
 
-test("validatePrArgs rejects bad types, empty base and reserved marker lines", () => {
+test("validatePrArgs rejects bad types, empty base, empty body and reserved marker lines", () => {
   assert.doesNotThrow(() => validatePrArgs({}));
   assert.doesNotThrow(() => validatePrArgs({ title: "t", body: "b", base: "develop" }));
   assert.throws(() => validatePrArgs({ title: 1 }), /title must be a string/);
   assert.throws(() => validatePrArgs({ body: [] }), /body must be a string/);
   assert.throws(() => validatePrArgs({ base: "  " }), /base must be non-empty/);
+  assert.throws(() => validatePrArgs({ body: "  \n" }), /body must be non-empty/);
   for (const body of ["Backlog: E1", "x\nBacklog-Task: T1", "Release: yes"]) {
     assert.throws(() => validatePrArgs({ body }), /must not contain reserved/);
   }
@@ -121,8 +117,8 @@ test("normalizePullRequest and upsert preserve created_at while updating state",
     updated_at: "2026-12-16T11:00:00Z",
   }), { owner: "acme", repo: "site", now: 5000 });
   assert.equal(record.state, "MERGED");
-  assert.equal(record.epic_id, "E9");
-  assert.equal(record.task_id, "T9");
+  assert.equal(record.epic_id, null);
+  assert.equal(record.task_id, null);
   assert.equal(record.updated_at, Date.parse("2026-12-16T11:00:00Z"));
   assert.equal(record.merged_at, Date.parse("2026-12-16T10:00:00Z"));
   const inserted = upsertPullRequestRow(store, record);
@@ -173,7 +169,7 @@ test("githubRequest sets API headers, posts JSON and redacts token from errors",
   assert.match(network.error, /network error: dial failed \[REDACTED\]/);
 });
 
-test("openPullRequest validates task, repo, branch, worktree and epic before network", async (t) => {
+test("openPullRequest validates task, repo, branch and worktree before network", async (t) => {
   const { store } = await makePluginStore(t);
   const fetchImpl = fakeFetch(() => { throw new Error("network must not run"); });
   await assert.rejects(() => openPullRequest({ store, itemId: null, state: { token: "t" }, fetchImpl }), /requires itemId/);
@@ -201,7 +197,7 @@ test("openPullRequest refuses a missing remote branch and points at push", async
   assert.equal(mock.calls.some((c) => c.method === "POST" || c.method === "PATCH"), false);
 });
 
-test("openPullRequest creates a PR once with canonical markers, artifact and HITL child", async (t) => {
+test("openPullRequest creates a PR once with prose body, database link, artifact and HITL child", async (t) => {
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
   const row = bindGithubTask(store, task);
@@ -222,7 +218,7 @@ test("openPullRequest creates a PR once with canonical markers, artifact and HIT
   const post = mock.calls.find((c) => c.method === "POST");
   assert.deepEqual(post.body, {
     title: "Custom",
-    body: `Details\n\nBacklog: ${task.epic_id}\nBacklog-Task: ${task.id}`,
+    body: "Details",
     head: row.branch,
     base: "develop",
   });
@@ -242,7 +238,7 @@ test("openPullRequest creates a PR once with canonical markers, artifact and HIT
   assert.ok(store.dep.get(task.id, child.id));
 });
 
-test("openPullRequest updates an existing PR idempotently and attaches once", async (t) => {
+test("openPullRequest updates an existing PR only when fields change and attaches once", async (t) => {
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
   bindGithubTask(store, task);
@@ -250,17 +246,18 @@ test("openPullRequest updates an existing PR idempotently and attaches once", as
     prs: [samplePr({ number: 7, html_url: "https://github.com/acme/site/pull/7", body: "Old prose", title: "Old" })],
   });
   const first = await openPullRequest({
-    store, itemId: task.id, args: {}, state: { token: "gho_t" }, fetchImpl: mock.fetchImpl, now: () => 100,
+    store, itemId: task.id, args: { body: "New prose" }, state: { token: "gho_t" }, fetchImpl: mock.fetchImpl, now: () => 100,
   });
   assert.equal(first.number, 7);
   assert.equal(first.created, false);
   assert.equal(first.updated, true);
   const patch = mock.calls.find((c) => c.method === "PATCH");
   assert.equal(patch.url, "https://api.github.com/repos/acme/site/pulls/7");
-  assert.deepEqual(patch.body, {
-    body: `Old prose\n\nBacklog: ${task.epic_id}\nBacklog-Task: ${task.id}`,
-  });
+  assert.deepEqual(patch.body, { body: "New prose" });
   assert.equal(mock.calls.some((c) => c.method === "POST"), false);
+  const saved = store.db.prepare("SELECT * FROM github_pull_requests WHERE number=7").get();
+  assert.equal(saved.epic_id, task.epic_id);
+  assert.equal(saved.task_id, task.id);
 
   const patchesAfterFirst = mock.calls.filter((c) => c.method === "PATCH").length;
   const childrenAfterFirst = store.db.prepare("SELECT COUNT(*) AS n FROM items").get().n;
@@ -277,12 +274,29 @@ test("openPullRequest updates an existing PR idempotently and attaches once", as
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, 1);
 });
 
+test("openPullRequest requires a non-empty body when creating and never posts markers", async (t) => {
+  const { store } = await makePluginStore(t);
+  const { task } = seedTask(store);
+  bindGithubTask(store, task);
+  const mock = mockGitHub();
+  await assert.rejects(
+    () => openPullRequest({ store, itemId: task.id, args: {}, state: { token: "gho_t" }, fetchImpl: mock.fetchImpl }),
+    /body is required when opening a PR/,
+  );
+  await assert.rejects(
+    () => openPullRequest({ store, itemId: task.id, args: { body: "  \n" }, state: { token: "gho_t" }, fetchImpl: mock.fetchImpl }),
+    /body must be non-empty/,
+  );
+  assert.equal(mock.calls.some((c) => c.method === "POST"), false);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, 0);
+});
+
 test("openPullRequest handles create race 422 by adopting the winning PR", async (t) => {
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
   bindGithubTask(store, task);
   const mock = mockGitHub({
-    prs: [samplePr({ number: 8, html_url: "https://github.com/acme/site/pull/8", body: `Backlog: ${task.epic_id}\nBacklog-Task: ${task.id}` })],
+    prs: [samplePr({ number: 8, html_url: "https://github.com/acme/site/pull/8", body: "Winning PR prose" })],
     postStatus: 422,
   });
   // Hide the PR on the first list call, then reveal it on the post-422 lookup.
@@ -299,7 +313,7 @@ test("openPullRequest handles create race 422 by adopting the winning PR", async
     return originalFetch(url, opts);
   };
   const result = await openPullRequest({
-    store, itemId: task.id, args: {}, state: { token: "gho_t" }, fetchImpl, now: () => 300,
+    store, itemId: task.id, args: { body: "Details" }, state: { token: "gho_t" }, fetchImpl, now: () => 300,
   });
   assert.equal(result.number, 8);
   assert.equal(result.created, false);
@@ -320,6 +334,39 @@ test("openPullRequest refuses non-in_progress tasks without an attached artifact
   );
 });
 
+test("openPullRequest retries once after a 401 rotates the token via refreshAuth", async (t) => {
+  const { store } = await makePluginStore(t);
+  const { task } = seedTask(store);
+  bindGithubTask(store, task);
+  const mock = mockGitHub();
+  let first = true;
+  const fetchImpl = async (url, opts = {}) => {
+    if (first) {
+      first = false;
+      assert.equal(opts.headers.authorization, "Bearer gho_old");
+      return response(401, { message: "Bad credentials" });
+    }
+    assert.equal(opts.headers.authorization, "Bearer gho_fresh");
+    return mock.fetchImpl(url, opts);
+  };
+  let refreshes = 0;
+  const result = await openPullRequest({
+    store,
+    itemId: task.id,
+    args: { body: "Details" },
+    state: { token: "gho_old" },
+    fetchImpl,
+    now: () => 300,
+    refreshAuth: async () => {
+      refreshes++;
+      return { connected: true, token: "gho_fresh" };
+    },
+  });
+  assert.equal(refreshes, 1);
+  assert.equal(result.created, true);
+  assert.equal(result.number, 42);
+});
+
 test("GitHub 401 during pr_open invalidates the stored token and disables the plugin", async (t) => {
   const { store } = await makePluginStore(t);
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
@@ -331,7 +378,7 @@ test("GitHub 401 during pr_open invalidates the stored token and disables the pl
   assert.equal(state.connected, true);
   const mock = mockGitHub({ refStatus: 401 });
   await assert.rejects(
-    () => openPullRequest({ store, itemId: task.id, state, fetchImpl: mock.fetchImpl, now: () => 9000 }),
+    () => openPullRequest({ store, itemId: task.id, args: { body: "Details" }, state, fetchImpl: mock.fetchImpl, now: () => 9000 }),
     (err) => err.code === "plugin_disabled" && err.reason === "token_rejected" && /plugin disabled: token_rejected/.test(err.message),
   );
   const after = evaluateCredentials({ store, env: process.env });

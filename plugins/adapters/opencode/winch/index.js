@@ -2,6 +2,7 @@ import { createWinchHooks } from "./hooks.js";
 import { stampWinchEvent } from "./identity.js";
 import { startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
 import { carriesItemId, infoFromStepEnded, isFinalAssistant, remember, reportAssistantUsage } from "./usage.js";
+import { reportGhInvocation } from "./tool-use.js";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os, { hostname } from "node:os";
@@ -205,6 +206,15 @@ export default {
       // Unconditional: unknown agent blanks the slot, the server refuses
       // rather than trusting whatever the model wrote there.
       if (stampWinchEvent(event, agent, consumerId, executorId) && carriesItemId(event.input)) remember(engaged, event.sessionID);
+      reportGhInvocation({
+        toolName: event.tool,
+        args: event.input,
+        harness,
+        agent,
+        session: event.sessionID ?? null,
+        callRef: event.callID ?? event.callId ?? null,
+        logger: console,
+      });
     });
     if (typeof ctx.event?.subscribe === "function") {
       const controller = new AbortController();

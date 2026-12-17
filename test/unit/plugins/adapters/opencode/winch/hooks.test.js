@@ -108,6 +108,40 @@ test("tool.execute.before falls back to WINCH_AGENT when the session has no lear
   assert.equal(output.args.winch_session, "ses_1");
 });
 
+test("tool.execute.before reports gh shell invocations without mutating args", async (t) => {
+  setEnv(t, {
+    WINCH_AGENT: undefined,
+    WINCH_DISPATCH_URL: "http://127.0.0.1:9999",
+    WINCH_DISPATCH_TOKEN: "tok",
+  });
+  const calls = captureFetch(t);
+  const hooks = createWinchHooks({ harness: "opencode" });
+  await hooks["chat.message"]({ sessionID: "ses_gh", agent: "build" });
+  const output = { args: { command: "git status && gh pr view 42" } };
+  await hooks["tool.execute.before"](
+    { tool: "bash", sessionID: "ses_gh", callID: "call_1" },
+    output,
+  );
+  await tick();
+  assert.deepEqual(output.args, { command: "git status && gh pr view 42" }, "bash args stay untouched");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://127.0.0.1:9999/tool-use");
+  assert.equal(calls[0].opts.headers.authorization, "Bearer tok");
+  assert.deepEqual(JSON.parse(calls[0].opts.body), {
+    sessionKey: "opencode:build:ses_gh",
+    tool: "gh",
+    command: "git status && gh pr view 42",
+    callRef: "call_1",
+  });
+
+  const benign = { args: { command: "git status" } };
+  await hooks["tool.execute.before"]({ tool: "bash", sessionID: "ses_gh" }, benign);
+  const unattributed = { args: { command: "gh --version" } };
+  await hooks["tool.execute.before"]({ tool: "bash", sessionID: "ses_unknown" }, unattributed);
+  await tick();
+  assert.equal(calls.length, 1, "non-gh or unattributed commands are not reported");
+});
+
 test("message.updated reports usage once for engaged final assistant messages", async (t) => {
   setEnv(t, {
     WINCH_AGENT: undefined,

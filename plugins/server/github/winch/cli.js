@@ -1,6 +1,6 @@
 // cli.js — `winch plugins github login|status|logout`. The command never
-// prints a token, ciphertext, key, or client secret; diagnostics are
-// redacted before reaching stderr.
+// prints a token, ciphertext or key; diagnostics are redacted before
+// reaching stderr.
 
 import { parseArgs } from "node:util";
 import {
@@ -11,10 +11,8 @@ import {
   readTokenRow,
 } from "./tokens.js";
 import {
-  parseClientCredentials,
   redact,
-  resolveRedirectUri,
-  runLoginFlow,
+  runDeviceLoginFlow,
 } from "./oauth.js";
 import { parsePollMs, readSyncLease } from "./poll.js";
 import { listGitHubRepos } from "./sync.js";
@@ -27,7 +25,7 @@ function writeJson(stdout, value) {
 }
 
 function secretList(env) {
-  return [env?.WINCH_GITHUB_CLIENT_SECRET, env?.WINCH_GITHUB_TOKEN_KEY].filter(Boolean);
+  return [env?.WINCH_GITHUB_TOKEN_KEY].filter(Boolean);
 }
 
 function safeCursor(store, repo) {
@@ -82,8 +80,6 @@ export async function runGithubCommand(argv = [], ctx = {}) {
     try {
       const keyInfo = parseTokenKey(env);
       if (!keyInfo.ok) throw new Error(`plugin disabled: ${keyInfo.reason}`);
-      parseClientCredentials(env);
-      resolveRedirectUri(env);
     } catch (err) {
       stderr.write(`winch: ${redact(String(err?.message ?? err), secretList(env))}\n`);
       return 1;
@@ -91,7 +87,7 @@ export async function runGithubCommand(argv = [], ctx = {}) {
     let store = null;
     try {
       store = openStore();
-      await runLoginFlow({
+      await runDeviceLoginFlow({
         store,
         env,
         stdout,
@@ -154,6 +150,9 @@ export async function runGithubCommand(argv = [], ctx = {}) {
         accountLogin: row?.account_login ?? null,
         invalidatedAt: row?.invalidated_at ?? null,
         keyFingerprint: state.keyFingerprint ?? null,
+        tokenExpiresAt: state.tokenExpiresAt ?? null,
+        refreshTokenExpiresAt: state.refreshTokenExpiresAt ?? null,
+        hasRefreshToken: Boolean(state.refreshToken),
         pollMs,
         pollIntervalMs: pollMs,
         poll: {

@@ -55,6 +55,9 @@ test("renderReceiverPrompt is a projection of the store and nothing else", () =>
   assert.match(text, /## Acceptance\nSTORY-AC/);
   assert.match(text, /- https:\/\/example\.test\/a/);
   assert.match(text, /## Parent\nEpic — Story/);
+  assert.match(text, /Write a real PR description/);
+  assert.match(text, /never put backlog item ids/i);
+  assert.doesNotMatch(text, /Backlog: <epic-id>/);
   const bare = renderReceiverPrompt({
     task: { ...task, description: null },
     story: { ...story, acceptance: null },

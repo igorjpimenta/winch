@@ -7,14 +7,33 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   HOST,
-  assertUsableCredentials,
   evaluateCredentials,
 } from "./tokens.js";
+import { refreshStoredCredentials, requireFreshCredentials } from "./oauth.js";
 import { openPullRequest, parseGitHubRepo } from "./pr.js";
+import { createGitHubRepo } from "./repo-create.js";
 import { pushWithToken, headSha } from "./git-push.js";
 import { listGitHubRepos, syncRepo } from "./sync.js";
 
 export const verbs = {
+  create: {
+    class: "prepare",
+    network: true,
+    summary: "create a github.com repository, bind it to the task, and check out its worktree",
+    args: {
+      type: "object",
+      additionalProperties: false,
+      required: ["name"],
+      properties: {
+        name: { type: "string", description: "repository name (letters, digits, '.', '_' or '-')" },
+        owner: { type: "string", description: "GitHub organization or account; defaults to the authenticated user" },
+        private: { type: "boolean", description: "create a private repository; defaults to true" },
+        description: { type: "string", description: "repository description" },
+        auto_init: { type: "boolean", description: "initialize with a README so the default branch exists; defaults to true" },
+        checkout: { type: "boolean", description: "bind the repository and check out a task worktree; defaults to true" },
+      },
+    },
+  },
   push: {
     class: "prepare",
     network: true,
@@ -24,13 +43,19 @@ export const verbs = {
   pr_open: {
     class: "prepare",
     network: true,
-    summary: "open or update the task branch pull request and attach the review artifact",
+    summary: "open or update the task branch pull request, link it in winch's database and attach the review artifact",
     args: {
       type: "object",
       additionalProperties: false,
       properties: {
         title: { type: "string", description: "PR title; defaults to the task title" },
-        body: { type: "string", description: "PR body prose; canonical backlog markers are appended" },
+        body: {
+          type: "string",
+          description:
+            "PR body Markdown; required when creating a PR. Describe what changed, why, how it was verified, " +
+            "and follow the repository's pull request template when one exists. Do not include winch item ids " +
+            "or Backlog:/Backlog-Task:/Release: marker lines — winch keeps the PR-to-task link in its own database.",
+        },
         base: { type: "string", description: "base branch; defaults to the task's bound base" },
       },
     },
@@ -61,8 +86,20 @@ function requireCheckedOutGitHubRepo(store, itemId) {
 }
 
 export const actions = {
+  async create({ store, itemId, args = {} }) {
+    const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
+    return createGitHubRepo({
+      store,
+      itemId,
+      args,
+      state,
+      env: process.env,
+      refreshAuth: () => refreshStoredCredentials({ store, env: process.env, host: HOST }),
+    });
+  },
+
   async push({ store, itemId }) {
-    const state = assertUsableCredentials({ store, env: process.env, host: HOST });
+    const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
     const { row, owner, repo } = requireCheckedOutGitHubRepo(store, itemId);
     const branch = row.branch;
     await pushWithToken({
@@ -92,18 +129,19 @@ export const actions = {
   },
 
   async pr_open({ store, itemId, args = {} }) {
-    const state = assertUsableCredentials({ store, env: process.env, host: HOST });
+    const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
     return openPullRequest({
       store,
       itemId,
       args,
       state,
       env: process.env,
+      refreshAuth: () => refreshStoredCredentials({ store, env: process.env, host: HOST }),
     });
   },
 
   async sync({ store, itemId }) {
-    const state = assertUsableCredentials({ store, env: process.env, host: HOST });
+    const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
     if (!itemId) throw new Error("itemId is required");
     const task = store.task.get(itemId);
     if (!task) throw new Error(`not found: ${itemId}`);
@@ -120,6 +158,7 @@ export const actions = {
       repo: parsed.repo,
       token: state.token,
       env: process.env,
+      refreshAuth: () => refreshStoredCredentials({ store, env: process.env, host: HOST }),
     });
     return { itemId, ...summary };
   },

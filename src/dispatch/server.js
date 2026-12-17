@@ -16,6 +16,20 @@ export const DEFAULT_DISPATCH_PORT = 38293;
 
 const USAGE_NUM = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
+// Unbound sessions have no work_sessions row yet; their key still carries
+// harness, agent and external session so the audit row keeps attribution.
+function parseSessionKey(sessionKey) {
+  const first = sessionKey.indexOf(":");
+  if (first <= 0) return null;
+  const second = sessionKey.indexOf(":", first + 1);
+  if (second <= first + 1) return null;
+  const harness = sessionKey.slice(0, first).trim();
+  const agent = sessionKey.slice(first + 1, second).trim();
+  const session = sessionKey.slice(second + 1).trim();
+  if (!harness || !agent || !session) return null;
+  return { harness, agent, session };
+}
+
 // Canonical usage shape from the harness. Accepts snake_case aliases so a
 // plugin need not match our field names exactly. Returns null when nothing
 // numeric/identifiable is present, so the endpoint rejects empty payloads.
@@ -317,6 +331,53 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
           turnRef,
         });
         json(res, 201, { ok: true, id, itemId: sess.item_id, duplicate: id === null });
+      } catch (err) {
+        json(res, 400, { error: String(err?.message ?? err) });
+      }
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/tool-use") {
+      if (unauthorized(req)) { json(res, 401, { error: "unauthorized" }); return; }
+      const body = await readJson(req, res);
+      if (body === undefined) return;
+      try {
+        const sessionKey = typeof body.sessionKey === "string" ? body.sessionKey.trim() : "";
+        if (!sessionKey) throw new Error("tool-use requires sessionKey");
+        const tool = typeof body.tool === "string" ? body.tool.trim() : "";
+        if (!tool) throw new Error("tool-use requires tool");
+        const command = typeof body.command === "string" ? body.command.trim().slice(0, 4000) : "";
+        if (!command) throw new Error("tool-use requires command");
+        const callRef = typeof body.callRef === "string" && body.callRef.trim() !== "" ? body.callRef.trim() : null;
+        const sess = store.db.prepare(
+          "SELECT id, item_id, harness, agent_id, external_session_id FROM work_sessions WHERE session_key=?"
+        ).get(sessionKey);
+        let identity;
+        let itemId = null;
+        let sessionId = null;
+        let attemptId = null;
+        if (sess) {
+          identity = { harness: sess.harness, agent: sess.agent_id, session: sess.external_session_id };
+          itemId = sess.item_id;
+          sessionId = sess.id;
+          const live = store.db.prepare(
+            "SELECT id FROM attempts WHERE item_id=? AND ended_at IS NULL ORDER BY attempt_no DESC LIMIT 1"
+          ).get(sess.item_id);
+          attemptId = live?.id ?? null;
+        } else {
+          const parsed = parseSessionKey(sessionKey);
+          if (!parsed) throw new Error("tool-use requires sessionKey in harness:agent:session form");
+          identity = parsed;
+        }
+        const id = store.toolUse.record({
+          itemId, sessionId, attemptId,
+          harness: identity.harness,
+          agent: identity.agent,
+          session: identity.session,
+          tool, command, callRef,
+          source: "hook",
+        });
+        logger?.info?.(`winch: tool ${tool} from ${sessionKey}`);
+        json(res, 201, { ok: true, id, itemId, sessionKey, duplicate: id === null });
       } catch (err) {
         json(res, 400, { error: String(err?.message ?? err) });
       }

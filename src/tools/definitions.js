@@ -469,10 +469,12 @@ export const TOOL_DEFS = [
     {
       name: "backlog_capability_prepare",
       description:
-        "Create or refresh what an item's capability needs on disk. This tool admits class \"prepare\": workspace → " +
-        "provision, repo → checkout. `checkout` can take up to 180 s, and args.force discards an uncommitted tree. The " +
-        "item must be assigned to you and the capability must be enabled. For the repo a network check is a read-class " +
-        "verb: use backlog_capability_read with verb \"check\".",
+        "Create or refresh what an item's capability needs on disk. This tool admits class \"prepare\": core verbs " +
+        "are workspace → provision and repo → checkout, and plugins add more — call backlog_capability_describe " +
+        "{ capability } for the active verb list and argument schemas before calling (for example the GitHub plugin " +
+        "adds repo create, push, pr_open and sync). `checkout` can take up to 180 s, and args.force discards an " +
+        "uncommitted tree. The item must be assigned to you and the capability must be enabled. For the repo a " +
+        "network check is a read-class verb: use backlog_capability_read with verb \"check\".",
       inputSchema: {
         type: "object",
         additionalProperties: false,

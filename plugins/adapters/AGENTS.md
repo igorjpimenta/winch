@@ -16,6 +16,8 @@ plugin config). They are not loaded by winch's manifest and must not depend on
 | `plugins/adapters/<name>/winch/hooks.js` (OpenCode) | legacy object hooks |
 | `plugins/adapters/<name>/winch/dispatch.js` | loopback wake receiver, registration, recovery, session cwd |
 | `plugins/adapters/<name>/winch/usage.js` | per-turn usage extraction and `POST /usage` |
+| `plugins/adapters/<name>/winch/tool-use.js` | canonical copy of `plugins/adapters/shared/tool-use.js`: `gh` shell-invocation detection and `POST /tool-use` |
+| `plugins/adapters/shared/tool-use.js` | canonical adapter tool-use module; every adapter package ships an identical copy |
 | `plugins/adapters/<name>/winch/wake.js` (OpenClaw) | wake payload shaping |
 | `plugins/adapters/<name>/winch/openclaw.plugin.json` (OpenClaw) | host manifest with startup activation |
 | `plugins/adapters/<name>/winch/README.md` | package install, config, env and behavior |
@@ -51,6 +53,15 @@ plugin config). They are not loaded by winch's manifest and must not depend on
   turns, only for sessions that made a winch call carrying an item id,
   deduplicate per message/turn id, and post fire-and-forget with
   `WINCH_DISPATCH_URL` / `WINCH_DISPATCH_TOKEN`.
+- **Every adapter tracks `gh` shell invocations.** Each adapter must copy
+  `plugins/adapters/shared/tool-use.js` unchanged into its package, include
+  `tool-use.js` in `package.json` `files`, and call `reportGhInvocation` from
+  its pre-tool hook for every tool call (winch and non-winch). Reports carry
+  the same `harness:agent:session` key and post fire-and-forget to
+  `POST /tool-use` with `WINCH_DISPATCH_URL` / `WINCH_DISPATCH_TOKEN`; a failed
+  report never affects the host turn. `test/unit/plugins/adapters/parity.test.js`
+  enumerates adapter directories and fails when a new adapter omits the module
+  or hook wiring.
 - **Only shipped adapter packages belong under `plugins/adapters/`.** Claude
   Code, Claude Desktop and LangGraph have no adapter package here; document
   them as generic MCP clients with manual identity stamps instead of implying
@@ -63,7 +74,10 @@ plugin config). They are not loaded by winch's manifest and must not depend on
 ## Adding or changing one
 
 1. Keep the package at `plugins/adapters/<name>/winch/` with its own CalVer
-   version, README, host metadata and exact package files list.
+   version, README, host metadata and exact package files list. Copy
+   `plugins/adapters/shared/tool-use.js` unchanged to `winch/tool-use.js`,
+   add it to `files`, and wire `reportGhInvocation` into the adapter's
+   pre-tool hook.
 2. Update the adapter's README with install, local/remote config, environment
    and config keys, behavior, and release line.
 3. Add or move mirrored tests under
