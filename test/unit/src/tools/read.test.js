@@ -10,7 +10,7 @@ afterEach(() => h.teardown());
 test("a task read returns the record a worker needs, without claiming", async () => {
   const epic = h.store.epic.create({ title: "E-get", description: "epic body", acceptance: "EP-AC", status: "in_progress", priority: 80 });
   const story = h.store.story.create({ epicId: epic.id, title: "S-get", description: "story body", acceptance: "AC-get", status: "in_progress", priority: 70 });
-  const task = h.store.task.create({ storyId: story.id, title: "T-get", description: "task body", status: "ready", executionKind: "cli", assigned: "atlas", assigneeHarness: "test" });
+  const task = h.store.task.create({ storyId: story.id, title: "T-get", description: "task body", status: "ready", executionKind: "manual", assigned: "atlas", assigneeHarness: "test" });
   const res = await h.call("backlog_get", { id: task.id });
   assert.equal(res.details.status, "ok");
   assert.equal(res.details.level, "task");

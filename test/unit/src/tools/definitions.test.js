@@ -54,7 +54,7 @@ test("backlog_capability_prepare points at describe for plugin verbs", () => {
 });
 
 test("execution kinds stay inside the schema enum", () => {
-  const allowed = ["pipeclaw", "subagent", "cli", "gate", "manual"];
+  const allowed = ["gate", "manual"];
   const planTask = byName.get("backlog_plan").inputSchema.properties.stories.items.properties.tasks.items;
   assert.deepEqual(planTask.properties.executionKind.enum, allowed);
   const appended = byName.get("backlog_append").inputSchema.properties.tasks.items;
