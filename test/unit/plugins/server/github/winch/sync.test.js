@@ -43,6 +43,18 @@ function pageFetch(handler) {
   });
 }
 
+function seedPrLink(store, number, { epicId = null, taskId = null } = {}) {
+  store.db.prepare(`
+    INSERT INTO github_pull_requests(
+      host, owner, repo, number, url, state, title, head, base,
+      epic_id, task_id, updated_at, merged_at, closed_at, last_seen_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    HOST, "acme", "site", number, `https://github.com/acme/site/pull/${number}`, "OPEN",
+    "Task", "winch/x", "main", epicId, taskId, 1, null, null, 1, 1,
+  );
+}
+
 test("backoff headers parse Retry-After seconds, HTTP dates and rate limit reset", () => {
   assert.equal(backoffMsFromHeaders(new Map([["retry-after", "2"]]), 0), 2000);
   assert.equal(backoffMsFromHeaders({ "Retry-After": "1.5" }, 0), 1500);
@@ -118,6 +130,13 @@ test("applyPrOutcome skips mismatch, open and unknown states", async (t) => {
   assert.equal(applyPrOutcome(store, { number: 2, state: "OPEN", epic_id: epic.id, task_id: task.id }).skipped[0], "pr#2:OPEN");
   assert.equal(applyPrOutcome(store, { number: 3, state: "WEIRD", epic_id: epic.id, task_id: task.id }).skipped[0], "pr#3:WEIRD");
   assert.deepEqual(applyPrOutcome(store, { number: 4, state: "MERGED" }), emptyOutcomes());
+  assert.deepEqual(
+    applyPrOutcome(store, {
+      number: 5, state: "MERGED", body: `Backlog: ${epic.id}\nBacklog-Task: ${task.id}`,
+    }),
+    emptyOutcomes(),
+    "PR bodies never supply task links",
+  );
 });
 
 test("syncRepo without token or within backoff skips network", async (t) => {
@@ -135,19 +154,21 @@ test("syncRepo without token or within backoff skips network", async (t) => {
   assert.equal(fetchImpl.calls.length, 0);
 });
 
-test("syncRepo fetches closed PRs once initially, applies outcomes and persists cursor", async (t) => {
+test("syncRepo fetches closed PRs once initially, preserves database links, applies outcomes and persists cursor", async (t) => {
   const { store } = await makePluginStore(t);
   const a = seedTask(store);
   const b = seedTask(store);
+  seedPrLink(store, 1, { epicId: a.task.epic_id, taskId: a.task.id });
+  seedPrLink(store, 2, { epicId: b.task.epic_id, taskId: b.task.id });
   const page = [
     samplePr({
       number: 1, state: "closed", merged_at: iso(BASE + 1000), updated_at: iso(BASE + 1000),
-      body: `Backlog: ${a.task.epic_id}\nBacklog-Task: ${a.task.id}`,
+      body: "Merged PR prose",
     }),
     samplePr({
       number: 2, state: "closed", merged_at: null, closed_at: iso(BASE + 500),
       updated_at: iso(BASE + 500),
-      body: `Backlog: ${b.task.epic_id}\nBacklog-Task: ${b.task.id}`,
+      body: "Closed PR prose",
     }),
   ];
   const fetchImpl = pageFetch(({ url, opts }) => {
@@ -171,8 +192,12 @@ test("syncRepo fetches closed PRs once initially, applies outcomes and persists 
   assert.equal(cursor.last_synced_at, BASE);
   assert.equal(cursor.last_error, null);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, 2);
+  const linkedA = store.db.prepare("SELECT epic_id, task_id FROM github_pull_requests WHERE number=1").get();
+  const linkedB = store.db.prepare("SELECT epic_id, task_id FROM github_pull_requests WHERE number=2").get();
+  assert.deepEqual(linkedA, { epic_id: a.task.epic_id, task_id: a.task.id });
+  assert.deepEqual(linkedB, { epic_id: b.task.epic_id, task_id: b.task.id });
 
-  // A repeat scan is idempotent: no duplicate closures or state changes.
+  // A repeat scan is idempotent: no duplicate closures, state changes or lost links.
   const again = await syncRepo({
     store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => BASE + 100,
   });
@@ -180,6 +205,8 @@ test("syncRepo fetches closed PRs once initially, applies outcomes and persists 
   assert.equal(again.outcomes.merged, 0);
   assert.equal(again.outcomes.closed, 0);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, 2);
+  assert.deepEqual(store.db.prepare("SELECT epic_id, task_id FROM github_pull_requests WHERE number=1").get(), linkedA);
+  assert.deepEqual(store.db.prepare("SELECT epic_id, task_id FROM github_pull_requests WHERE number=2").get(), linkedB);
 });
 
 test("syncRepo paginates over the cursor overlap and stops at older rows", async (t) => {

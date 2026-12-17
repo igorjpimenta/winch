@@ -105,7 +105,7 @@ export function samplePr(overrides = {}) {
     html_url: "https://github.com/acme/site/pull/42",
     state: "open",
     title: "Task",
-    body: "Backlog: E1\nBacklog-Task: TASK-1",
+    body: "PR body prose",
     head: { ref: "winch/TASK-1" },
     base: { ref: "main" },
     updated_at: "2026-12-16T12:00:00Z",

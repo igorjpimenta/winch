@@ -36,6 +36,9 @@ test("verbs declare prepare class, network true and bounded args", () => {
     ["auto_init", "checkout", "description", "name", "owner", "private"],
   );
   assert.deepEqual(Object.keys(verbs.pr_open.args.properties).sort(), ["base", "body", "title"]);
+  assert.match(verbs.pr_open.summary, /winch's database/i);
+  assert.match(verbs.pr_open.args.properties.body.description, /required when creating/i);
+  assert.match(verbs.pr_open.args.properties.body.description, /Do not include winch item ids/i);
 });
 
 test("github read is local-only and reports disconnected states", async (t) => {

@@ -10,7 +10,6 @@ import {
   githubRequest,
   normalizePullRequest,
   parseGitHubRepo,
-  parseMarkers,
   upsertPullRequestRow,
 } from "./pr.js";
 import { PLUGIN_VERSION } from "./migrations.js";
@@ -79,8 +78,8 @@ function addOutcomes(target, delta) {
 
 export function applyPrOutcome(store, prRow) {
   const out = emptyOutcomes();
-  const epicId = prRow.epic_id ?? parseMarkers(prRow.body ?? "").epicId ?? null;
-  const taskId = prRow.task_id ?? parseMarkers(prRow.body ?? "").taskId ?? null;
+  const epicId = prRow.epic_id ?? null;
+  const taskId = prRow.task_id ?? null;
   if (!epicId && !taskId) return out;
   const task = taskId ? store.task.get(taskId) : null;
   const epic = epicId ? store.epic.get(epicId) : null;
@@ -341,7 +340,17 @@ export async function syncRepo({
         hitOlder = true;
         break;
       }
-      const record = normalizePullRequest(raw, { host, owner, repo, now: stamp() });
+      const existing = store.db.prepare(
+        "SELECT epic_id, task_id FROM github_pull_requests WHERE host=? AND owner=? AND repo=? AND number=?"
+      ).get(host, owner, repo, Number(raw?.number)) ?? null;
+      const record = normalizePullRequest(raw, {
+        host,
+        owner,
+        repo,
+        now: stamp(),
+        epicId: existing?.epic_id ?? null,
+        taskId: existing?.task_id ?? null,
+      });
       upsertPullRequestRow(store, record);
       scanned++;
       upserted++;

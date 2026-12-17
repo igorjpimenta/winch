@@ -1,5 +1,6 @@
-// pr.js — GitHub REST PR lookup/create/update, canonical marker rendering,
-// and PR row persistence. Token material rides only in the Authorization
+// pr.js — GitHub REST PR lookup/create/update, PR body validation, and PR
+// row persistence. Winch links PR rows to tasks in its own database; PR
+// bodies stay user prose. Token material rides only in the Authorization
 // header of API requests and is redacted from any echoed error text.
 
 import { existsSync } from "node:fs";
@@ -30,25 +31,8 @@ export function prStateFromApi(row) {
   return "OPEN";
 }
 
-export function parseMarkers(body = "") {
-  const text = typeof body === "string" ? body : "";
-  const epic = /^\s*Backlog:\s*(\S+)/m.exec(text);
-  const task = /^\s*Backlog-Task:\s*(\S+)/m.exec(text);
-  return { epicId: epic ? epic[1] : null, taskId: task ? task[1] : null };
-}
-
-export function stripMarkerLines(body = "") {
-  return String(body ?? "")
-    .split("\n")
-    .filter((line) => !/^\s*(?:Backlog(?:-Task)?|Release):/i.test(line))
-    .join("\n")
-    .replace(/\s+$/, "");
-}
-
-export function renderBody(prose, { epicId, taskId }) {
-  const clean = String(prose ?? "").replace(/\s+$/, "");
-  const block = `Backlog: ${epicId}\nBacklog-Task: ${taskId}`;
-  return clean === "" ? block : `${clean}\n\n${block}`;
+export function renderBody(prose) {
+  return String(prose ?? "").replace(/\s+$/, "");
 }
 
 export function validatePrArgs(args = {}) {
@@ -59,6 +43,9 @@ export function validatePrArgs(args = {}) {
   }
   if (args.base !== undefined && args.base.trim() === "") {
     throw new Error("pr_open: base must be non-empty");
+  }
+  if (typeof args.body === "string" && args.body.trim() === "") {
+    throw new Error("pr_open: body must be non-empty");
   }
   if (typeof args.body === "string" && RESERVED_MARKER_LINE.test(args.body)) {
     throw new Error("pr_open: body must not contain reserved Backlog:/Backlog-Task:/Release: marker lines");
@@ -128,7 +115,6 @@ function markRejected(store, now) {
 }
 
 export function normalizePullRequest(row, { host = HOST, owner, repo, now, epicId = null, taskId = null } = {}) {
-  const markers = parseMarkers(row?.body ?? "");
   const updatedRaw = Date.parse(row?.updated_at);
   const mergedRaw = row?.merged_at ? Date.parse(row.merged_at) : NaN;
   const closedRaw = row?.closed_at ? Date.parse(row.closed_at) : NaN;
@@ -143,8 +129,8 @@ export function normalizePullRequest(row, { host = HOST, owner, repo, now, epicI
     title: typeof row?.title === "string" ? row.title : null,
     head: row?.head?.ref ?? "",
     base: row?.base?.ref ?? "",
-    epic_id: epicId ?? markers.epicId,
-    task_id: taskId ?? markers.taskId,
+    epic_id: epicId ?? null,
+    task_id: taskId ?? null,
     updated_at: Number.isFinite(updatedRaw) ? updatedRaw : now,
     merged_at: Number.isFinite(mergedRaw) ? mergedRaw : null,
     closed_at: Number.isFinite(closedRaw) ? closedRaw : null,
@@ -214,11 +200,9 @@ export async function openPullRequest({
   if (row.state !== "ready" || !row.path || !existsSync(path.join(row.path, ".git"))) {
     throw new Error(`pr_open: ${itemId} has no ready worktree — run capability repo checkout first`);
   }
-  const epicId = task.epic_id;
-  if (!epicId) throw new Error(`pr_open: task ${itemId} has no epic to mark`);
+  const epicId = task.epic_id ?? null;
   const { owner, repo } = parsed;
   const branch = row.branch;
-  const markers = { epicId, taskId: task.id };
 
   let authState = state;
   const authRequest = async (request) => {
@@ -279,13 +263,10 @@ export async function openPullRequest({
     if (task.status !== "in_progress" && !alreadyAttached) {
       throw new Error(`pr_open: ${task.id} is ${task.status}, not in_progress — attach the PR artifact while in_progress`);
     }
-    const existingMarkers = parseMarkers(found.body ?? "");
-    const markersMatch = existingMarkers.epicId === epicId && existingMarkers.taskId === task.id;
     const patch = {};
     if (args.title !== undefined) patch.title = args.title;
     if (args.base !== undefined) patch.base = desiredBase;
-    if (args.body !== undefined) patch.body = renderBody(args.body, markers);
-    else if (!markersMatch) patch.body = renderBody(stripMarkerLines(found.body ?? ""), markers);
+    if (args.body !== undefined) patch.body = renderBody(args.body);
     if (Object.keys(patch).length === 0) return { pr: found, updated: false };
     if (args.base !== undefined) desiredBase = args.base.trim();
     const patchResponse = await authRequest({
@@ -308,7 +289,10 @@ export async function openPullRequest({
     if (task.status !== "in_progress") {
       throw new Error(`pr_open: ${task.id} is ${task.status}, not in_progress — attach the PR artifact while in_progress`);
     }
-    const body = renderBody(args.body ?? "", markers);
+    const body = typeof args.body === "string" ? renderBody(args.body) : "";
+    if (body.trim() === "") {
+      throw new Error("pr_open: body is required when opening a PR — describe what changed and how it was verified");
+    }
     const title = args.title ?? task.title;
     const postBody = { title, body, head: branch, base: desiredBase };
     const postResponse = await authRequest({

@@ -43,13 +43,19 @@ export const verbs = {
   pr_open: {
     class: "prepare",
     network: true,
-    summary: "open or update the task branch pull request and attach the review artifact",
+    summary: "open or update the task branch pull request, link it in winch's database and attach the review artifact",
     args: {
       type: "object",
       additionalProperties: false,
       properties: {
         title: { type: "string", description: "PR title; defaults to the task title" },
-        body: { type: "string", description: "PR body prose; canonical backlog markers are appended" },
+        body: {
+          type: "string",
+          description:
+            "PR body Markdown; required when creating a PR. Describe what changed, why, how it was verified, " +
+            "and follow the repository's pull request template when one exists. Do not include winch item ids " +
+            "or Backlog:/Backlog-Task:/Release: marker lines — winch keeps the PR-to-task link in its own database.",
+        },
         base: { type: "string", description: "base branch; defaults to the task's bound base" },
       },
     },
