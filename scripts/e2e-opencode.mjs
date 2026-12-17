@@ -82,7 +82,7 @@ function writeConfig({ port, withMcp }) {
     mcp: withMcp ? { winch: mcpEntry(port) } : {},
     permission: { bash: { "*": "allow" }, shell: { "*": "allow" } },
   };
-  config.plugins = [path.join(ROOT, "plugins", "opencode", "winch")];
+  config.plugins = [path.join(ROOT, "plugins", "adapters", "opencode", "winch")];
   fs.writeFileSync(path.join(cfgDir, "opencode.json"), `${JSON.stringify(config, null, 2)}\n`);
 }
 
