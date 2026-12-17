@@ -107,7 +107,7 @@ test("repo create, push, pr_open, and merged sync work through MCP without gh", 
         number: 7,
         html_url: "https://github.com/acme/site/pull/7",
         title: "test: winch GitHub plugin e2e PR",
-        body: `Backlog: ${epicId}\nBacklog-Task: ${taskId}`,
+        body: "Live e2e validation of winch GitHub plugin push and pr_open verbs.",
         state: "closed",
         head: { ref: branch },
         base: { ref: "main" },
@@ -238,9 +238,8 @@ test("repo create, push, pr_open, and merged sync work through MCP without gh", 
   assert.ok(createPr);
   assert.equal(createPr.headers.authorization, "Bearer gho_push_token");
   assert.equal(createPr.body.title, "test: winch GitHub plugin e2e PR");
-  assert.match(createPr.body.body, /Live e2e validation/);
-  assert.match(createPr.body.body, new RegExp(`Backlog: ${epicId}`));
-  assert.match(createPr.body.body, new RegExp(`Backlog-Task: ${taskId}`));
+  assert.equal(createPr.body.body, "Live e2e validation of winch GitHub plugin push and pr_open verbs.");
+  assert.doesNotMatch(createPr.body.body, /Backlog(?:-Task)?:/i);
   const syncCall = log.find((entry) => entry.method === "GET" && entry.url.includes("state=closed"));
   assert.ok(syncCall);
   assert.equal(syncCall.headers.authorization, "Bearer gho_push_token");
