@@ -206,21 +206,20 @@ offered. `backlog_append` wakes the epic creator, not the task assignee.
 
 `@igorjpimenta/winch-tui` is a separate terminal console in
 `packages/winch-tui` (OpenTUI + SolidJS). It talks only to operator REST + SSE
-routes on the winch HTTP daemon, authenticated by a dedicated
-`WINCH_OPERATOR_TOKEN` plus per-run agent/session identity headers.
+routes on the winch HTTP daemon, authenticated by the daemon's `WINCH_BEARER`
+plus per-run agent/session identity headers.
 
 ```sh
 export WINCH_BEARER="$(openssl rand -hex 32)"
-export WINCH_OPERATOR_TOKEN="$(openssl rand -hex 32)"
 winch serve --mcp http --port 38292
 
 cd packages/winch-tui && bun install && bun run build
-WINCH_OPERATOR_TOKEN="$WINCH_OPERATOR_TOKEN" \
+WINCH_BEARER="$WINCH_BEARER" \
   ./packages/winch-tui/bin/winch-tui.js --url http://127.0.0.1:38292
 ```
 
-The daemon still requires `WINCH_BEARER` to start; `/mcp` never accepts the
-operator token and `/operator/*` never accepts `WINCH_BEARER`. Operator actions
+The daemon requires `WINCH_BEARER` to start; `/operator/*` shares that bearer
+and the local-only Host/Origin guard for the local-only v1 console. Operator actions
 (Resolve HITL, resume gate, task assign/unassign, webhook test/revoke, and
 generic capability verbs for repo/plugin actions) are audited in
 `operator-audit.jsonl` beside the store DB. Views: Queues (home), Backlog,
@@ -543,7 +542,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
 | MCP HTTP proxied Host allowlist (comma-separated hostnames) | `WINCH_ALLOWED_HOSTS` | unset (loopback, IP literals and the bound host only) |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
-| Operator bearer (`/operator/*`) | `WINCH_OPERATOR_TOKEN` | unset (operator routes disabled) |
+| Daemon and operator bearer (`/mcp`, `/operator/*`) | `WINCH_BEARER` | required (daemon refuses to start without it) |
 | Operator audit log | `WINCH_OPERATOR_AUDIT_LOG` | `operator-audit.jsonl` beside `WINCH_DB` |
 | Scan limits (tick / candidates / blocked list) | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |

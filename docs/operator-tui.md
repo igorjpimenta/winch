@@ -7,19 +7,17 @@ SQLite store directly, and the agent MCP tools stay unchanged.
 
 ## Daemon setup
 
-`winch serve --mcp http` still requires `WINCH_BEARER` to start. Enable the
-operator routes by also setting a dedicated `WINCH_OPERATOR_TOKEN`:
+`winch serve --mcp http` requires `WINCH_BEARER` to start, and the operator
+routes on `/operator/*` use that same bearer. This is acceptable because the
+v1 console is local-only; remote access remains out of scope.
 
 ```sh
-export WINCH_BEARER="$(openssl rand -hex 32)"          # existing /mcp bearer
-export WINCH_OPERATOR_TOKEN="$(openssl rand -hex 32)"  # operator routes only
+export WINCH_BEARER="$(openssl rand -hex 32)"
 winch serve --mcp http --port 38292
 ```
 
-- The two tokens are not interchangeable. `/mcp` accepts only
-  `WINCH_BEARER`; `/operator/*` accepts only `WINCH_OPERATOR_TOKEN`.
-- If `WINCH_OPERATOR_TOKEN` is unset, `/operator/*` returns
-  `503 operator_disabled`; `/mcp` keeps working.
+- `/mcp` and `/operator/*` both authenticate with `WINCH_BEARER`; there is no
+  separate operator token.
 - `/operator/*` uses the same local-only Host/Origin guard as `/mcp`
   (`localRequest`); a non-local `Host` or mismatched `Origin` returns
   `403 forbidden`. There is no CORS and tokens are never accepted in URLs or
@@ -30,11 +28,11 @@ winch serve --mcp http --port 38292
 
 ## Identity headers
 
-Every operator REST and SSE request must send the operator bearer plus exactly
+Every operator REST and SSE request must send the daemon bearer plus exactly
 one agent and one session header:
 
 ```
-Authorization: Bearer <WINCH_OPERATOR_TOKEN>
+Authorization: Bearer <WINCH_BEARER>
 X-Winch-Operator-Agent: operator
 X-Winch-Operator-Session: ses_tui_...
 ```
@@ -154,7 +152,7 @@ From a checkout:
 cd packages/winch-tui
 bun install
 bun run build
-WINCH_OPERATOR_TOKEN=... ./bin/winch-tui.js --url http://127.0.0.1:38292
+WINCH_BEARER=... ./bin/winch-tui.js --url http://127.0.0.1:38292
 ```
 
 Published install (when available): `npm install -g @igorjpimenta/winch-tui`.
@@ -163,7 +161,7 @@ Configuration is environment/flags only, with no config file:
 
 | Setting | Meaning |
 |---|---|
-| `WINCH_OPERATOR_TOKEN` | required operator bearer; never accepted as a CLI flag |
+| `WINCH_BEARER` | required daemon bearer (same value as the daemon); never accepted as a CLI flag |
 | `WINCH_OPERATOR_AGENT` | optional agent label for `X-Winch-Operator-Agent` (default `operator`) |
 | `--url <base>` | daemon base URL (default `http://127.0.0.1:38292`; no query, fragment or credentials) |
 

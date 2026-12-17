@@ -11,7 +11,7 @@ import { createOperatorStream } from "../../../../src/operator/stream.js";
 
 let dir, dbPath, store, srv, base;
 let savedEnv;
-const keys = ["WINCH_BEARER", "WINCH_OPERATOR_TOKEN", "WINCH_OPERATOR_AUDIT_LOG"];
+const keys = ["WINCH_BEARER", "WINCH_OPERATOR_AUDIT_LOG"];
 
 beforeEach(() => {
   savedEnv = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
@@ -19,7 +19,6 @@ beforeEach(() => {
   dbPath = path.join(dir, "store.sqlite");
   store = createStore({ dbPath });
   process.env.WINCH_BEARER = "mcp-bearer";
-  process.env.WINCH_OPERATOR_TOKEN = "operator-secret";
   process.env.WINCH_OPERATOR_AUDIT_LOG = path.join(dir, "audit.jsonl");
 });
 
@@ -36,7 +35,7 @@ afterEach(async () => {
 
 function opHeaders(extra = {}) {
   return {
-    authorization: "Bearer operator-secret",
+    authorization: "Bearer mcp-bearer",
     "x-winch-operator-agent": "operator",
     "x-winch-operator-session": "ses_stream_test",
     ...extra,
@@ -178,7 +177,7 @@ test("SSE auth and identity use the same token/identity contract", async () => {
   const noAuth = await openSse("/operator/stream", { "x-winch-operator-agent": "a", "x-winch-operator-session": "s" });
   assert.equal(noAuth.status, 401);
   assert.equal(noAuth.json.error.code, "unauthorized");
-  const badIdentity = await openSse("/operator/stream", { authorization: "Bearer operator-secret" });
+  const badIdentity = await openSse("/operator/stream", { authorization: "Bearer mcp-bearer" });
   assert.equal(badIdentity.status, 400);
   assert.equal(badIdentity.json.error.code, "invalid_identity");
   const forbidden = await openSse("/operator/stream", opHeaders({ host: "evil.example.com" }));

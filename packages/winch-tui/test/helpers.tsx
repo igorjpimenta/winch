@@ -483,7 +483,7 @@ export async function renderApp(opts: any = {}) {
       await setup.flush();
     },
   };
-  await waitForText(ctx, opts.waitText ?? (opts.token === "" ? "Operator token missing" : "1 Queues"), { timeoutMs: opts.timeoutMs ?? 4000 });
+  await waitForText(ctx, opts.waitText ?? (opts.token === "" ? "Daemon bearer missing" : "1 Queues"), { timeoutMs: opts.timeoutMs ?? 4000 });
   return ctx;
 }
 

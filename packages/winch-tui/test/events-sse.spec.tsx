@@ -107,7 +107,7 @@ test("startup missing token screen retries through reloadConfig into ready conso
   let calls = 0;
   const app = await renderApp({
     token: "",
-    waitText: "Operator token missing",
+    waitText: "Daemon bearer missing",
     reloadConfig: () => {
       calls += 1;
       return {
@@ -120,8 +120,8 @@ test("startup missing token screen retries through reloadConfig into ready conso
   });
   try {
     const frame = app.frame();
-    expect(frame).toContain("Operator token missing");
-    expect(frame).toContain("WINCH_OPERATOR_TOKEN");
+    expect(frame).toContain("Daemon bearer missing");
+    expect(frame).toContain("WINCH_BEARER");
     expect(frame).toContain("Enter");
     await app.enter();
     await app.wait("1 Queues");

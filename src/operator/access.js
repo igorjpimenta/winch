@@ -35,22 +35,22 @@ export function checkOperatorAccess(req, { env = process.env, boundHost } = {}) 
   if (!localRequest(req, boundHost)) {
     throw operatorError(403, "forbidden", "forbidden: non-local Host/Origin");
   }
-  const token = String(env.WINCH_OPERATOR_TOKEN ?? "").trim();
+  const token = String(env.WINCH_BEARER ?? "").trim();
   if (!token) {
-    throw operatorError(503, "operator_disabled", "operator routes are disabled: WINCH_OPERATOR_TOKEN is not set");
+    throw operatorError(503, "operator_disabled", "operator routes are disabled: WINCH_BEARER is not set");
   }
   const authValues = rawHeaderValues(req, "authorization");
   if (authValues.length !== 1) {
-    throw operatorError(401, "unauthorized", "unauthorized: bad or missing operator bearer");
+    throw operatorError(401, "unauthorized", "unauthorized: bad or missing bearer");
   }
   const match = /^Bearer ([^\s]+)$/.exec(authValues[0].trim());
   if (!match) {
-    throw operatorError(401, "unauthorized", "unauthorized: bad or missing operator bearer");
+    throw operatorError(401, "unauthorized", "unauthorized: bad or missing bearer");
   }
   const expected = tokenDigest(token);
   const supplied = tokenDigest(match[1]);
   if (!crypto.timingSafeEqual(expected, supplied)) {
-    throw operatorError(401, "unauthorized", "unauthorized: bad or missing operator bearer");
+    throw operatorError(401, "unauthorized", "unauthorized: bad or missing bearer");
   }
   const agents = rawHeaderValues(req, "x-winch-operator-agent");
   const sessions = rawHeaderValues(req, "x-winch-operator-session");

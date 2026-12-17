@@ -1,13 +1,14 @@
 # @igorjpimenta/winch-tui
 
 Operator console for a running winch HTTP daemon, built with OpenTUI + SolidJS.
-It uses the daemon's token-gated `/operator/*` REST + SSE routes with
-`WINCH_OPERATOR_TOKEN`; it never reads SQLite directly.
+It uses the daemon's bearer-gated `/operator/*` REST + SSE routes with the
+daemon's `WINCH_BEARER`; it never reads SQLite directly. The local-only v1
+console shares that bearer with `/mcp` and keeps the daemon's local Host/Origin
+guard.
 
 ## Requirements
 
-- Running winch daemon: `winch serve --mcp http` with both `WINCH_BEARER`
-  (daemon startup requirement) and `WINCH_OPERATOR_TOKEN` set.
+- Running winch daemon: `winch serve --mcp http` with `WINCH_BEARER` set.
 - Bun `>=1.3.14` or Node `>=26.4` (OpenTUI `0.9.18`).
 
 ## Install and run
@@ -16,7 +17,7 @@ Published package:
 
 ```sh
 npm install -g @igorjpimenta/winch-tui
-WINCH_OPERATOR_TOKEN=... winch-tui --url http://127.0.0.1:38292
+WINCH_BEARER=... winch-tui --url http://127.0.0.1:38292
 ```
 
 From this repo:
@@ -24,13 +25,14 @@ From this repo:
 ```sh
 bun install
 bun run build
-WINCH_OPERATOR_TOKEN=... ./bin/winch-tui.js --url http://127.0.0.1:38292
+WINCH_BEARER=... ./bin/winch-tui.js --url http://127.0.0.1:38292
 ```
 
 Options: `--url <base>` (default `http://127.0.0.1:38292`), `--help`,
 `--version`.
-`WINCH_OPERATOR_TOKEN` is read only from the environment (never a flag);
-`WINCH_OPERATOR_AGENT` optionally sets the agent label (default `operator`).
+`WINCH_BEARER` is read only from the environment (never a flag) and must match
+the daemon's value; `WINCH_OPERATOR_AGENT` optionally sets the agent label
+(default `operator`).
 Each run sends a random `X-Winch-Operator-Session` with the agent header.
 
 ## Views and keys
