@@ -1,0 +1,20 @@
+#!/bin/sh
+SELF="$0"
+while [ -L "$SELF" ]; do
+  DIR=$(cd -P "$(dirname "$SELF")" && pwd)
+  LINK=$(readlink "$SELF")
+  case "$LINK" in
+    /*) SELF="$LINK" ;;
+    *) SELF="$DIR/$LINK" ;;
+  esac
+done
+DIR=$(cd -P "$(dirname "$SELF")" && pwd)
+ENTRY="$DIR/../dist/cli.js"
+if [ ! -f "$ENTRY" ]; then
+  echo "winch-tui: missing $ENTRY (run npm run build in packages/winch-tui)" >&2
+  exit 1
+fi
+if command -v bun >/dev/null 2>&1; then
+  exec bun "$ENTRY" "$@"
+fi
+exec node "$ENTRY" "$@"

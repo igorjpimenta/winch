@@ -22,10 +22,21 @@ overrides starts with dispatch enabled.
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
+| Daemon and operator bearer (`/mcp`, `/operator/*`) | `WINCH_BEARER` | required (daemon refuses to start without it) |
+| Operator audit log | `WINCH_OPERATOR_AUDIT_LOG` | `operator-audit.jsonl` beside `WINCH_DB` |
 | Scan limits | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
 | Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
+
+`serve --mcp http` requires `WINCH_BEARER`; `/operator/*` shares that bearer
+and the same local-only Host/Origin guard. The TUI connects only to this HTTP
+daemon; a stdio-only daemon exposes no `/operator/*` routes.
+`WINCH_OPERATOR_AUDIT_LOG` overrides the audit JSONL path; otherwise
+`operator-audit.jsonl` is written beside the resolved store DB. Operator
+identity headers, route limits and action contracts are documented in
+[Operator API](operator-api.md); TUI setup, views and keybindings in
+[Operator TUI](../packages/winch-tui/README.md).
 
 Capability settings are not tuning knobs and have no env form: they live in
 `config_json` on the capability row, written with `winch capability set`, which

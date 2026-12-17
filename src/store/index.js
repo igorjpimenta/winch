@@ -93,6 +93,8 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   apis.usage = createUsageApi({ core });
   apis.toolUse = createToolEventApi({ core });
 
+  const eventListeners = new Set();
+
   const notifyBase = process.env.WINCH_DISPATCH_URL ?? `http://127.0.0.1:${cfg.dispatchPort}`;
   const targetUrl = notifyUrl ?? `${notifyBase.replace(/\/+$/, "")}/dispatch/notify`;
   let notifyScheduled = false;
@@ -152,14 +154,22 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     dep: apis.dep,
     webhook: apis.webhook,
     itemKindOf(id) { return apis.item.kindOf(id); },
+    onEvent(fn) {
+      eventListeners.add(fn);
+      return () => eventListeners.delete(fn);
+    },
     close() { db.close(); },
   };
 
   core.setEventHook((eventId) => {
     const row = core.eventById(eventId);
     if (!row) return;
-    observe(store, toEventMessage(store, row, { includeArtifacts: false }), row.created_at ?? Date.now());
+    const message = toEventMessage(store, row, { includeArtifacts: false });
+    observe(store, message, row.created_at ?? Date.now());
     scheduleNotify();
+    for (const listener of eventListeners) {
+      try { listener(eventId, message, row); } catch { /* listener failures never break the write */ }
+    }
   });
 
   return store;

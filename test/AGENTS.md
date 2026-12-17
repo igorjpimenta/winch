@@ -16,6 +16,7 @@ must name a file at the repository root.
 |---|---|
 | `test/unit/src/<path>.test.js` | `src/<path>.js` |
 | `test/unit/plugins/<path>.test.js` | `plugins/<path>.js` |
+| `test/unit/packages/winch-tui/src/<path>.test.js` | `packages/winch-tui/src/<path>.ts` |
 | `test/unit/package.test.js` | `package.json` |
 
 - A unit test file with no source file is a violation.
@@ -26,6 +27,8 @@ must name a file at the repository root.
   same change. Never add a source file only to give a test a name.
 - Shared fixtures are not tests: `_helpers.js` and `_harness.js` sit beside the
   tests that import them and keep the underscore prefix.
+- OpenTUI render specs live in `packages/winch-tui/test/*.spec.tsx`, run by
+  `npm test` in that package with Bun, and share `test/_helpers.tsx`.
 
 ## End-to-end tests name the surface
 

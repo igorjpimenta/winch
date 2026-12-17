@@ -61,6 +61,11 @@ function post(base, { headers = {}, body = INIT } = {}) {
 
 const auth = () => ({ authorization: "Bearer test-bearer", "x-winch-harness": "test" });
 
+test("mcp-http refuses to start without WINCH_BEARER", async () => {
+  delete process.env.WINCH_BEARER;
+  await assert.rejects(() => startMcpHttpServer({ store, port: 0, host: "127.0.0.1" }), /refuses without WINCH_BEARER/);
+});
+
 test("mcp-http rejects a non-local Host before auth", async () => {
   const base = await start();
   assert.equal(await post(base, { headers: { host: "evil.example.com" } }), 403);
