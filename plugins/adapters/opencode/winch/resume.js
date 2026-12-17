@@ -6,11 +6,6 @@ const INVALID_SESSION_PATTERNS = [
   /No conversation found with session ID:/i,
   /Failed to resume the conversation/i,
   /Failed to resume session/i,
-  /session not found/i,
-  /no session found/i,
-  /unknown session/i,
-  /invalid session/i,
-  /session .* does not exist/i,
 ];
 
 export function isInvalidSessionSignal(...texts) {
@@ -25,8 +20,12 @@ export function buildWakeArgs({ agent, message, sessionId = null }) {
   return args;
 }
 
-export function buildWakeEnv({ frame = {}, baseEnv = process.env } = {}) {
+export function buildWakeEnv({ frame = {}, baseEnv = process.env, harness = null } = {}) {
   const env = { ...baseEnv, WINCH_DISPATCH_ENABLED: "0" };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("WINCH_WAKE_") || key === "WINCH_AGENT") delete env[key];
+  }
+  if (harness) env.WINCH_HARNESS = harness;
   if (frame.agent) env.WINCH_AGENT = frame.agent;
   if (frame.sessionId) env.WINCH_WAKE_SESSION_ID = frame.sessionId;
   if (frame.externalSessionId) env.WINCH_WAKE_OLD_EXTERNAL_ID = frame.externalSessionId;

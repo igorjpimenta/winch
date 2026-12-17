@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildHeadlessArgs, buildWakeEnv, createWakeRunner } from "../../../../../../../plugins/adapters/claude/winch/lib/runner.js";
@@ -100,6 +100,28 @@ test("buildWakeEnv carries wake context and strips stale WINCH_SESSION", () => {
   assert.equal(env.WINCH_CLAUDE_WAKE_ADMISSION_ID, "ADM-1");
   assert.equal(env.WINCH_CLAUDE_WAKE_ATTEMPT_NO, "2");
   assert.equal("WINCH_SESSION" in env, false);
+
+  const cleaned = buildWakeEnv({
+    frame: { agent: "atlas" },
+    harness: "custom",
+    baseEnv: {
+      WINCH_AGENT: "stale",
+      WINCH_WAKE_ITEM_ID: "STALE",
+      WINCH_WAKE_ATTEMPT_NO: "9",
+      WINCH_CLAUDE_WAKE_ITEM_ID: "STALE-CLAUDE",
+      WINCH_CLAUDE_WAKE_ADMISSION_ID: "STALE-ADM",
+      WINCH_CLAUDE_WAKE_ATTEMPT_NO: "9",
+    },
+  });
+  assert.equal(cleaned.WINCH_HARNESS, "custom");
+  assert.equal(cleaned.WINCH_AGENT, "atlas");
+  assert.equal(cleaned.WINCH_WAKE_ITEM_ID, undefined);
+  assert.equal(cleaned.WINCH_WAKE_ATTEMPT_NO, undefined);
+  assert.equal(cleaned.WINCH_CLAUDE_WAKE_ITEM_ID, undefined);
+  assert.equal(cleaned.WINCH_CLAUDE_WAKE_ADMISSION_ID, undefined);
+  assert.equal(cleaned.WINCH_CLAUDE_WAKE_ATTEMPT_NO, undefined);
+  const noAgent = buildWakeEnv({ frame: {}, baseEnv: { WINCH_AGENT: "stale" } });
+  assert.equal(noAgent.WINCH_AGENT, undefined);
 });
 
 test("a resume wake passes --resume and reports headless usage and settle", { timeout: 30_000 }, async () => {
@@ -132,6 +154,7 @@ test("a resume wake passes --resume and reports headless usage and settle", { ti
       message: "Resume TASK-1",
       itemId: "TASK-1",
       attemptId: "att-1",
+      attemptNo: 2,
       sessionId: "WS-1",
       externalSessionId: "sess-old",
       recoveredSessionKey: "claude:atlas:sess-old",
@@ -149,7 +172,7 @@ test("a resume wake passes --resume and reports headless usage and settle", { ti
     assert.equal(entry.env.WINCH_CLAUDE_WAKE_SESSION_ID, "WS-1");
     assert.equal(entry.env.WINCH_CLAUDE_WAKE_OLD_EXTERNAL_ID, "sess-old");
     assert.equal(entry.env.WINCH_CLAUDE_WAKE_ITEM_ID, "TASK-1");
-    assert.equal(entry.env.WINCH_CLAUDE_WAKE_ATTEMPT_NO, undefined, "resume without attemptNo leaves it unset");
+    assert.equal(entry.env.WINCH_CLAUDE_WAKE_ATTEMPT_NO, "2");
     assert.equal("WINCH_SESSION" in entry.env, false);
 
     const usage = calls.filter((c) => c.url === "http://dispatch/usage");
@@ -165,6 +188,7 @@ test("a resume wake passes --resume and reports headless usage and settle", { ti
     assert.equal(settle[0].body.type, "settle");
     assert.equal(settle[0].body.itemId, "TASK-1");
     assert.equal(settle[0].body.attemptId, "att-1");
+    assert.equal(settle[0].body.attemptNo, 2);
     assert.equal(settle[0].body.consumerId, "claude:host");
     assert.deepEqual(readdirSync(path.join(stateDir, "claude-wakes")), [], "wake record removed on exit");
   } finally {
@@ -366,6 +390,47 @@ test("reapOrphans skips live sidecar owners, drops dead records and kills owned 
     assert.equal(existsSync(path.join(wakeDir, `wake-${deadOwner}-${orphan.pid}.json`)), false);
   } finally {
     try { orphan.kill("SIGKILL"); } catch { /* gone */ }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("a wake spawns the child in the frame cwd and records it", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-claude-runner-"));
+  const stateDir = path.join(dir, "state");
+  const cwd = path.join(dir, "checkout");
+  mkdirSync(cwd);
+  const trace = path.join(dir, "trace.jsonl");
+  const bin = fakeBin(dir, [
+    'import { appendFileSync } from "node:fs";',
+    "appendFileSync(process.env.TRACE, JSON.stringify({ cwd: process.cwd() }) + \"\\n\");",
+    'console.log(JSON.stringify({ type: "result", subtype: "success", uuid: "u-cwd", session_id: "sess-cwd", total_cost_usd: 0.1, usage: { input_tokens: 1, output_tokens: 1 } }));',
+  ].join("\n"));
+  const { fetchImpl } = recorder();
+  try {
+    const runner = createWakeRunner({
+      harness: "claude",
+      consumerId: "claude:host",
+      executorId: "exec-1",
+      dispatchUrl: "http://dispatch",
+      claudeBin: bin,
+      stateDir,
+      logger: null,
+      fetchImpl,
+      baseEnv: { ...process.env, TRACE: trace },
+    });
+    await withHold(() => runner.wake({
+      agent: "atlas",
+      message: "Claim task TASK-CWD",
+      sessionKey: "TASK-CWD",
+      itemId: "TASK-CWD",
+      admissionId: "ADM-CWD",
+      attemptNo: 1,
+      cwd,
+    }));
+    const [entry] = readFileSync(trace, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(entry.cwd, realpathSync(cwd));
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

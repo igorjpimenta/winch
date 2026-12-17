@@ -4,10 +4,10 @@
 // workspace before the CLI starts the turn on that key.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildWake, createOpenClawWake, isInvalidSessionSignal, rebindWakeAlias } from "../../../../../../plugins/adapters/openclaw/winch/wake.js";
+import { buildWake, createOpenClawWake, isInvalidSessionSignal, reapOrphans, rebindWakeAlias } from "../../../../../../plugins/adapters/openclaw/winch/wake.js";
 
 function fakeCli(dir) {
   const file = path.join(dir, "fake-openclaw.mjs");
@@ -40,6 +40,7 @@ test("a wake places its session in the workspace before starting the turn", { ti
     const wake = buildWake({
       cfg: { dispatchOpenclawBin: fakeCli(dir) },
       logger: null,
+      stateDir: path.join(dir, "state"),
       placeSession: (call) => { calls.push(call); },
     });
     process.env.WAKE_RECORD = record;
@@ -69,6 +70,7 @@ test("a failed session placement still starts the wake", { timeout: 30_000 }, as
     const wake = buildWake({
       cfg: { dispatchOpenclawBin: fakeCli(dir) },
       logger: { warn: (line) => warnings.push(line) },
+      stateDir: path.join(dir, "state"),
       placeSession: () => Promise.reject(new Error("no admin scope")),
     });
     process.env.WAKE_RECORD = record;
@@ -97,6 +99,7 @@ test("a wake without a workspace creates no session", { timeout: 30_000 }, async
     const wake = buildWake({
       cfg: { dispatchOpenclawBin: fakeCli(dir) },
       logger: null,
+      stateDir: path.join(dir, "state"),
       placeSession: (call) => { calls.push(call); },
     });
     process.env.WAKE_RECORD = record;
@@ -153,7 +156,7 @@ function fakeEntry(dir) {
     "  },",
     "}) + \"\\n\");",
     "if (process.env.FAIL_KEYS && key.includes(process.env.FAIL_KEYS)) {",
-    '  process.stderr.write("Error: session not found: " + key + "\\n");',
+    '  process.stderr.write("Error: No conversation found with session ID: " + key + "\\n");',
     "  process.exit(1);",
     "}",
     "if (process.env.EXIT_CODE) {",
@@ -171,7 +174,7 @@ test("start wake spawns a fresh deterministic session key and strips gateway mar
   const trace = path.join(dir, "trace.jsonl");
   try {
     await withEnv({ TRACE: trace, OPENCLAW_SERVICE_KIND: "gateway", FAIL_KEYS: undefined, EXIT_CODE: undefined }, async () => {
-      const wake = createOpenClawWake({ entry: fakeEntry(dir), harness: "openclaw", logger: null });
+      const wake = createOpenClawWake({ entry: fakeEntry(dir), harness: "openclaw", logger: null, stateDir: path.join(dir, "state") });
       const out = await withHold(() => wake({ agent: "worker", message: "Claim task TASK-1", sessionKey: "TASK-1", itemId: "TASK-1" }));
       assert.deepEqual(out, { code: 0, sessionKey: "agent:worker:winch:TASK-1", fellBack: false });
       const [entry] = readFileSync(trace, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -197,6 +200,7 @@ test("resume wake reuses the stored native session key without rebinding", { tim
         entry: fakeEntry(dir),
         harness: "openclaw",
         logger: null,
+        stateDir: path.join(dir, "state"),
         fetchImpl: async (url, init) => { fetches.push({ url, init }); return { ok: true, status: 200 }; },
       });
       const out = await withHold(() => wake({
@@ -231,6 +235,7 @@ test("explicit missing-session signal falls back fresh and rebinds the alias fir
         entry: fakeEntry(dir),
         harness: "openclaw",
         logger: null,
+        stateDir: path.join(dir, "state"),
         nonce: () => "n1",
         baseUrl: "http://dispatch.test",
         token: "mgmt",
@@ -277,7 +282,7 @@ test("a generic non-zero exit never falls back fresh or rebinds", { timeout: 30_
         entry: fakeEntry(dir),
         harness: "openclaw",
         logger: null,
-        maxAttempts: 1,
+        stateDir: path.join(dir, "state"),
         fetchImpl: async (url, init) => { fetches.push({ url, init }); return { ok: true, status: 200 }; },
       });
       await assert.rejects(
@@ -301,7 +306,9 @@ test("a generic non-zero exit never falls back fresh or rebinds", { timeout: 30_
 });
 
 test("invalid-session patterns are explicit and rebind needs a winch session id", async () => {
-  assert.equal(isInvalidSessionSignal("Error: session not found: key"), true);
+  assert.equal(isInvalidSessionSignal("Error: No conversation found with session ID: key"), true);
+  assert.equal(isInvalidSessionSignal("Failed to resume session"), true);
+  assert.equal(isInvalidSessionSignal("Error: session not found: key"), false);
   assert.equal(isInvalidSessionSignal("no such thing"), false);
   const fetched = [];
   const ok = await rebindWakeAlias({
@@ -310,4 +317,73 @@ test("invalid-session patterns are explicit and rebind needs a winch session id"
   });
   assert.equal(ok, false);
   assert.equal(fetched.length, 0);
+});
+
+
+test("a wake strips stale wake env and injects harness", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-openclaw-wake-"));
+  const trace = path.join(dir, "trace.jsonl");
+  try {
+    await withEnv({
+      TRACE: trace,
+      FAIL_KEYS: undefined,
+      EXIT_CODE: undefined,
+      WINCH_AGENT: "stale-agent",
+      WINCH_WAKE_ITEM_ID: "STALE-ITEM",
+      WINCH_WAKE_SESSION_ID: "STALE-SESSION",
+      WINCH_WAKE_ADMISSION_ID: "STALE-ADM",
+    }, async () => {
+      const wake = createOpenClawWake({
+        entry: fakeEntry(dir),
+        harness: "openclaw",
+        logger: null,
+        stateDir: path.join(dir, "state"),
+      });
+      await withHold(() => wake({ agent: "worker", message: "Claim task TASK-7", sessionKey: "TASK-7", itemId: "TASK-7" }));
+      const [entry] = readFileSync(trace, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(entry.env.WINCH_AGENT, "worker");
+      assert.equal(entry.env.WINCH_WAKE_ITEM_ID, "TASK-7");
+      assert.equal(entry.env.WINCH_WAKE_SESSION_ID, undefined, "a stale session id does not leak into the next wake");
+      assert.equal(entry.env.WINCH_WAKE_ADMISSION_ID, undefined);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reapOrphans kills only children whose owner died and whose command matches", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-openclaw-state-"));
+  try {
+    const write = (name, entry) => writeFileSync(path.join(dir, name), JSON.stringify(entry));
+    write("wake-dead-1.json", { pid: 111, ownerPid: 222, sessionKey: "agent:worker:winch:TASK-1" });
+    write("wake-dead-2.json", { pid: 112, ownerPid: 222, sessionKey: "agent:worker:winch:TASK-2" });
+    write("wake-live-3.json", { pid: 113, ownerPid: 333, sessionKey: "agent:worker:winch:TASK-3" });
+    write("wake-dead-4.json", { pid: 114, ownerPid: 222, sessionKey: "agent:worker:winch:TASK-4" });
+    write("ignore.txt", "x");
+    const alive = (pid) => new Set([111, 112, 114, 333]).has(pid);
+    const commands = new Map([
+      [111, "openclaw agent --session-key agent:worker:winch:TASK-1"],
+      [112, "openclaw agent --session-key agent:worker:winch:OTHER"],
+      [114, "openclaw agent --session-key agent:worker:winch:TASK-4"],
+    ]);
+    const killed = [];
+    const warnings = [];
+    const count = reapOrphans({
+      stateDir: dir,
+      logger: { warn: (line) => warnings.push(line) },
+      alive,
+      commandOf: (pid) => commands.get(pid) ?? "",
+      kill: (pid) => { killed.push(pid); },
+    });
+    assert.equal(count, 2);
+    assert.deepEqual(killed.sort(), [111, 114], "the dead child and the matching live pid are reaped; the mismatched command is not");
+    assert.match(warnings[0], /reaped 2 orphaned wake/);
+    assert.equal(readFileSync(path.join(dir, "wake-live-3.json"), "utf8").includes("TASK-3"), true, "another live owner's wake record is kept");
+    const names = readdirSync(dir);
+    assert.equal(names.includes("wake-dead-1.json"), false);
+    assert.equal(names.includes("wake-dead-2.json"), false);
+    assert.equal(names.includes("wake-dead-4.json"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -79,7 +79,8 @@ plugin name `winch`, harness `claude`, and a bundled stdio winch MCP entry in
   starts one detached lockfile-guarded sidecar per store
   (`~/.winch/claude-sidecar.lock`, guarded by PID and live command). The
   sidecar owns `POST /wake`, dispatch register/recover, the headless wake
-  runner, settle-on-exit, orphan reaping and `winch hitl sweep`. Wakes run
+  runner, settle-on-exit, startup and periodic orphan reaping
+  (`WINCH_CLAUDE_WAKE_SWEEP_MS`) and `winch hitl sweep`. Wakes run
   `claude -p --output-format json --permission-mode auto --permission-prompts
   host --permission-prompt-tool mcp__winch__permission_prompt --mcp-config …`
   and resume the original transcript by default; only explicit
@@ -118,7 +119,8 @@ bounded by `hitlTimeoutMs` (clamp 1s–2147000000ms, OpenClaw's timer ceiling);
 timeout, host abort or bridge failure cancels the pending row and blocks the
 call (fail closed). OpenClaw's `hooks.timeoutMs` policy overrides it and caps
 at 600000ms. Winch tools and `ask_user` are never gated; OpenClaw exposes no hook
-for native `ask_user` or host approvals, so those stay host-local. Operators
+for native `ask_user` or host approvals, so those stay host-local. Set
+`WINCH_HITL_ENABLED=0` or `hitlEnabled: false` to disable the gate. Operators
 decide rows with `winch permission list|allow|deny`.
 
 Setup verified against the existing extension wiring: every loaded extension
@@ -183,14 +185,17 @@ wakes reuse the stored native session key; only an explicit invalid-session
 signal starts a fresh key, rebound to the same winch session through
 `POST /dispatch/rebind` before the child starts.
 
-A wake names the capabilities that apply, never their data. When the list
-includes `workspace`, the adapter reads `GET /capabilities/workspace?item=…`
-with `WINCH_DISPATCH_TOKEN` before starting the turn and runs the session in
-the returned path, so a task's checkout is the directory winch created for it.
-OpenClaw takes a turn's cwd from the session entry rather than the spawned
-process, so the adapter creates the wake session with that cwd before the turn
-starts on it. A failed read, or the capability turned off, leaves the session
-where it would have started without it; the wake still runs.
+A wake names the capabilities that apply (`repo`, `workspace`), never their
+data. When the list includes `repo` or `workspace`, the adapter reads
+`GET /capabilities/{repo,workspace}?item=…` with `WINCH_DISPATCH_TOKEN` before
+starting the turn: an existing worktree wins, then the returned workspace, so a
+task's checkout is the directory winch created for it. A task bound to a repo
+without a worktree still starts in its workspace and the prompt says so.
+Claude and OpenCode pass the resolved path as the child's cwd; OpenClaw takes a
+turn's cwd from the session entry rather than the spawned process, so it
+creates the wake session with that cwd before the turn starts on it. A failed
+read, or the capability turned off, leaves the session where it would have
+started without it; the wake still runs.
 
 Routing, one row per decision:
 
@@ -255,13 +260,18 @@ to `ready` for a normal wake and claim.
 ## opencode
 
 **HITL**: wake children (`WINCH_WAKE_ITEM_ID` / `WINCH_WAKE_SESSION_ID`) bridge
-OpenCode's permission `evaluate` hook and question forms into winch HITL rows.
-`effect: "ask"` permissions open winch permission rows and map allow/deny back
-to `event.effect`; `metadata.kind === "question"` forms become winch polls and
-answers are delivered via `ctx.session.form.reply` (deny/cancel calls
-`form.cancel`). The `question` action's own permission check is allowed so the
-form bridge owns that decision once. Interactive sessions (no wake env) keep
-OpenCode's native prompts. Operators decide with
+OpenCode's permission `evaluate` hook (and legacy `permission.ask`) and
+question forms into winch HITL rows. `effect: "ask"` permissions open winch
+permission rows and map allow/deny back to `event.effect`; `metadata.kind ===
+"question"` forms become winch polls and answers are delivered via
+`ctx.session.form.reply` (deny/cancel calls `form.cancel`). Pending forms are
+also caught up from `ctx.session.form.list` at attach. The `question` action's
+own permission check and winch tool actions are allowed so the form bridge owns
+that decision and a winch tool is never gated by winch itself. Waits are
+bounded by `hitlTimeoutMs` (or `WINCH_HITL_TIMEOUT_MS`, clamp 1s–2147000000ms);
+timeout, host abort or dispose cancels the pending row and denies the call
+(fail closed). Permissions reuse the event's stable tool-use id. Interactive
+sessions (no wake env) keep OpenCode's native prompts. Operators decide with
 `winch permission list|allow|deny` and `winch hitl answer <id>`.
 
 opencode's `tool.execute.before` hook can mutate the outgoing call's `args`
@@ -281,7 +291,8 @@ the session's agent from `ctx.session.hook("context")` and stamps in
 ### Auto-wake dispatch (opencode)
 
 The opencode companion ships its own dispatch receiver
-(`plugins/adapters/opencode/winch/dispatch.js`). It opens a loopback listener, registers
+(`plugins/adapters/opencode/winch/dispatch.js`). It starts with the plugin
+(`setup()` / `server()`), not lazily on the first session event, opens a loopback listener, registers
 with `WINCH_CONSUMER_ID` (default `harness:hostname`),
 `WINCH_EXECUTOR_ID` as the instance id, and `WINCH_WEBHOOK_BEARER`, and calls
 `POST /dispatch/recover` on startup and on its reconcile interval. The wake
@@ -300,8 +311,9 @@ session after local dedupe by `admissionId + attemptNo`, and only when
 `202` is delivery; the task claim or planner acceptance picks the winner.
 
 The plugin config mirrors OpenClaw: `dispatchEnabled`, `winchHarness`,
-`winchConsumerId`, `winchExecutorId`, `dispatchReconcileMs`, and a port for the
-loopback listener.
+`winchConsumerId`, `winchExecutorId`, `dispatchReconcileMs`, a port for the
+loopback listener, `hitlEnabled`, `hitlTimeoutMs`, `wakeStateDir` and
+`wakeSweepMs`.
 `dispatchUrl` and the state path are gone; use `WINCH_DISPATCH_URL` and
 `WINCH_WEBHOOK_BEARER` instead. Legacy OpenCode reads only the environment;
 the current host reads `ctx.options` first.

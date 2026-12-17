@@ -55,9 +55,90 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+// Best-effort by design: any failure returns null and the session starts
+// without a workspace, because a missed read must not lose the wake.
+export async function workspaceCwd({
+  baseUrl = DEFAULT_DISPATCH_URL,
+  token = null,
+  itemId,
+  capabilities,
+  logger = null,
+  timeoutMs = 3000,
+  fetchImpl = fetch,
+}) {
+  if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("workspace")) return null;
+  try {
+    const url = `${String(baseUrl).replace(/\/+$/, "")}/capabilities/workspace?item=${encodeURIComponent(itemId)}`;
+    const res = await fetchImpl(url, { headers: dispatchAuthHeaders(token), signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const data = (await res.json())?.data;
+    if (typeof data?.path !== "string" || data.path === "" || data.exists === false) return null;
+    return data.path;
+  } catch (err) {
+    logger?.warn?.(`winch: workspace for ${itemId} unavailable: ${err?.message ?? err}`);
+    return null;
+  }
+}
+
+// Same contract as workspaceCwd: the repo is preferred only when a checkout
+// exists; a bound but uncloned task still starts in its workspace.
+export async function repoContext({
+  baseUrl = DEFAULT_DISPATCH_URL,
+  token = null,
+  itemId,
+  capabilities,
+  logger = null,
+  timeoutMs = 3000,
+  fetchImpl = fetch,
+}) {
+  if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("repo")) return null;
+  try {
+    const url = `${String(baseUrl).replace(/\/+$/, "")}/capabilities/repo?item=${encodeURIComponent(itemId)}`;
+    const res = await fetchImpl(url, { headers: dispatchAuthHeaders(token), signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const data = (await res.json())?.data;
+    if (typeof data?.path !== "string" || data.path === "") return null;
+    return {
+      path: data.path,
+      key: data.key ?? null,
+      branch: data.branch ?? null,
+      base: data.base ?? null,
+      state: data.state ?? null,
+      exists: data.exists === true,
+      error: data.error ?? null,
+    };
+  } catch (err) {
+    logger?.warn?.(`winch: repo for ${itemId} unavailable: ${err?.message ?? err}`);
+    return null;
+  }
+}
+
+export async function sessionContext(opts) {
+  const repo = await repoContext(opts);
+  const logger = opts.logger ?? null;
+  if (!repo) return { cwd: await workspaceCwd(opts), note: null };
+  if (repo.exists) {
+    return { cwd: repo.path, note: `Worktree: ${repo.key} on ${repo.branch} (base ${repo.base}) at ${repo.path}.` };
+  }
+  const why = repo.error ? `: ${repo.error}` : "";
+  logger?.warn?.(`winch: ${opts.itemId} is bound to ${repo.key} but has no worktree (state ${repo.state}${why})`);
+  return {
+    cwd: await workspaceCwd(opts),
+    note: `Note: this task is bound to ${repo.key} but has no worktree (state ${repo.state}${why}). You are in the workspace, not the checkout.`,
+  };
+}
+
 // Returns a Node HTTP handler for POST /wake. A wake only starts one headless
 // child per admission/attempt; the socket bearer is the receiver token.
-export function createWakeHandler({ bearer, wake, started = new Map(), logger = null } = {}) {
+export function createWakeHandler({
+  bearer,
+  wake,
+  started = new Map(),
+  logger = null,
+  baseUrl = DEFAULT_DISPATCH_URL,
+  token = null,
+  fetchImpl = fetch,
+} = {}) {
   return async function handler(req, res) {
     if (req.method !== "POST") {
       res.statusCode = 405;
@@ -93,17 +174,30 @@ export function createWakeHandler({ bearer, wake, started = new Map(), logger = 
     }
     started.set(key, now);
     Promise.resolve()
-      .then(() => wake({
-        agent: body.agent,
-        message: wakeMessage(body),
-        sessionKey: body.itemId,
-        kind: body.kind,
-        itemId: body.itemId,
-        admissionId: body.admissionId,
-        attemptNo: body.attemptNo ?? null,
-        leaseEpoch: body.leaseEpoch ?? 0,
-        eventId: body.eventId ?? null,
-      }))
+      .then(async () => {
+        const { cwd, note } = await sessionContext({
+          baseUrl,
+          token,
+          itemId: body.itemId,
+          capabilities: body.capabilities,
+          logger,
+          fetchImpl,
+        });
+        const prompt = wakeMessage(body);
+        return wake({
+          agent: body.agent,
+          message: note ? `${prompt}\n\n${note}` : prompt,
+          sessionKey: body.itemId,
+          kind: body.kind,
+          itemId: body.itemId,
+          admissionId: body.admissionId,
+          attemptNo: body.attemptNo ?? null,
+          leaseEpoch: body.leaseEpoch ?? 0,
+          eventId: body.eventId ?? null,
+          capabilities: Array.isArray(body.capabilities) ? body.capabilities : [],
+          cwd,
+        });
+      })
       .catch((err) => {
         logger?.warn?.(`winch: wake ${body.itemId} failed: ${err?.message ?? err}`);
       })
@@ -163,18 +257,32 @@ export async function recoverOnce({
     if (started.has(key)) continue;
     started.set(key, now);
     Promise.resolve()
-      .then(() => wake({
-        agent: row.task.assignee_agent,
-        message: resumePrompt(row),
-        sessionKey: row.task.id,
-        kind: "resume",
-        itemId: row.task.id,
-        attemptId: row.attemptId ?? null,
-        sessionId: row.sessionId ?? null,
-        externalSessionId: row.externalSessionId ?? null,
-        recoveredSessionKey: row.sessionKey ?? null,
-        leaseEpoch: row.leaseEpoch ?? 0,
-      }))
+      .then(async () => {
+        const { cwd, note } = await sessionContext({
+          baseUrl,
+          token,
+          itemId: row.task.id,
+          capabilities: row.capabilities,
+          logger,
+          fetchImpl,
+        });
+        const prompt = resumePrompt(row);
+        return wake({
+          agent: row.task.assignee_agent,
+          message: note ? `${prompt}\n\n${note}` : prompt,
+          sessionKey: row.task.id,
+          kind: "resume",
+          itemId: row.task.id,
+          attemptId: row.attemptId ?? null,
+          attemptNo: row.attemptNo ?? null,
+          sessionId: row.sessionId ?? null,
+          externalSessionId: row.externalSessionId ?? null,
+          recoveredSessionKey: row.sessionKey ?? null,
+          leaseEpoch: row.leaseEpoch ?? 0,
+          capabilities: Array.isArray(row.capabilities) ? row.capabilities : [],
+          cwd,
+        });
+      })
       .catch((err) => {
         logger?.warn?.(`winch: resume ${row.task.id} failed: ${err?.message ?? err}`);
       })
@@ -187,17 +295,30 @@ export async function recoverOnce({
     if (started.has(key)) continue;
     started.set(key, now);
     Promise.resolve()
-      .then(() => wake({
-        agent: row.agent,
-        message: wakeMessage(row),
-        sessionKey: row.itemId,
-        kind: row.kind,
-        itemId: row.itemId,
-        admissionId: row.admissionId,
-        attemptNo: row.attemptNo ?? null,
-        leaseEpoch: row.leaseEpoch ?? 0,
-        eventId: row.eventId ?? null,
-      }))
+      .then(async () => {
+        const { cwd, note } = await sessionContext({
+          baseUrl,
+          token,
+          itemId: row.itemId,
+          capabilities: row.capabilities,
+          logger,
+          fetchImpl,
+        });
+        const prompt = wakeMessage(row);
+        return wake({
+          agent: row.agent,
+          message: note ? `${prompt}\n\n${note}` : prompt,
+          sessionKey: row.itemId,
+          kind: row.kind,
+          itemId: row.itemId,
+          admissionId: row.admissionId,
+          attemptNo: row.attemptNo ?? null,
+          leaseEpoch: row.leaseEpoch ?? 0,
+          eventId: row.eventId ?? null,
+          capabilities: Array.isArray(row.capabilities) ? row.capabilities : [],
+          cwd,
+        });
+      })
       .catch((err) => {
         logger?.warn?.(`winch: wake ${row.itemId} failed: ${err?.message ?? err}`);
       })
@@ -211,6 +332,7 @@ export function postSettle({
   admissionId = null,
   itemId = null,
   attemptId = null,
+  attemptNo = null,
   consumerId = null,
   token = null,
   logger = null,
@@ -222,7 +344,7 @@ export function postSettle({
     .then(() => fetchImpl(`${String(baseUrl).replace(/\/+$/, "")}/dispatch/notify`, {
       method: "POST",
       headers: dispatchAuthHeaders(token),
-      body: JSON.stringify({ type: "settle", admissionId, itemId, attemptId, consumerId }),
+      body: JSON.stringify({ type: "settle", admissionId, itemId, attemptId, attemptNo, consumerId }),
       signal: AbortSignal.timeout(timeoutMs),
     }))
     .then((res) => {

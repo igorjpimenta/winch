@@ -58,7 +58,7 @@ function fakeOpenCode(dir) {
     "}) + \"\\n\");",
     "const sessionIndex = args.indexOf(\"--session\");",
     "if (process.env.FAIL_SESSION && sessionIndex >= 0 && args[sessionIndex + 1].includes(process.env.FAIL_SESSION)) {",
-    '  process.stderr.write("Error: session not found: " + args[sessionIndex + 1] + "\\n");',
+    '  process.stderr.write("Error: No conversation found with session ID: " + args[sessionIndex + 1] + "\\n");',
     "  process.exit(1);",
     "}",
     "if (process.env.EXIT_CODE) {",
@@ -91,6 +91,28 @@ test("buildWakeArgs passes --session only when resuming and env carries wake con
   assert.equal(env.WINCH_WAKE_ITEM_ID, "TASK-1");
   assert.equal(env.WINCH_WAKE_ADMISSION_ID, "ADM-1");
   assert.equal(env.WINCH_WAKE_ATTEMPT_NO, "2");
+
+  const cleared = buildWakeEnv({
+    frame: { agent: "worker" },
+    harness: "custom-harness",
+    baseEnv: {
+      WINCH_AGENT: "stale-agent",
+      WINCH_WAKE_ITEM_ID: "STALE-ITEM",
+      WINCH_WAKE_SESSION_ID: "STALE-SESSION",
+      WINCH_WAKE_OLD_EXTERNAL_ID: "STALE-EXTERNAL",
+      WINCH_WAKE_ADMISSION_ID: "STALE-ADM",
+      WINCH_WAKE_ATTEMPT_NO: "9",
+    },
+  });
+  assert.equal(cleared.WINCH_HARNESS, "custom-harness");
+  assert.equal(cleared.WINCH_AGENT, "worker");
+  assert.equal(cleared.WINCH_WAKE_ITEM_ID, undefined);
+  assert.equal(cleared.WINCH_WAKE_SESSION_ID, undefined);
+  assert.equal(cleared.WINCH_WAKE_OLD_EXTERNAL_ID, undefined);
+  assert.equal(cleared.WINCH_WAKE_ADMISSION_ID, undefined);
+  assert.equal(cleared.WINCH_WAKE_ATTEMPT_NO, undefined);
+  const noAgent = buildWakeEnv({ frame: {}, baseEnv: { WINCH_AGENT: "stale-agent" } });
+  assert.equal(noAgent.WINCH_AGENT, undefined);
 });
 
 test("rebindWakeAlias posts the replacement id with auth and dedupes retries", async () => {
@@ -226,6 +248,8 @@ test("generic non-zero exit never falls back fresh", { timeout: 30_000 }, async 
 });
 
 test("invalid-session matching is explicit", () => {
-  assert.equal(isInvalidSessionSignal("Error: session not found: x"), true);
+  assert.equal(isInvalidSessionSignal("Error: No conversation found with session ID: x"), true);
+  assert.equal(isInvalidSessionSignal("Failed to resume session"), true);
+  assert.equal(isInvalidSessionSignal("Error: session not found: x"), false);
   assert.equal(isInvalidSessionSignal("network timeout"), false);
 });

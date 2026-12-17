@@ -53,6 +53,11 @@ export function buildWakeEnv({
   baseEnv = process.env,
 }) {
   const env = { ...baseEnv };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("WINCH_CLAUDE_WAKE_") || key.startsWith("WINCH_WAKE_") || key === "WINCH_AGENT") {
+      delete env[key];
+    }
+  }
   if (harness) env.WINCH_HARNESS = harness;
   if (frame?.agent) env.WINCH_AGENT = frame.agent;
   if (consumerId) env.WINCH_CONSUMER_ID = consumerId;
@@ -99,6 +104,7 @@ export function createWakeRunner({
         child = spawnImpl(claudeBin, args, {
           detached: true,
           stdio: ["ignore", "pipe", "pipe"],
+          ...(frame.cwd ? { cwd: frame.cwd } : {}),
           env,
         });
       } catch (err) {
@@ -116,6 +122,7 @@ export function createWakeRunner({
             itemId: frame.itemId ?? null,
             admissionId: frame.admissionId ?? null,
             message: frame.message ?? "",
+            cwd: frame.cwd ?? null,
             command: claudeBin,
             startedAt: Date.now(),
           }));
@@ -212,6 +219,7 @@ export function createWakeRunner({
       admissionId: frame?.admissionId ?? null,
       itemId: frame?.itemId ?? frame?.sessionKey ?? null,
       attemptId: frame?.attemptId ?? null,
+      attemptNo: frame?.attemptNo ?? null,
       consumerId,
       token,
       logger,
@@ -221,7 +229,7 @@ export function createWakeRunner({
 
   const wake = (frame) => {
     const key = frame?.admissionId
-      ? `start:${frame.admissionId}`
+      ? `start:${frame.admissionId}:${frame.attemptNo ?? "none"}`
       : (frame?.itemId ? `resume:${frame.itemId}:${frame.attemptId ?? "none"}` : null);
     if (key && inflight.has(key)) return Promise.resolve({ deduped: true });
     if (key) inflight.add(key);

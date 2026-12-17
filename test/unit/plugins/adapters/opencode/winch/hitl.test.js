@@ -292,3 +292,159 @@ test("interactive OpenCode sessions never register the HITL bridge", async () =>
   assert.equal(hitl, null);
   assert.equal(hookCalled, false);
 });
+
+test("winch tool asks are never gated and the event id is the stable tool-use id", async () => {
+  const { calls, fetchImpl } = fakeServer({
+    "/hitl/open": () => ({ ok: true, id: "H-stable", immediate: false }),
+    "/hitl/wait": () => ({ ok: true, decision: { behavior: "allow", updatedInput: {} } }),
+  });
+  const bridge = createOpenCodeHitlBridge({
+    harness: "opencode",
+    agents: new Map([["ses_1", "worker"]]),
+    env: { WINCH_DISPATCH_URL: "http://winch.test" },
+    fetchImpl,
+  });
+  const winchAsk = { sessionID: "ses_1", action: "winch__backlog_claim", resources: [], effect: "ask" };
+  await evaluatePermissionEvent({ event: winchAsk, bridge });
+  assert.equal(winchAsk.effect, "allow", "winch tool calls bypass the winch gate");
+  assert.equal(calls.length, 0);
+
+  const event = { id: "perm-event-1", sessionID: "ses_1", action: "bash", resources: ["ls"], effect: "ask" };
+  await evaluatePermissionEvent({ event, bridge });
+  await evaluatePermissionEvent({
+    event: { id: "perm-event-1", sessionID: "ses_1", action: "bash", resources: ["ls"], effect: "ask" },
+    bridge,
+  });
+  assert.equal(calls.filter((c) => c.path === "/hitl/open").length, 2);
+  for (const call of calls.filter((c) => c.path === "/hitl/open")) {
+    assert.equal(call.body.toolUseId, "perm-event-1", "retries reuse the event's stable id");
+  }
+});
+
+test("permission timeout, host abort and dispose cancel the row and fail closed", async () => {
+  const makeServer = () => fakeServer({
+    "/hitl/open": () => ({ ok: true, id: "H-wait", immediate: false }),
+    "/hitl/wait": (body, init) => new Promise((resolve, reject) => {
+      const onAbort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+      if (init.signal?.aborted) onAbort();
+      else init.signal?.addEventListener("abort", onAbort, { once: true });
+    }),
+    "/hitl/cancel": () => ({ ok: true, cancelled: true }),
+  });
+  let permissionHook = null;
+  const ctx = {
+    permission: { hook: async (name, cb) => { assert.equal(name, "evaluate"); permissionHook = cb; } },
+  };
+  const env = { WINCH_WAKE_ITEM_ID: "TASK-1", WINCH_AGENT: "worker", WINCH_DISPATCH_URL: "http://winch.test" };
+
+  {
+    const { calls, fetchImpl } = makeServer();
+    const hitl = await attachOpenCodeHitl({ ctx, cfg: { hitlTimeoutMs: 1000 }, agents: new Map([["ses_1", "worker"]]), env, fetchImpl });
+    const event = { sessionID: "ses_1", action: "bash", resources: ["ls"], effect: "ask" };
+    await permissionHook(event);
+    assert.equal(event.effect, "deny");
+    assert.match(event.message, /timed out/);
+    const cancel = calls.find((c) => c.path === "/hitl/cancel");
+    assert.ok(cancel);
+    assert.equal(cancel.body.id, "H-wait");
+    assert.match(cancel.body.note, /timed out/);
+    hitl.dispose();
+  }
+
+  {
+    const { calls, fetchImpl } = makeServer();
+    const hitl = await attachOpenCodeHitl({ ctx, cfg: {}, agents: new Map([["ses_1", "worker"]]), env, fetchImpl });
+    const controller = new AbortController();
+    const event = { sessionID: "ses_1", action: "edit", resources: ["a.js"], effect: "ask" };
+    const pending = permissionHook(event, { signal: controller.signal });
+    for (let i = 0; i < 100 && !calls.some((c) => c.path === "/hitl/wait"); i++) await sleep(5);
+    controller.abort();
+    await pending;
+    assert.equal(event.effect, "deny");
+    assert.match(event.message, /aborted/);
+    const cancel = calls.find((c) => c.path === "/hitl/cancel");
+    assert.ok(cancel);
+    assert.match(cancel.body.note, /aborted/);
+    hitl.dispose();
+  }
+
+  {
+    const { calls, fetchImpl } = makeServer();
+    const hitl = await attachOpenCodeHitl({ ctx, cfg: {}, agents: new Map([["ses_1", "worker"]]), env, fetchImpl });
+    const event = { sessionID: "ses_1", action: "bash", resources: ["rm"], effect: "ask" };
+    const pending = permissionHook(event);
+    for (let i = 0; i < 100 && !calls.some((c) => c.path === "/hitl/wait"); i++) await sleep(5);
+    hitl.dispose();
+    await pending;
+    assert.equal(event.effect, "deny");
+    assert.match(event.message, /session closed/);
+    const cancel = calls.find((c) => c.path === "/hitl/cancel");
+    assert.ok(cancel);
+    assert.equal(cancel.body.id, "H-wait");
+    assert.match(cancel.body.note, /session closed/);
+  }
+});
+
+test("attach catches up pending question forms from form.list", async () => {
+  const { calls, fetchImpl } = fakeServer({
+    "/hitl/open": () => ({ ok: true, id: "H-list", immediate: false }),
+    "/hitl/wait": (body, init) => new Promise((resolve, reject) => {
+      const onAbort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+      if (init.signal?.aborted) onAbort();
+      else init.signal?.addEventListener("abort", onAbort, { once: true });
+    }),
+    "/hitl/cancel": () => ({ ok: true, cancelled: true }),
+  });
+  const ctx = {
+    session: { form: { list: async () => [FORM] } },
+  };
+  const hitl = await attachOpenCodeHitl({
+    ctx,
+    harness: "opencode",
+    agents: new Map([["ses_1", "worker"]]),
+    env: { WINCH_WAKE_ITEM_ID: "TASK-1", WINCH_DISPATCH_URL: "http://winch.test" },
+    fetchImpl,
+  });
+  for (let i = 0; i < 100 && !calls.some((c) => c.path === "/hitl/wait"); i++) await sleep(5);
+  const open = calls.find((c) => c.path === "/hitl/open");
+  assert.ok(open, "an already-open question form is bridged");
+  assert.equal(open.body.kind, "poll");
+  assert.equal(open.body.toolUseId, "frm_1");
+  hitl.dispose();
+  await hitl.waiters.get("frm_1")?.task?.catch?.(() => {});
+});
+
+test("legacy server permission.ask hook uses the same bridge and fails closed", async () => {
+  const { calls, fetchImpl } = fakeServer({
+    "/hitl/open": () => ({ ok: true, id: "H-legacy", immediate: false }),
+    "/hitl/wait": () => ({ ok: true, decision: { behavior: "allow", updatedInput: {} } }),
+    "/hitl/cancel": () => ({ ok: true }),
+  });
+  const hooks = {};
+  const runtime = await attachLegacyOpenCodeHitlCompat(hooks, fetchImpl);
+  assert.ok(runtime);
+  const output = { status: "ask" };
+  await hooks["permission.ask"]({ id: "perm-1", callID: "call-9", sessionID: "ses_1", type: "bash", pattern: "ls", metadata: { command: "ls" } }, output);
+  assert.equal(output.status, "allow");
+  assert.equal(calls[0].path, "/hitl/open");
+  assert.equal(calls[0].body.toolUseId, "call-9");
+  assert.equal(calls[0].body.toolName, "bash");
+  assert.deepEqual(calls[0].body.input, { action: "bash", resources: ["ls"], metadata: { command: "ls" } });
+
+  const before = calls.length;
+  const winchOut = { status: "ask" };
+  await hooks["permission.ask"]({ id: "perm-2", sessionID: "ses_1", type: "winch__backlog_claim" }, winchOut);
+  assert.equal(winchOut.status, "allow");
+  assert.equal(calls.length, before, "winch tools are not gated");
+  runtime.dispose();
+});
+
+async function attachLegacyOpenCodeHitlCompat(hooks, fetchImpl) {
+  const mod = await import("../../../../../../plugins/adapters/opencode/winch/hitl.js");
+  return mod.attachLegacyOpenCodeHitl({
+    hooks,
+    harness: "opencode",
+    env: { WINCH_WAKE_ITEM_ID: "TASK-1", WINCH_AGENT: "worker", WINCH_DISPATCH_URL: "http://winch.test" },
+    fetchImpl,
+  });
+}

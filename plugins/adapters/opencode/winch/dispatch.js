@@ -126,7 +126,9 @@ function wakeMessage({ itemId, kind, admissionId, attemptNo, leaseEpoch }) {
   if (kind === "story" || kind === "append" || kind === "review") {
     return `Call backlog_accept_wake with admissionId "${admissionId}", attemptNo ${attemptNo}, and leaseEpoch ${leaseEpoch ?? 0} before working on ${itemId}.`;
   }
-  return itemId;
+  // A bare item id is not a prompt: the agent must be told to claim, or it
+  // answers conversationally and the admission never leaves offered.
+  return `Claim task ${itemId} with backlog_claim (taskId "${itemId}"), then work it to completion.`;
 }
 
 export async function registerExecutor({ baseUrl, harness, consumerId, executorId, url, bearer, fresh = false, timeoutMs = 5000 }) {
@@ -162,6 +164,7 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
         const { cwd, note } = await sessionContext({ baseUrl, itemId: row.task.id, capabilities: row.capabilities, logger });
         const prompt = resumePrompt(row);
         return wake({
+          key,
           agent: row.task.assignee_agent,
           message: note ? `${prompt}\n\n${note}` : prompt,
           sessionKey: row.task.id,
@@ -173,13 +176,14 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
           externalSessionId: row.externalSessionId ?? null,
           recoveredSessionKey: row.sessionKey ?? null,
           leaseEpoch: row.leaseEpoch ?? 0,
+          capabilities: row.capabilities ?? [],
           cwd,
         });
       })
       .catch((err) => {
-        started.delete(key);
         logger?.warn?.(`winch: resume ${row.task.id} failed: ${err?.message ?? err}`);
-      });
+      })
+      .finally(() => { started.delete(key); });
   }
 
   for (const row of body?.start ?? []) {
@@ -192,6 +196,7 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
         const { cwd, note } = await sessionContext({ baseUrl, itemId: row.itemId, capabilities: row.capabilities, logger });
         const prompt = wakeMessage(row);
         return wake({
+          key,
           agent: row.agent,
           message: note ? `${prompt}\n\n${note}` : prompt,
           kind: row.kind,
@@ -199,13 +204,14 @@ export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wa
           attemptNo: row.attemptNo,
           leaseEpoch: row.leaseEpoch ?? 0,
           itemId: row.itemId,
+          capabilities: row.capabilities ?? [],
           cwd,
         });
       })
       .catch((err) => {
-        started.delete(key);
         logger?.warn?.(`winch: wake ${row.itemId} failed: ${err?.message ?? err}`);
-      });
+      })
+      .finally(() => { started.delete(key); });
   }
   return body;
 }
@@ -260,22 +266,25 @@ export function startDispatch({ baseUrl = DEFAULT_DISPATCH_URL, harness, consume
     started.set(key, Date.now());
     Promise.resolve()
       .then(async () => {
-        const cwd = await sessionCwd({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
+        const { cwd, note } = await sessionContext({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
+        const prompt = wakeMessage(body);
         return wake({
+          key,
           agent: body.agent,
-          message: wakeMessage(body),
+          message: note ? `${prompt}\n\n${note}` : prompt,
           kind: body.kind,
           admissionId: body.admissionId,
           attemptNo: body.attemptNo,
           leaseEpoch: body.leaseEpoch ?? 0,
           itemId: body.itemId,
+          capabilities: body.capabilities ?? [],
           cwd,
         });
       })
       .catch((err) => {
-        started.delete(key);
         logger?.warn?.(`winch: wake ${body.itemId} failed: ${err?.message ?? err}`);
-      });
+      })
+      .finally(() => { started.delete(key); });
     json(res, 202, { ok: true, admissionId: body.admissionId });
   });
 

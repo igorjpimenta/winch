@@ -45,6 +45,7 @@ export async function startSidecar({
   alive = pidAlive,
   reconcileMs = Number(env.WINCH_DISPATCH_RECONCILE_MS ?? 30000),
   sweepIntervalMs = Number(env.WINCH_CLAUDE_SWEEP_MS ?? 30000),
+  wakeSweepIntervalMs = Number(env.WINCH_CLAUDE_WAKE_SWEEP_MS ?? 60000),
   runSweep = null,
   claudeBin = env.WINCH_CLAUDE_BIN || "claude",
   winchBin = env.WINCH_BIN || "winch",
@@ -80,6 +81,7 @@ export async function startSidecar({
   let closed = false;
   let reconcileTimer = null;
   let sweepTimer = null;
+  let wakeSweepTimer = null;
   const started = new Map();
 
   const runner = createWakeRunner({
@@ -105,6 +107,9 @@ export async function startSidecar({
     wake: (frame) => runner.wake(frame),
     started,
     logger,
+    baseUrl: dispatchUrl,
+    token,
+    fetchImpl,
   });
 
   server = http.createServer(async (req, res) => {
@@ -209,12 +214,17 @@ export async function startSidecar({
     sweepTimer = setInterval(() => { void sweepNow(); }, Number(sweepIntervalMs));
     sweepTimer.unref?.();
   }
+  if (Number(wakeSweepIntervalMs) > 0) {
+    wakeSweepTimer = setInterval(() => { if (!closed) runner.reapOrphans(); }, Number(wakeSweepIntervalMs));
+    wakeSweepTimer.unref?.();
+  }
 
   const close = () => {
     if (closed) return Promise.resolve();
     closed = true;
     if (reconcileTimer) clearInterval(reconcileTimer);
     if (sweepTimer) clearInterval(sweepTimer);
+    if (wakeSweepTimer) clearInterval(wakeSweepTimer);
     return new Promise((resolve) => {
       server.close(() => {
         lock.release();

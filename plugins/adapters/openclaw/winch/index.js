@@ -1,8 +1,8 @@
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
-import { buildWinchMeta } from "./meta.js";
+import { buildWinchMeta, isWinchTool } from "./meta.js";
 import { createWakeGuard, postSettle, registerReceiver, startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
-import { accumulateUsage, carriesItemId, llmOutputUsage, remember, reportReplyUsage } from "./usage.js";
-import { buildWake } from "./wake.js";
+import { accumulateUsage, armsUsage, llmOutputUsage, remember, reportReplyUsage } from "./usage.js";
+import { buildWake, defaultWakeStateDir, reapOrphans } from "./wake.js";
 import { createOpenClawHitl } from "./hitl.js";
 import { hostname } from "node:os";
 
@@ -59,6 +59,18 @@ export default definePluginEntry({
         type: "integer",
         description: "How long before_tool_call waits for a winch decision (ms, max 2147000000; OpenClaw hooks.timeoutMs policy overrides it and caps at 600000).",
       },
+      hitlEnabled: {
+        type: "boolean",
+        description: "Gate hitlTools through winch permissions for wake children. Default true.",
+      },
+      wakeStateDir: {
+        type: "string",
+        description: "Directory for orphan wake pid records. Default: WINCH_OPENCLAW_WAKE_STATE_DIR or ~/.openclaw/state/winch-wakes.",
+      },
+      wakeSweepMs: {
+        type: "integer",
+        description: "Orphan wake sweep interval in milliseconds. Default: 60000; 0 disables the periodic sweep.",
+      },
     },
   }),
   register: (api) => {
@@ -75,9 +87,18 @@ export default definePluginEntry({
     const runs = new Map();
     if (typeof api.on === "function") {
       api.on("before_tool_call", (event, ctx) => {
-        const stamp = buildWinchMeta(event, ctx, harness, consumerId, executorId);
-        if (stamp && carriesItemId(stamp.params)) remember(engaged, stamp.params._meta.winch.session);
-        return stamp;
+        const toolName = event?.toolName ?? ctx?.toolName;
+        try {
+          const stamp = buildWinchMeta(event, ctx, harness, consumerId, executorId);
+          if (stamp && armsUsage(toolName, stamp.params)) remember(engaged, stamp.params._meta.winch.session);
+          return stamp;
+        } catch (err) {
+          api.logger?.warn?.(`winch: identity guard failed: ${err?.message ?? err}`);
+          if (isWinchTool(toolName)) {
+            return { block: true, blockReason: "winch: identity guard failed; winch tool call refused" };
+          }
+          return undefined;
+        }
       });
       if (hitl.enabled) {
         api.on("before_tool_call", (event, ctx) => hitl.gateToolCall(event, ctx), { timeoutMs: hitl.timeoutMs });
@@ -117,22 +138,32 @@ export default definePluginEntry({
     // both paths share it (plus `started`) so the pump/recover race sees one
     // live child per admission.
     const started = inFlight;
-    const wake = buildWake({ cfg, harness, logger: api.logger });
+    const stateDir = cfg.wakeStateDir ?? defaultWakeStateDir(process.env);
+    const wake = buildWake({ cfg, harness, logger: api.logger, stateDir });
     let gatedWake = wake;
-    if (cfg.dispatchEnabled !== false && typeof api.registerHttpRoute === "function") {
+    if (cfg.dispatchEnabled !== false) {
       const bearer = process.env.WINCH_WEBHOOK_BEARER;
       if (bearer) {
         const baseUrl = process.env.WINCH_DISPATCH_URL ?? DEFAULT_DISPATCH_URL;
         gatedWake = createWakeGuard(wake, {
-          settle: (frame) => void postSettle({ baseUrl, ...frame, consumerId, bearer, logger: api.logger }),
+          settle: (frame) => void postSettle({
+            baseUrl,
+            ...frame,
+            consumerId,
+            token: process.env.WINCH_DISPATCH_TOKEN ?? null,
+            logger: api.logger,
+          }),
         });
-        registerReceiver({ api, bearer, wake: gatedWake, started, baseUrl, logger: api.logger });
+        if (typeof api.registerHttpRoute === "function") {
+          registerReceiver({ api, bearer, wake: gatedWake, started, baseUrl, logger: api.logger });
+        }
       } else {
         api.logger.warn("winch: dispatch needs WINCH_WEBHOOK_BEARER; receiver not registered");
       }
     }
 
     let dispatch = null;
+    let orphanTimer = null;
     if (typeof api.registerService === "function") {
       api.registerService({
         id: "winch-dispatch",
@@ -141,11 +172,26 @@ export default definePluginEntry({
             api.logger.info("winch: dispatch disabled by config");
             return;
           }
-          dispatch = startDispatch({ cfg, harness, wake: gatedWake, started, logger: api.logger });
+          dispatch = startDispatch({
+            cfg,
+            harness,
+            wake: gatedWake,
+            started,
+            logger: api.logger,
+            gatewayPort: api.config?.gateway?.port ?? null,
+          });
+          reapOrphans({ stateDir, logger: api.logger });
+          const sweepMs = Number(cfg.wakeSweepMs ?? 60000);
+          if (sweepMs > 0) {
+            orphanTimer = setInterval(() => reapOrphans({ stateDir, logger: api.logger }), sweepMs);
+            orphanTimer.unref?.();
+          }
         },
         stop: async () => {
           dispatch?.close();
           dispatch = null;
+          if (orphanTimer) clearInterval(orphanTimer);
+          orphanTimer = null;
         },
       });
     }

@@ -93,9 +93,9 @@ winch session. The row links `item_id` (NOT NULL),
 `session_id`, and the item's live `attempt_id` when one exists. A non-null
 `turnRef` is unique per `(harness, agent_id, external_session_id)`, so retries
 are idempotent and a duplicate returns `{"duplicate":true}`. A session is bound
-to its item at claim and on any item-touching call; `backlog_accept_wake`
-carries only an admission id, so on its own it does not bind. This endpoint is
-the only write path for usage rows.
+to its item at claim, on any item-touching call, and on `backlog_accept_wake`
+(which binds the caller's work session to the admission's item). This endpoint
+is the only write path for usage rows.
 
 ### Trigger points
 
@@ -133,7 +133,7 @@ flowchart TD
 | journey | T0 arms on | note |
 |---|---|---|
 | dispatched task | `backlog_claim` | the claim is both the work CAS and the bind |
-| planner wake | `backlog_get` / `backlog_append` | `backlog_accept_wake` guards the wake but carries no item id, so it does not bind |
+| planner wake | `backlog_accept_wake` | accepts the wake lease and binds the caller to the admission's item |
 | restart / resume | `backlog_update` | heartbeat the same attempt with `attemptId` + `leaseEpoch`; never re-claim |
 | human session | first item-touching call | no dispatch involved |
 | duplicate / expired | — | no session starts, so no row |
@@ -192,7 +192,10 @@ The Claude plugin's bundled `permission_prompt` MCP tool implements this path
 for wake children (`--permission-mode auto --permission-prompts host
 --permission-prompt-tool mcp__winch__permission_prompt`); its sidecar runs
 `winch hitl sweep` on an interval. The dispatch server also runs the
-waiter-lost sweep on every dispatch sweep.
+waiter-lost sweep on every dispatch sweep. OpenClaw wake records are swept at
+plugin startup and periodically (`wakeSweepMs`); Claude and OpenCode wake
+records likewise have startup/periodic orphan sweeps that kill only children
+whose owner process is gone and whose command still matches the wake.
 
 ### HTTP HITL bridge
 
@@ -213,12 +216,18 @@ lost if it is not resumed.
 
 **OpenCode** (`@igorjpimenta/winch-opencode`) bridges wake children only
 (`WINCH_WAKE_ITEM_ID` or `WINCH_WAKE_SESSION_ID`): `permission.hook("evaluate")`
-turns `effect: "ask"` permission events into winch permission rows and maps
-allow/deny back to `event.effect`, while `metadata.kind === "question"` forms
-become winch polls and their operator answers are delivered through
-`ctx.session.form.reply` (deny/cancel calls `form.cancel`). The `question`
-action's own permission check is allowed so the form bridge owns that decision
-once; interactive sessions keep OpenCode's native prompts.
+(and legacy `permission.ask`) turns `effect: "ask"` permission events into
+winch permission rows and maps allow/deny back to `event.effect`, while
+`metadata.kind === "question"` forms become winch polls and their operator
+answers are delivered through `ctx.session.form.reply` (deny/cancel calls
+`form.cancel`). Pending question forms are caught up from
+`ctx.session.form.list` at attach. The `question` action's own permission check
+and winch tool actions are allowed so the form bridge owns that decision and a
+winch tool is never gated through winch itself. Waits are bounded by
+`hitlTimeoutMs` (or `WINCH_HITL_TIMEOUT_MS`, clamped to 1s–2147000000ms);
+timeout, host abort or dispose cancels the pending row and returns deny (fail
+closed). Permissions reuse the event's stable tool-use id. Interactive sessions
+keep OpenCode's native prompts.
 
 **OpenClaw** (`@igorjpimenta/winch-openclaw`) gates configured wake-child tools
 listed in `hitlTools` (exact names or `*` globs; winch tools and `ask_user` are
@@ -230,8 +239,9 @@ policy overrides it and caps at 600000ms, and the agent run timeout still ends
 the turn. Timeout, host abort, or a bridge failure cancels the pending row and
 blocks the call (fail closed).
 OpenClaw exposes no hook for native `ask_user` or host-managed approvals, so
-those stay in the OpenClaw UI. Set `hitlTools` to `[]` (the default) to leave
-the plugin's permission hook off.
+those stay in the OpenClaw UI. Set `hitlTools` to `[]` (the default) or
+`hitlEnabled: false` / `WINCH_HITL_ENABLED=0` to leave the plugin's permission
+hook off.
 
 ## Live enqueue
 

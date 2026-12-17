@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { createWakeGuard, postSettle, recoverOnce, registerReceiver, resumePrompt, sessionContext, sessionCwd, workspaceCwd } from "../../../../../../plugins/adapters/openclaw/winch/dispatch.js";
+import { createWakeGuard, postSettle, recoverOnce, registerReceiver, resolveDispatchPublicBaseUrl, resumePrompt, sessionContext, sessionCwd, workspaceCwd } from "../../../../../../plugins/adapters/openclaw/winch/dispatch.js";
 
 test("recoverOnce wakes resume and start rows once", async () => {
   const calls = [];
@@ -135,7 +135,18 @@ test("the wake guard dedups a key in flight and settles when the child exits", a
   release();
   await first;
   assert.deepEqual(spawned, ["ADM-1"]);
-  assert.deepEqual(settled, [{ admissionId: "ADM-1", itemId: "T", attemptId: null }], "the exit settles the admission");
+  assert.deepEqual(settled, [{ admissionId: "ADM-1", itemId: "T", attemptId: null, attemptNo: null }], "the exit settles the admission");
+
+  const secondAttempt = [];
+  const guard2 = createWakeGuard(
+    (frame) => { secondAttempt.push(frame.attemptNo); },
+    { settle: () => {} },
+  );
+  await Promise.all([
+    guard2({ admissionId: "ADM-1", itemId: "T", agent: "a", attemptNo: 1 }),
+    guard2({ admissionId: "ADM-1", itemId: "T", agent: "a", attemptNo: 2 }),
+  ]);
+  assert.deepEqual(secondAttempt.sort(), [1, 2], "renewed attempts are distinct keys");
 });
 
 test("postSettle posts the settle frame to /dispatch/notify", async () => {
@@ -154,18 +165,40 @@ test("postSettle posts the settle frame to /dispatch/notify", async () => {
     await postSettle({
       baseUrl: `http://127.0.0.1:${server.address().port}`,
       admissionId: "ADM-2",
+      attemptNo: 4,
       consumerId: "openclaw:host",
-      bearer: "tok",
+      token: "tok",
     });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "/dispatch/notify");
     assert.equal(calls[0].auth, "Bearer tok");
     assert.equal(calls[0].body.type, "settle");
     assert.equal(calls[0].body.admissionId, "ADM-2");
+    assert.equal(calls[0].body.attemptNo, 4);
     assert.equal(calls[0].body.consumerId, "openclaw:host");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("a non-2xx settle logs the status", async () => {
+  const warnings = [];
+  const res = await postSettle({
+    baseUrl: "http://dispatch.test",
+    admissionId: "ADM-3",
+    token: "tok",
+    logger: { warn: (line) => warnings.push(line) },
+    fetchImpl: async () => ({ ok: false, status: 403 }),
+  });
+  assert.equal(res.status, 403);
+  assert.match(warnings[0], /settle ADM-3 returned 403/);
+});
+
+test("dispatch public URL honors config then gateway port then 18789", () => {
+  assert.equal(resolveDispatchPublicBaseUrl({ cfg: { dispatchPublicBaseUrl: "https://winch.test/" }, env: {}, gatewayPort: 9999 }), "https://winch.test");
+  assert.equal(resolveDispatchPublicBaseUrl({ cfg: {}, env: { WINCH_DISPATCH_PUBLIC_BASE_URL: "https://env.test/" }, gatewayPort: 9999 }), "https://env.test");
+  assert.equal(resolveDispatchPublicBaseUrl({ cfg: {}, env: {}, gatewayPort: 9999 }), "http://127.0.0.1:9999");
+  assert.equal(resolveDispatchPublicBaseUrl({ cfg: {}, env: {}, gatewayPort: null }), "http://127.0.0.1:18789");
 });
 
 test("a workspace the layer reports missing is not used as the session cwd", async () => {

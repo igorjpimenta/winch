@@ -1,4 +1,3 @@
-// identity.test.js — whole-pair tool-call stamping.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 // scheduleSessionTurn only commits for bundled plugins; an npm adapter wakes
@@ -26,11 +27,6 @@ const INVALID_SESSION_PATTERNS = [
   /No conversation found with session ID:/i,
   /Failed to resume the conversation/i,
   /Failed to resume session/i,
-  /session not found/i,
-  /no session found/i,
-  /unknown session/i,
-  /invalid session/i,
-  /session .* does not exist/i,
 ];
 
 export function isInvalidSessionSignal(...texts) {
@@ -98,6 +94,64 @@ export async function placeWakeSession({ agent, key, cwd }) {
   await callGatewayFromCli("sessions.create", {}, { key, agentId: agent, cwd });
 }
 
+export function defaultWakeStateDir(env = process.env) {
+  const override = String(env.WINCH_OPENCLAW_WAKE_STATE_DIR ?? "").trim();
+  return override || path.join(homedir(), ".openclaw", "state", "winch-wakes");
+}
+
+function wakeRecordPath(stateDir, ownerPid, childPid) {
+  return path.join(stateDir, `wake-${ownerPid}-${childPid}.json`);
+}
+
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; }
+  catch (err) { return err?.code === "EPERM"; }
+}
+
+function processCommand(pid) {
+  try {
+    return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
+}
+
+function reapPid(pid) {
+  try { process.kill(-pid, "SIGKILL"); }
+  catch { try { process.kill(pid, "SIGKILL"); } catch {} }
+}
+
+export function reapOrphans({
+  stateDir = defaultWakeStateDir(),
+  logger = null,
+  alive = pidAlive,
+  commandOf = processCommand,
+  kill = reapPid,
+} = {}) {
+  let names = [];
+  try { names = readdirSync(stateDir); } catch { return 0; }
+  let killed = 0;
+  for (const name of names) {
+    if (!name.startsWith("wake-") || !name.endsWith(".json")) continue;
+    const file = path.join(stateDir, name);
+    let entry;
+    try { entry = JSON.parse(readFileSync(file, "utf8")); }
+    catch { try { unlinkSync(file); } catch {} continue; }
+    if (!entry?.pid || !entry?.ownerPid) { try { unlinkSync(file); } catch {} continue; }
+    if (alive(entry.ownerPid)) continue; // owner alive: not an orphan
+    if (alive(entry.pid)) {
+      const cmd = commandOf(entry.pid);
+      if (cmd.includes("--session-key") && entry.sessionKey && cmd.includes(entry.sessionKey)) {
+        kill(entry.pid);
+        killed += 1;
+      }
+    }
+    try { unlinkSync(file); } catch {}
+  }
+  if (killed) logger?.warn?.(`winch: reaped ${killed} orphaned wake(s)`);
+  return killed;
+}
+
 async function runWake({
   entry,
   harness,
@@ -106,102 +160,119 @@ async function runWake({
   fetchImpl,
   baseUrl,
   token,
-  maxAttempts,
-  retryDelayMs,
-  sleep,
   nonce,
   frame,
   placeSession,
   placeCwd,
+  stateDir,
 }) {
   const resumeKey = frame.kind === "resume" && frame.externalSessionId
     ? frame.externalSessionId
     : null;
   let key = resumeKey ?? defaultWakeSessionKey(frame);
   let fellBack = false;
-  let last = null;
-  let skipDelay = false;
   const placed = new Set();
 
-  const spawnOnce = () =>
+  const spawnKey = (targetKey) =>
     new Promise((resolve, reject) => {
-      if (placeCwd && frame.cwd && !placed.has(key)) {
-        placed.add(key);
-        Promise.resolve()
-          .then(() => placeSession({ agent: frame.agent, key, cwd: frame.cwd }))
-          .catch((error) => logger?.warn?.(`winch: wake session not placed in ${frame.cwd}: ${error?.message ?? error}`))
-          .finally(() => runChild());
-        return;
-      }
-      runChild();
-
-      function runChild() {
-        const args = buildWakeArgs({ entry, agent: frame.agent, message: frame.message, sessionKey: key });
+      const runChild = () => {
+        const args = buildWakeArgs({ entry, agent: frame.agent, message: frame.message, sessionKey: targetKey });
         const env = { ...process.env };
         for (const envKey of GATEWAY_ENV_KEYS) delete env[envKey];
+        for (const envKey of Object.keys(env)) {
+          if (envKey.startsWith("WINCH_WAKE_") || envKey === "WINCH_AGENT") delete env[envKey];
+        }
+        if (harness) env.WINCH_HARNESS = harness;
         if (frame.agent) env.WINCH_AGENT = frame.agent;
         if (frame.sessionId) env.WINCH_WAKE_SESSION_ID = frame.sessionId;
         if (frame.externalSessionId) env.WINCH_WAKE_OLD_EXTERNAL_ID = frame.externalSessionId;
         if (frame.itemId) env.WINCH_WAKE_ITEM_ID = frame.itemId;
         if (frame.admissionId) env.WINCH_WAKE_ADMISSION_ID = frame.admissionId;
         if (frame.attemptNo != null) env.WINCH_WAKE_ATTEMPT_NO = String(frame.attemptNo);
-        const child = spawnImpl(process.execPath, args, {
-          detached: true,
-          stdio: ["ignore", "ignore", "pipe"],
-          ...(placeCwd && frame.cwd ? { cwd: frame.cwd } : {}),
-          env,
-        });
+        let child;
+        try {
+          child = spawnImpl(process.execPath, args, {
+            detached: true,
+            stdio: ["ignore", "ignore", "pipe"],
+            ...(placeCwd && frame.cwd ? { cwd: frame.cwd } : {}),
+            env,
+          });
+        } catch (err) {
+          reject(err);
+          return;
+        }
+        const file = child.pid ? wakeRecordPath(stateDir, process.pid, child.pid) : null;
+        if (file) {
+          try {
+            mkdirSync(stateDir, { recursive: true });
+            writeFileSync(file, JSON.stringify({
+              pid: child.pid,
+              ownerPid: process.pid,
+              agent: frame.agent ?? null,
+              sessionKey: targetKey,
+              itemId: frame.itemId ?? null,
+              admissionId: frame.admissionId ?? null,
+              message: frame.message ?? "",
+              startedAt: Date.now(),
+            }));
+          } catch (err) {
+            logger?.warn?.(`winch: wake record not written: ${err?.message ?? err}`);
+          }
+        }
+        const forget = () => { try { if (file) unlinkSync(file); } catch {} };
         let stderr = "";
         child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-4000); });
-        child.on("error", reject);
-        child.on("exit", (code) => resolve({ code: code ?? 1, stderr }));
+        child.on("error", (err) => { forget(); reject(err); });
+        child.on("exit", (code) => { forget(); resolve({ code: code ?? 1, stderr }); });
         child.unref();
+      };
+
+      if (placeCwd && frame.cwd && !placed.has(targetKey)) {
+        placed.add(targetKey);
+        Promise.resolve()
+          .then(() => placeSession({ agent: frame.agent, key: targetKey, cwd: frame.cwd }))
+          .catch((error) => logger?.warn?.(`winch: wake session not placed in ${frame.cwd}: ${error?.message ?? error}`))
+          .finally(() => runChild());
+        return;
       }
+      runChild();
     });
 
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (attempt > 0 && !skipDelay) await sleep(retryDelayMs);
-    skipDelay = false;
-    let outcome;
-    try {
-      outcome = await spawnOnce();
-    } catch (err) {
-      last = err;
-      continue;
-    }
-    if (outcome.code === 0) return { code: 0, sessionKey: key, fellBack };
+  const exitError = (outcome) => {
     const detail = outcome.stderr ? `: ${outcome.stderr.trim().split("\n").slice(-2).join(" | ")}` : "";
-    const error = new Error(`exit ${outcome.code}${detail}`);
-    if (resumeKey && !fellBack && isInvalidSessionSignal(outcome.stderr)) {
-      fellBack = true;
-      const oldKey = key;
-      key = freshWakeSessionKey({ ...frame, nonce: nonce() });
-      logger?.warn?.(`winch: resume ${frame.itemId ?? frame.sessionKey ?? ""} cannot load ${oldKey}; starting a fresh session`);
-      if (frame.sessionId) {
-        await rebindWakeAlias({
-          baseUrl,
-          token,
-          sessionId: frame.sessionId,
-          harness,
-          agentId: frame.agent,
-          externalSessionId: key,
-          oldExternalSessionId: frame.externalSessionId,
-          logger,
-          fetchImpl,
-        });
-      }
-      skipDelay = true;
-      last = error;
-      continue;
+    return new Error(`exit ${outcome.code}${detail}`);
+  };
+
+  let outcome = await spawnKey(key);
+  if (outcome.code === 0) return { code: 0, sessionKey: key, fellBack };
+  if (resumeKey && isInvalidSessionSignal(outcome.stderr)) {
+    fellBack = true;
+    const oldKey = key;
+    key = freshWakeSessionKey({ ...frame, nonce: nonce() });
+    logger?.warn?.(`winch: resume ${frame.itemId ?? frame.sessionKey ?? ""} cannot load ${oldKey}; starting a fresh session`);
+    if (frame.sessionId) {
+      await rebindWakeAlias({
+        baseUrl,
+        token,
+        sessionId: frame.sessionId,
+        harness,
+        agentId: frame.agent,
+        externalSessionId: key,
+        oldExternalSessionId: frame.externalSessionId,
+        logger,
+        fetchImpl,
+      });
     }
-    last = error;
+    outcome = await spawnKey(key);
+    if (outcome.code === 0) return { code: 0, sessionKey: key, fellBack };
   }
-  throw last ?? new Error("winch: wake failed");
+  throw exitError(outcome);
 }
 
-function resolveEntry(cfg) {
+function resolveEntry(cfg, env = process.env) {
   const candidates = [
     cfg.dispatchOpenclawBin,
+    env.WINCH_OPENCLAW_BIN,
     path.resolve(path.dirname(process.argv[1] ?? ""), "..", "openclaw.mjs"),
     "/opt/homebrew/bin/openclaw",
   ].filter(Boolean);
@@ -217,16 +288,13 @@ export function buildWake({
   fetchImpl = fetch,
   baseUrl = process.env.WINCH_DISPATCH_URL || "http://127.0.0.1:38293",
   token = process.env.WINCH_DISPATCH_TOKEN || null,
-  maxAttempts = 3,
-  retryDelayMs = 5000,
-  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   nonce = () => `${Date.now().toString(36)}-${process.pid}`,
+  stateDir = defaultWakeStateDir(),
 } = {}) {
   const entry = resolveEntry(cfg ?? {});
   return (frame) => runWake({
     entry, harness, logger, spawnImpl, fetchImpl, baseUrl, token,
-    maxAttempts, retryDelayMs, sleep, nonce, frame,
-    placeSession, placeCwd: true,
+    nonce, frame, placeSession, placeCwd: true, stateDir,
   });
 }
 
@@ -238,14 +306,11 @@ export function createOpenClawWake({
   fetchImpl = fetch,
   baseUrl = process.env.WINCH_DISPATCH_URL || "http://127.0.0.1:38293",
   token = process.env.WINCH_DISPATCH_TOKEN || null,
-  maxAttempts = 3,
-  retryDelayMs = 5000,
-  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   nonce = () => `${Date.now().toString(36)}-${process.pid}`,
+  stateDir = defaultWakeStateDir(),
 } = {}) {
   return (frame) => runWake({
     entry, harness, logger, spawnImpl, fetchImpl, baseUrl, token,
-    maxAttempts, retryDelayMs, sleep, nonce, frame,
-    placeSession: null, placeCwd: false,
+    nonce, frame, placeSession: null, placeCwd: false, stateDir,
   });
 }

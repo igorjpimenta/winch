@@ -1,4 +1,3 @@
-// config.test.js — config precedence and sidecar env/auth overlays.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {

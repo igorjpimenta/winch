@@ -40,12 +40,26 @@
       },
       "hitlTools": {
         "type": "array",
-        "items": { "type": "string" },
+        "items": {
+          "type": "string"
+        },
         "description": "Wake-child tool names (exact or * glob) gated through winch permissions; native ask_user and winch tools are never gated."
       },
       "hitlTimeoutMs": {
         "type": "integer",
         "description": "How long before_tool_call waits for a winch decision (ms, max 2147000000; OpenClaw hooks.timeoutMs policy overrides it and caps at 600000)."
+      },
+      "hitlEnabled": {
+        "type": "boolean",
+        "description": "Gate hitlTools through winch permissions for wake children. Default true."
+      },
+      "wakeStateDir": {
+        "type": "string",
+        "description": "Directory for orphan wake pid records. Default: WINCH_OPENCLAW_WAKE_STATE_DIR or ~/.openclaw/state/winch-wakes."
+      },
+      "wakeSweepMs": {
+        "type": "integer",
+        "description": "Orphan wake sweep interval in milliseconds. Default: 60000; 0 disables the periodic sweep."
       }
     }
   }

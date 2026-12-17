@@ -3,7 +3,9 @@
 // child usage + settle, duplicate lock refusal and clean close.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { startSidecar } from "../../../../../../../plugins/adapters/claude/winch/lib/sidecar.js";
@@ -17,7 +19,7 @@ function fakeClaude(dir) {
     `#!${process.execPath}`,
     'import { appendFileSync } from "node:fs";',
     "const args = process.argv.slice(2);",
-    "appendFileSync(process.env.WAKE_TRACE, JSON.stringify({ pid: process.pid, args, env: {",
+    "appendFileSync(process.env.WAKE_TRACE, JSON.stringify({ pid: process.pid, cwd: process.cwd(), args, env: {",
     "  WINCH_HARNESS: process.env.WINCH_HARNESS,",
     "  WINCH_AGENT: process.env.WINCH_AGENT,",
     "  WINCH_CONSUMER_ID: process.env.WINCH_CONSUMER_ID,",
@@ -63,6 +65,11 @@ function dispatchFetch(state) {
     if (url.endsWith("/usage")) {
       calls.usage.push({ body, auth: init.headers?.authorization });
       return { ok: true, status: 201, json: async () => ({ ok: true }) };
+    }
+    if (url.includes("/capabilities/workspace")) {
+      calls.capabilities = calls.capabilities ?? [];
+      calls.capabilities.push({ url, auth: init.headers?.authorization });
+      return { ok: true, status: 200, json: async () => ({ data: { path: state.capabilityPath ?? "/tmp", exists: true } }) };
     }
     throw new Error(`unexpected fetch ${url}`);
   };
@@ -201,9 +208,11 @@ test("sidecar locks ready, registers fresh once, recovers resume/start and close
     const resumeSettle = calls.notify.find((n) => n.body.itemId === "TASK-R");
     assert.ok(resumeSettle);
     assert.equal(resumeSettle.body.attemptId, "att-r");
+    assert.equal(resumeSettle.body.attemptNo, 1);
     assert.equal(resumeSettle.body.consumerId, "claude:host");
     const startSettle = calls.notify.find((n) => n.body.admissionId === "ADM-S");
     assert.ok(startSettle);
+    assert.equal(startSettle.body.attemptNo, 1);
     assert.equal(startSettle.auth, "Bearer mgmt-1");
 
     await sidecar.close();
@@ -222,7 +231,8 @@ test("receiver enforces bearer, ping, standby and duplicate admission dedupe", {
   const stateDir = path.join(dir, "state");
   const trace = path.join(dir, "trace.jsonl");
   const bin = fakeClaude(dir);
-  const { calls, fetchImpl } = dispatchFetch({});
+  const fetchState = { capabilityPath: dir };
+  const { calls, fetchImpl } = dispatchFetch(fetchState);
   const env = { ...baseEnv(stateDir, trace, dir), WAKE_DELAY_MS: "250" };
   let sidecar = null;
   try {
@@ -258,7 +268,7 @@ test("receiver enforces bearer, ping, standby and duplicate admission dedupe", {
     assert.equal(standby.status, 202);
     assert.equal((await standby.json()).standby, true);
 
-    const wake = { type: "wake", admissionId: "ADM-D", itemId: "TASK-D", agent: "atlas", kind: "task", attemptNo: 1, leaseEpoch: 0 };
+    const wake = { type: "wake", admissionId: "ADM-D", itemId: "TASK-D", agent: "atlas", kind: "task", attemptNo: 1, leaseEpoch: 0, capabilities: ["workspace"] };
     const [first, second] = await Promise.all([post(wake), post(wake)]);
     assert.equal(first.status, 202);
     assert.equal(second.status, 202);
@@ -267,7 +277,10 @@ test("receiver enforces bearer, ping, standby and duplicate admission dedupe", {
     await waitFor(() => calls.notify.length === 1, "single settled wake");
     const traced = readFileSync(trace, "utf8").trim().split("\n");
     assert.equal(traced.length, 1, "one child per admission/attempt");
-    assert.match(JSON.parse(traced[0]).args.at(-1), /Claim task TASK-D/);
+    const entry = JSON.parse(traced[0]);
+    assert.match(entry.args.at(-1), /Claim task TASK-D/);
+    assert.equal(entry.cwd, realpathSync(dir), "the receiver resolves the workspace and token");
+    assert.equal(calls.capabilities[0].auth, "Bearer mgmt-1");
     await sidecar.close();
     sidecar = null;
   } finally {
@@ -306,6 +319,51 @@ test("a second sidecar on the same store reuses the live lock without listening"
     assert.equal(second.existing.port, first.port);
   } finally {
     await first.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("the sidecar periodically reaps orphaned claude wake records", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-claude-sidecar-"));
+  const stateDir = path.join(dir, "state");
+  const trace = path.join(dir, "trace.jsonl");
+  const bin = fakeClaude(dir);
+  const { fetchImpl } = dispatchFetch({});
+  const env = baseEnv(stateDir, trace, dir);
+  let sidecar = null;
+  const dead = spawn(process.execPath, ["-e", "0"], { stdio: "ignore" });
+  const deadPid = dead.pid;
+  await once(dead, "exit");
+  try {
+    sidecar = await startSidecar({
+      stateDir,
+      config: baseConfig(),
+      env,
+      hostname: "host",
+      claudeBin: bin,
+      winchBin: "/bin/winch",
+      fetchImpl,
+      logger: null,
+      commandOf: () => "node sidecar.js",
+      alive: () => false,
+      reconcileMs: 0,
+      sweepIntervalMs: 0,
+      wakeSweepIntervalMs: 20,
+      runSweep: async () => true,
+    });
+    await sidecar.registered;
+    const wakeDir = path.join(stateDir, "claude-wakes");
+    const record = path.join(wakeDir, `wake-${deadPid}-${deadPid}.json`);
+    await import("node:fs").then((fs) => {
+      fs.mkdirSync(wakeDir, { recursive: true });
+      fs.writeFileSync(record, JSON.stringify({ pid: deadPid, ownerPid: deadPid, agent: "atlas", itemId: "TASK-STALE" }));
+    });
+    await waitFor(() => !existsSync(record), "periodic orphan sweep", 3000);
+    await sidecar.close();
+    sidecar = null;
+  } finally {
+    if (sidecar) await sidecar.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

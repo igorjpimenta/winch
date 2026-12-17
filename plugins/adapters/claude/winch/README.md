@@ -48,6 +48,7 @@ Additional environment:
 | `WINCH_BIN` | winch CLI binary for the MCP server and `hitl sweep` (default `winch`) |
 | `WINCH_DISPATCH_ENABLED` | `0` disables sidecar start and wake registration |
 | `WINCH_CLAUDE_SWEEP_MS` | stale-waiter sweep interval (default `30000`) |
+| `WINCH_CLAUDE_WAKE_SWEEP_MS` | orphan wake sweep interval (default `60000`; `0` disables the timer) |
 | `WINCH_DISPATCH_RECONCILE_MS` | dispatch register/recover reconcile interval (default `30000`) |
 
 The sidecar starts only when dispatch is enabled, `executor_id` is set, and
@@ -74,8 +75,14 @@ PID and live process command) and reuses a live one. The sidecar owns:
   duplicate `admissionId + attemptNo` dedupe);
 - `POST /dispatch/register` (`fresh: true` once, then `fresh: false`) and
   `POST /dispatch/recover` reconciliation;
-- the headless wake runner, settle-on-exit (`POST /dispatch/notify`), orphan
-  reaping, and periodic `winch hitl sweep`.
+- the headless wake runner, settle-on-exit (`POST /dispatch/notify`), startup
+  and periodic orphan wake reaping (`WINCH_CLAUDE_WAKE_SWEEP_MS`), and periodic
+  `winch hitl sweep`.
+
+Wakes that name `repo`/`workspace` capabilities are resolved before the child
+starts: the existing worktree is preferred, otherwise the workspace, and a
+bound task without a worktree starts in the workspace with a note in the
+prompt. A failed capability read never drops the wake.
 
 The wake runner spawns:
 

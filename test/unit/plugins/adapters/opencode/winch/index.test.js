@@ -118,7 +118,7 @@ test("usage is reported only for engaged sessions, once per message", async () =
   }
 });
 
-test("a winch call without an item id does not arm reporting", async () => {
+test("accept_wake arms usage reporting for a planner wake", async () => {
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => { calls.push({ url, opts }); return { ok: true }; };
@@ -128,7 +128,8 @@ test("a winch call without an item id does not arm reporting", async () => {
     const info = { id: "msg_p", role: "assistant", finish: "stop", sessionID: "ses_p", agent: "planner", cost: 1, tokens: { input: 1 } };
     await hooks.event({ event: { type: "message.updated", properties: { info } } });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(calls.length, 0, "accept_wake alone does not bind an item");
+    assert.equal(calls.length, 1, "accept_wake binds the session to the admission item");
+    assert.equal(JSON.parse(calls[0].opts.body).sessionKey, "opencode:planner:ses_p");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -394,12 +395,12 @@ test("a child exit settles the admission on the core", { timeout: 30_000 }, asyn
         logger: null,
         stateDir,
         dispatchUrl: `http://127.0.0.1:${server.address().port}`,
-        bearer: "tok",
+        token: "tok",
         consumerId: "opencode:tui",
       });
       const hold = setInterval(() => {}, 25);
       try {
-        await runner.wake({ agent: "build", message: "ITM-settle", key: "ADM-9", admissionId: "ADM-9" });
+        await runner.wake({ agent: "build", message: "ITM-settle", key: "ADM-9", admissionId: "ADM-9", attemptNo: 3 });
         const deadline = Date.now() + 5000;
         while (calls.length === 0 && Date.now() < deadline) await sleep(20);
         assert.equal(calls.length, 1);
@@ -407,7 +408,86 @@ test("a child exit settles the admission on the core", { timeout: 30_000 }, asyn
         assert.equal(calls[0].auth, "Bearer tok");
         assert.equal(calls[0].body.type, "settle");
         assert.equal(calls[0].body.admissionId, "ADM-9");
+        assert.equal(calls[0].body.attemptNo, 3);
         assert.equal(calls[0].body.consumerId, "opencode:tui");
+      } finally {
+        clearInterval(hold);
+      }
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("setup and legacy server start dispatch at startup without a session event", async () => {
+  const registrations = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => { raw += d; });
+    req.on("end", () => {
+      if (req.url === "/dispatch/register") registrations.push(JSON.parse(raw));
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ resume: [], start: [] }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const mod = await import("../../../../../../plugins/adapters/opencode/winch/index.js");
+  try {
+    await withEnv({
+      WINCH_EXECUTOR_ID: "exec-startup",
+      WINCH_WEBHOOK_BEARER: "secret",
+      WINCH_DISPATCH_URL: `http://127.0.0.1:${server.address().port}`,
+    }, async () => {
+      const ctx = {
+        options: { dispatchReconcileMs: 0 },
+        session: { hook: async () => {}, get: async () => ({}) },
+        tool: { hook: async () => {} },
+        event: { subscribe: async function* () {} },
+      };
+      const dispose = await mod.default.setup(ctx);
+      const deadline = Date.now() + 2000;
+      while (registrations.length < 1 && Date.now() < deadline) await sleep(10);
+      assert.equal(registrations.length, 1, "setup registers without waiting for a context event");
+      dispose();
+
+      const hooks = await mod.default.server();
+      const deadline2 = Date.now() + 2000;
+      while (registrations.length < 2 && Date.now() < deadline2) await sleep(10);
+      assert.equal(registrations.length, 2, "legacy server registers on load");
+      assert.equal(typeof hooks.dispose, "function");
+      hooks.dispose();
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("a non-2xx settle is logged", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "winch-wake-"));
+  const stateDir = path.join(dir, "state");
+  const warnings = [];
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => { res.statusCode = 401; res.end(JSON.stringify({ error: "unauthorized" })); });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const bin = fakeBin(dir, "process.exit(0);\n");
+  try {
+    await withEnv({ OPENCODE_BIN: bin, WINCH_DISPATCH_ENABLED: "0" }, async () => {
+      const runner = createWakeRunner({
+        logger: { warn: (line) => warnings.push(line) },
+        stateDir,
+        dispatchUrl: `http://127.0.0.1:${server.address().port}`,
+        token: "tok",
+        consumerId: "opencode:tui",
+      });
+      const hold = setInterval(() => {}, 25);
+      try {
+        await runner.wake({ agent: "build", message: "ITM-settle-bad", key: "ADM-BAD", admissionId: "ADM-BAD" });
+        const deadline = Date.now() + 5000;
+        while (warnings.length === 0 && Date.now() < deadline) await sleep(20);
+        assert.ok(warnings.some((line) => /settle ADM-BAD returned 401/.test(line)));
       } finally {
         clearInterval(hold);
       }
