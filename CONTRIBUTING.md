@@ -46,8 +46,8 @@ Tests live under `test/` and follow the contract in
 - Update `README.md` and `docs/` when behaviour, configuration, CLI, or MCP
   tool contracts change.
 - Schema changes need a generated migration committed under `.migrations/`
-  (`npm run db:generate`). Do not edit an already-applied migration; append a
-  new one.
+  (`npm run db:generate`), following [`.migrations/AGENTS.md`](.migrations/AGENTS.md).
+  Do not edit an already-applied migration; append a new one.
 - CI (`.github/workflows/ci.yml`) runs migration checks and `npm test` on pull
   requests and pushes to `main`.
 
