@@ -11,10 +11,8 @@ test("history pushes distinct snapshots, sync updates current without entry, bac
   assert.equal(h.forward(), null);
   assert.equal(h.peekBack(), null);
   assert.equal(h.peekForward(), null);
-  // pushing identical snapshot is a no-op
   assert.equal(h.push(snap(0)), false);
   assert.equal(h.size(), 1);
-  // sync mutates current entry without adding
   h.sync(snap(1));
   assert.equal(h.size(), 1);
   assert.equal(h.current().selectionKey, "T-1");
@@ -29,7 +27,6 @@ test("history pushes distinct snapshots, sync updates current without entry, bac
   assert.equal(h.canBack(), false);
   assert.equal(h.back(), null);
   assert.equal(h.forward().selectionKey, "T-2");
-  // new push truncates forward
   assert.equal(h.push(snap(9)), true);
   assert.equal(h.canForward(), false);
   assert.equal(h.peekForward(), null);
@@ -44,7 +41,6 @@ test("history caps entries at 50", () => {
   assert.equal(h.current().selectionKey, "T-79");
   const entries = h.entries();
   assert.equal(entries[0].selectionKey, "T-30");
-  // can still walk back through the retained window
   for (let i = 0; i < 49; i++) assert.ok(h.back());
   assert.equal(h.back(), null);
   assert.equal(h.current().selectionKey, "T-30");

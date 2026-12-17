@@ -115,7 +115,6 @@ test("reconnect uses Last-Event-ID and exponential backoff", async () => {
   await flush();
   server.responses[0].push("event: hello\ndata: {\"cursor\":10}\n\nid: 11\nevent: item\ndata: {\"id\":11}\n\n");
   await flush();
-  // server closes connection cleanly -> reconnect scheduled with initial backoff
   server.responses[0].close();
   await flush();
   assert.ok(events.statuses.some((x) => x.s === "reconnecting"));
@@ -127,7 +126,6 @@ test("reconnect uses Last-Event-ID and exponential backoff", async () => {
   await flush();
   assert.equal(server.calls.length, 2);
   assert.equal(server.calls[1].lastEventId, 11);
-  // drop again before hello resets backoff: next delay should double
   server.responses[1].close();
   await flush();
   clock.advance(999);
@@ -136,7 +134,6 @@ test("reconnect uses Last-Event-ID and exponential backoff", async () => {
   clock.advance(1);
   await flush();
   assert.equal(server.calls.length, 3);
-  // hello resets backoff to min
   server.responses[2].push("event: hello\ndata: {\"cursor\":20}\n\n");
   await flush();
   server.responses[2].close();
@@ -157,12 +154,11 @@ test("reset clears dedupe and updates cursor; heartbeat silence degrades after 3
   assert.equal(events.items.length, 2, "reset clears seen ids so replayed item is accepted");
   assert.equal(stream.cursor, 16);
   assert.deepEqual(events.resets, [{ reason: "cursor_ahead", cursor: 16 }]);
-  // degrade timer was armed on connect/activity; advance past the silence threshold without frames
+  // Silence timer runs from the last connect/activity frame.
   clock.advance(30000);
   await flush();
   assert.equal(stream.status, "degraded");
   assert.ok(events.statuses.some((x) => x.s === "degraded"));
-  // reconnect still scheduled after degradation
   clock.advance(500);
   await flush();
   assert.equal(server.calls.length, 2);

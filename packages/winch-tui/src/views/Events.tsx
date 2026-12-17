@@ -13,7 +13,7 @@ export function EventsView(props: any) {
   let scrollRef: any;
 
   createEffect(() => {
-    // Re-run when rows grow or follow toggles; scrolling up pauses follow via onMouseScroll below.
+    // Rows growing or follow toggling re-runs this effect; wheel-up pauses follow.
     const follow = Boolean(props.nav.events.follow);
     const count = rows().length;
     if (!follow || !scrollRef || count === 0) return;

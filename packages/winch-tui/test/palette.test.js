@@ -94,18 +94,15 @@ test("createItemSearch debounces, sends q/limit, aborts stale requests and ignor
   assert.equal(scheduled[0].ms, 150);
   assert.equal(search.state().loading, true);
   assert.equal(search.state().query, "ta");
-  // debounce: second update cancels first timer before it fires
   search.update("task");
   assert.equal(cancelled.length, 1);
   assert.equal(scheduled.length, 2);
-  // fire second timer
   void scheduled[1].fn();
   await flush();
   assert.equal(calls.length, 1);
   assert.deepEqual([calls[0].q, calls[0].limit], ["task", 20]);
   await flush();
 
-  // new query aborts in-flight stale request and starts fresh
   search.update("tasks");
   assert.equal(calls[0].signal.aborted, true);
   assert.equal(scheduled.length, 3);
@@ -113,21 +110,17 @@ test("createItemSearch debounces, sends q/limit, aborts stale requests and ignor
   await flush();
   assert.equal(calls.length, 2);
   assert.equal(calls[1].q, "tasks");
-  // resolve stale result -> ignored
   resolvers[0].resolve({ items: [{ id: "OLD" }] });
   await flush();
   assert.equal(search.state().items.length, 0);
-  // resolve newest -> emitted
   resolvers[1].resolve({ items: [{ id: "NEW", title: "New" }] });
   await flush();
   assert.equal(search.state().loading, false);
   assert.equal(search.state().items[0].id, "NEW");
   assert.equal(search.state().error, null);
-  // empty query clears items and stops loading
   search.update("");
   assert.equal(search.state().items.length, 0);
   assert.equal(search.state().loading, false);
-  // cancel aborts in-flight
   search.update("abc");
   void scheduled[scheduled.length - 1].fn();
   await flush();
@@ -135,7 +128,6 @@ test("createItemSearch debounces, sends q/limit, aborts stale requests and ignor
   search.cancel();
   assert.equal(acCall.signal.aborted, true);
   assert.equal(search.state().loading, false);
-  // over-100-char query not sent
   const before = calls.length;
   search.update("x".repeat(101));
   assert.equal(calls.length, before);

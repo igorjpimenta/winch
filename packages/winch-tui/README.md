@@ -7,13 +7,14 @@ directly.
 `winch-tui` is an OpenTUI + SolidJS terminal app. It talks only to
 `/operator/*` on the same HTTP port as `/mcp` (`WINCH_MCP_HTTP_PORT`, default
 `38292`), using the daemon's `WINCH_BEARER`; the agent MCP tools stay
-unchanged. The local-only v1 console shares that bearer with `/mcp` and keeps
-the daemon's local Host/Origin guard; remote access remains out of scope.
+unchanged. The console is local-only: it shares that bearer with `/mcp` and
+keeps the daemon's local Host/Origin guard.
 
 ## Requirements
 
-- Running winch daemon: `winch serve --mcp http` with `WINCH_BEARER` set
-  (the daemon refuses to start without it).
+- Running winch HTTP daemon: `winch serve --mcp http` with `WINCH_BEARER` set
+  (the daemon refuses to start without it). A stdio-only daemon exposes no
+  `/operator/*` routes.
 - Bun `>=1.3.14` or Node `>=26.4` (OpenTUI `0.9.18`); the rest of winch remains
   Node 22+.
 
@@ -112,9 +113,10 @@ actions append JSONL audit records to `operator-audit.jsonl` beside `WINCH_DB`
 - OpenTUI `0.9.18` requires Bun or Node 26.4+; `scripts/build.mjs` uses the
   Bun Solid plugin to compile `src/` to `dist/cli.js`, and `bin/winch-tui.js`
   prefers Bun when present, otherwise Node 26.4+.
-- TUI v1 is local-only: no stdio mode, direct SQLite/offline mode, record
-  authoring, per-user login, or Tailscale/remote access. Remote access is
-  deferred to a separate plugin scope.
+- The console talks only to an HTTP daemon: it does not open SQLite directly,
+  author records, provide per-user login, or support remote/Tailscale access.
+  To use it alongside stdio-based harnesses, run `winch serve --mcp http`
+  against the same `WINCH_DB`.
 
 ## Test and build
 

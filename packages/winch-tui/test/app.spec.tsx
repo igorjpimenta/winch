@@ -13,12 +13,9 @@ test("landing chooses HITL once when hitlTotal > 0, shows numbered tabs, badges 
     expect(frame).toContain("HITL");
     expect(frame).toContain("Ready");
     expect(frame).toContain("Human review");
-    // HITL count badge and queue badge appear in tabs
     expect(frame).toContain("Queues 2+1");
-    // At >=100 cols detail pane is beside list
     expect(frame).toContain("HITL TASK T-20");
     expect(frame).toContain("ARTIFACTS (review target first)");
-    // no left rail / Ctrl+B chrome
     expect(frame).not.toContain("Ctrl+B");
     expect(app.server.calls.queues).toBe(1);
     expect(app.server.calls.streams).toBe(1);
@@ -33,18 +30,15 @@ test("landing chooses Ready once when hitlTotal is zero and remembers sub-tabs p
   try {
     expect(app.frame()).toContain("Ready first");
     expect(app.frame()).not.toContain("Human review");
-    // Switch to Ready HITL via ] and back with [
     await app.key("]");
     await app.wait("Nothing is waiting on a human decision");
     await app.key("[");
     await app.wait("Ready first");
-    // Go Dispatch, sub-tab defaults Endpoints, change to Deliveries
     await app.key("3");
     await app.wait("Dispatch");
     await app.wait("Endpoints");
     await app.key("]");
     await app.wait("dead");
-    // Go away and back; Dispatch remembers Deliveries
     await app.key("2");
     await app.wait("Epic one");
     await app.key("3");
@@ -66,7 +60,6 @@ test("adaptive detail uses side pane at wide widths and overlay below 100 cols, 
     await narrow.esc();
     await narrow.waitGone("HITL TASK T-20");
     expect(narrow.frame()).toContain("Human review");
-    // Resize to wide: detail side pane appears
     await narrow.resize(120, 35);
     await narrow.wait("HITL TASK T-20");
     expect(narrow.frame()).toContain("PARKED PARENTS");
@@ -104,16 +97,13 @@ test("PALETTE: Ctrl+P fuzzy groups, disabled action, item search jump, history b
     await app.wait("Revoke endpoint");
     expect(app.frame()).toContain("unavailable");
     await app.enter();
-    // disabled entry did not open anything; palette remains
     expect(app.frame()).toContain("Command palette");
-    // Clear query with repeated backspace and search for item title
     for (let i = 0; i < 6; i++) await app.key("backspace");
     await app.text("first");
     await app.wait("Ready first");
     expect(app.frame()).toContain("ready");
     expect(server.calls.searches.some((s: any) => s.q === "first")).toBe(true);
     await app.enter();
-    // jumps to Backlog and opens item detail at wide width
     await app.wait("Task description for jump");
     expect(app.frame()).toContain("2 Backlog");
     await app.key("left", { meta: true });

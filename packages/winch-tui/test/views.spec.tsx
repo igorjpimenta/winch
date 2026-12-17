@@ -14,20 +14,17 @@ test("backlog: terminal toggle, folds, epic picker and selection detail", async 
     await app.wait("Done task");
     await app.key("t");
     await app.waitGone("Done task");
-    // initial selection is epic E-1; fold it
     await app.key("h");
     await app.sleep(30);
     expect(app.frame()).not.toContain("Ready first");
     await app.key("l");
     await app.wait("Ready first");
-    // move to story S-1 and fold/unfold
     await app.key("j");
     await app.key("h");
     await app.sleep(30);
     expect(app.frame()).not.toContain("Human review");
     await app.key("l");
     await app.wait("Human review");
-    // epic picker opens and choosing E-1 keeps rows
     await app.key("e");
     await app.wait("Filter by epic");
     await app.enter();

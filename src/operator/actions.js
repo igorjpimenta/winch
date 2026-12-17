@@ -311,7 +311,7 @@ export function createOperatorActions({
         const item = store.item.get(id);
         if (!item) throw operatorError(404, "not_found", `item not found: ${id}`);
         if (item.kind !== "task") {
-          throw operatorError(409, "refused", `assign is task-only in v1; ${id} is a ${item.kind}`);
+          throw operatorError(409, "refused", `assign is task-only; ${id} is a ${item.kind}`);
         }
         if (item.status === "in_progress") {
           throw operatorError(409, "refused", `${id} is in_progress; wait for release before reassigning`);
