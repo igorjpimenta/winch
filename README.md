@@ -222,7 +222,7 @@ generic capability verbs for repo/plugin actions) are audited in
 `operator-audit.jsonl` beside the store DB. Views: Queues (home), Backlog,
 Dispatch, Activity, Events. Runtime requires Bun ≥1.3.14 or Node ≥26.4; TUI v1
 is local-only. Setup, routes, action contracts, SSE and keybindings:
-[Operator TUI](docs/operator-tui.md).
+[Operator TUI](packages/winch-tui/README.md).
 
 ## Harnesses
 
@@ -383,7 +383,7 @@ directory. [Capabilities](docs/capabilities/README.md).
 | Goal | Start here |
 | --- | --- |
 | Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
-| Run the operator console and operator API | [Operator TUI](docs/operator-tui.md) |
+| Run the operator console and operator API | [Operator TUI](packages/winch-tui/README.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Capability registry, layers, capability read | [Capabilities](docs/capabilities/README.md) |
