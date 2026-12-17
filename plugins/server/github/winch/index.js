@@ -11,7 +11,7 @@ import { actions, verbs, githubRepoRead } from "./repo-extension.js";
 import { parsePollMs, startPollTask } from "./poll.js";
 import { runGithubCommand } from "./cli.js";
 
-export const version = "2026.12.16-beta.1";
+export const version = "2026.12.17-beta.1";
 
 export async function diagnose({ env = process.env, dbPath } = {}) {
   const keyInfo = parseTokenKey(env);
