@@ -17,7 +17,7 @@ const INIT = JSON.stringify({
 let dir, dbPath, store, srv, base, logPath;
 let savedEnv;
 
-const savedKeys = ["WINCH_BEARER", "WINCH_OPERATOR_TOKEN", "WINCH_OPERATOR_AUDIT_LOG"];
+const savedKeys = ["WINCH_BEARER", "WINCH_OPERATOR_AUDIT_LOG"];
 
 beforeEach(() => {
   savedEnv = Object.fromEntries(savedKeys.map((k) => [k, process.env[k]]));
@@ -26,7 +26,6 @@ beforeEach(() => {
   logPath = path.join(dir, "operator-audit.jsonl");
   store = createStore({ dbPath });
   process.env.WINCH_BEARER = "mcp-bearer-secret";
-  process.env.WINCH_OPERATOR_TOKEN = "operator-secret";
   process.env.WINCH_OPERATOR_AUDIT_LOG = logPath;
 });
 
@@ -53,7 +52,7 @@ async function start(options = {}) {
   return base;
 }
 
-function opHeaders(agent = "operator", session = "ses_http_test", token = "operator-secret") {
+function opHeaders(agent = "operator", session = "ses_http_test", token = "mcp-bearer-secret") {
   return {
     authorization: `Bearer ${token}`,
     "x-winch-operator-agent": agent,
@@ -109,9 +108,11 @@ function auditLines() {
   return readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
 }
 
-test("operator disabled when WINCH_OPERATOR_TOKEN unset; /health and /mcp unaffected", async () => {
+test("operator routes share WINCH_BEARER; /health and /mcp unaffected when it is unset", async () => {
   await start();
-  delete process.env.WINCH_OPERATOR_TOKEN;
+  const ok = await request(base, "/operator/queues", { headers: opHeaders() });
+  assert.equal(ok.status, 200);
+  delete process.env.WINCH_BEARER;
   const r = await request(base, "/operator/queues", { headers: opHeaders() });
   assert.equal(r.status, 503);
   assert.equal(r.json.error.code, "operator_disabled");
@@ -129,9 +130,26 @@ test("operator disabled when WINCH_OPERATOR_TOKEN unset; /health and /mcp unaffe
   assert.equal(mcp.status, 200);
 });
 
-test("token separation: operator token never opens /mcp and WINCH_BEARER never opens /operator", async () => {
+test("shared WINCH_BEARER opens both /mcp and /operator; wrong and legacy tokens are rejected", async () => {
   await start();
   const mcp = await request(base, "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer mcp-bearer-secret",
+      "x-winch-harness": "test",
+      accept: "application/json, text/event-stream",
+    },
+    body: INIT,
+  });
+  assert.equal(mcp.status, 200);
+  const oper = await request(base, "/operator/queues", { headers: opHeaders("operator", "ses_x") });
+  assert.equal(oper.status, 200);
+  const legacy = await request(base, "/operator/queues", {
+    headers: opHeaders("operator", "ses_x", "operator-secret"),
+  });
+  assert.equal(legacy.status, 401);
+  assert.equal(legacy.json.error.code, "unauthorized");
+  const wrongMcp = await request(base, "/mcp", {
     method: "POST",
     headers: {
       authorization: "Bearer operator-secret",
@@ -140,21 +158,16 @@ test("token separation: operator token never opens /mcp and WINCH_BEARER never o
     },
     body: INIT,
   });
-  assert.equal(mcp.status, 401);
-  const oper = await request(base, "/operator/queues", {
-    headers: opHeaders("operator", "ses_x", "mcp-bearer-secret"),
-  });
-  assert.equal(oper.status, 401);
-  assert.equal(oper.json.error.code, "unauthorized");
+  assert.equal(wrongMcp.status, 401);
 });
 
 test("operator auth rejects missing, malformed, duplicate and wrong bearer", async () => {
   await start();
   assert.equal((await request(base, "/operator/queues", { headers: { "x-winch-operator-agent": "a", "x-winch-operator-session": "s" } })).status, 401);
-  assert.equal((await request(base, "/operator/queues", { headers: { ...opHeaders(), authorization: "Token operator-secret" } })).status, 401);
+  assert.equal((await request(base, "/operator/queues", { headers: { ...opHeaders(), authorization: "Token mcp-bearer-secret" } })).status, 401);
   assert.equal((await request(base, "/operator/queues", { headers: { ...opHeaders(), authorization: "Bearer wrong" } })).status, 401);
-  assert.equal((await request(base, "/operator/queues", { headers: { ...opHeaders(), authorization: ["Bearer operator-secret", "Bearer operator-secret"] } })).status, 401);
-  const query = await request(base, "/operator/queues?token=operator-secret", {
+  assert.equal((await request(base, "/operator/queues", { headers: { ...opHeaders(), authorization: ["Bearer mcp-bearer-secret", "Bearer mcp-bearer-secret"] } })).status, 401);
+  const query = await request(base, "/operator/queues?token=mcp-bearer-secret", {
     headers: { "x-winch-operator-agent": "a", "x-winch-operator-session": "s" },
   });
   assert.equal(query.status, 401);
@@ -163,9 +176,9 @@ test("operator auth rejects missing, malformed, duplicate and wrong bearer", asy
 test("identity headers: missing, duplicate, malformed and reserved values are 400 invalid_identity", async () => {
   await start();
   const cases = [
-    { authorization: "Bearer operator-secret" },
-    { authorization: "Bearer operator-secret", "x-winch-operator-agent": "a" },
-    { authorization: "Bearer operator-secret", "x-winch-operator-session": "s" },
+    { authorization: "Bearer mcp-bearer-secret" },
+    { authorization: "Bearer mcp-bearer-secret", "x-winch-operator-agent": "a" },
+    { authorization: "Bearer mcp-bearer-secret", "x-winch-operator-session": "s" },
     { ...opHeaders("unknown", "s") },
     { ...opHeaders("instance:abc", "s") },
     { ...opHeaders("human", "s") },
@@ -173,8 +186,8 @@ test("identity headers: missing, duplicate, malformed and reserved values are 40
     { ...opHeaders("a", "instance:x") },
     { ...opHeaders("a", "human_in_the_loop") },
     { ...opHeaders("a,b", "s") },
-    { ...opHeaders("a", "s", "operator-secret"), "x-winch-operator-agent": ["a", "b"] },
-    { ...opHeaders("a", "s", "operator-secret"), "x-winch-operator-session": ["s", "s2"] },
+    { ...opHeaders("a", "s"), "x-winch-operator-agent": ["a", "b"] },
+    { ...opHeaders("a", "s"), "x-winch-operator-session": ["s", "s2"] },
   ];
   for (const headers of cases) {
     const r = await request(base, "/operator/queues", { headers });

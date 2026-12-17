@@ -9,7 +9,7 @@ Options:
   --version, -v    show version
 
 Environment:
-  WINCH_OPERATOR_TOKEN   required operator bearer token (never accepted as a flag)
+  WINCH_BEARER           daemon bearer token shared with /mcp and /operator (never accepted as a flag)
   WINCH_OPERATOR_AGENT   optional agent label for X-Winch-Operator-Agent (default operator)`;
 
 export function normalizeBaseUrl(raw) {
@@ -47,14 +47,14 @@ export function parseArgs(argv = [], env = {}) {
     } else if (arg.startsWith("--url=")) {
       url = normalizeBaseUrl(arg.slice("--url=".length));
     } else if (arg === "--token" || arg.startsWith("--token=")) {
-      throw new Error("tokens are read only from WINCH_OPERATOR_TOKEN, never from flags");
+      throw new Error("tokens are read only from WINCH_BEARER, never from flags");
     } else if (arg.startsWith("-")) {
       throw new Error(`unknown option: ${arg}`);
     } else {
       throw new Error(`unexpected argument: ${arg}`);
     }
   }
-  const token = env.WINCH_OPERATOR_TOKEN ?? "";
+  const token = env.WINCH_BEARER ?? "";
   const agent = String(env.WINCH_OPERATOR_AGENT ?? "").trim() || DEFAULT_AGENT;
   return {
     url,

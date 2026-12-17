@@ -12,13 +12,13 @@ test("minSnapshotCursor picks minimum present cursor and ignores missing", () =>
 test("missing token and startup error views classify operator failures", () => {
   const missing = missingTokenError("", "http://127.0.0.1:38292");
   assert.equal(missing.code, "missing_token");
-  assert.match(missing.title, /WINCH_OPERATOR_TOKEN/);
+  assert.match(missing.title, /WINCH_BEARER/);
   assert.equal(missingTokenError("  ", "x").code, "missing_token");
   assert.equal(missingTokenError("tok", "x"), null);
 
   const viewMissing = startupErrorView({ token: "", error: null, baseUrl: "http://127.0.0.1:38292" });
   assert.equal(viewMissing.code, "missing_token");
-  assert.match(viewMissing.hint, /WINCH_OPERATOR_TOKEN/);
+  assert.match(viewMissing.hint, /WINCH_BEARER/);
   assert.equal(startupErrorView({ token: "tok", error: null, baseUrl: "x" }), null);
 
   const expectCode = (err, code, title) => {
@@ -29,9 +29,9 @@ test("missing token and startup error views classify operator failures", () => {
     return view;
   };
   const disabled = expectCode({ status: 503, code: "operator_disabled", message: "operator disabled" }, "operator_disabled", /disabled/);
-  assert.match(disabled.hint, /WINCH_OPERATOR_TOKEN/);
+  assert.match(disabled.hint, /WINCH_BEARER/);
   const unauthorized = expectCode({ status: 401, code: "unauthorized", message: "bad token" }, "unauthorized", /rejected/);
-  assert.match(unauthorized.hint, /WINCH_BEARER is not accepted/);
+  assert.match(unauthorized.hint, /matches the daemon's WINCH_BEARER/);
   const identity = expectCode({ status: 400, code: "invalid_identity", message: "reserved layer" }, "invalid_identity", /identity/);
   assert.match(identity.hint, /WINCH_OPERATOR_AGENT/);
   const forbidden = expectCode({ status: 403, code: "forbidden", message: "host" }, "forbidden", /refused/);

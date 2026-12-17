@@ -14,9 +14,9 @@ export function missingTokenError(token: string, baseUrl: string) {
   return {
     code: "missing_token",
     status: 0,
-    title: "WINCH_OPERATOR_TOKEN is not set",
-    message: `winch-tui needs an operator token to connect to ${baseUrl}.`,
-    hint: "Export WINCH_OPERATOR_TOKEN (for example: openssl rand -hex 32) and restart the TUI.",
+    title: "WINCH_BEARER is not set",
+    message: `winch-tui needs the daemon bearer (WINCH_BEARER) to connect to ${baseUrl}.`,
+    hint: "Export WINCH_BEARER with the same value as the daemon and restart the TUI.",
     retryable: true,
   };
 }
@@ -29,9 +29,9 @@ export function describeStartupError(err: any, opts: { baseUrl?: string } = {}) 
   if (code === "missing_token") {
     return {
       code, status: 0,
-      title: "Operator token missing",
+      title: "Daemon bearer missing",
       message: raw,
-      hint: "Set WINCH_OPERATOR_TOKEN in the environment, then retry.",
+      hint: "Set WINCH_BEARER in the environment, then retry.",
       retryable: true,
     };
   }
@@ -40,16 +40,16 @@ export function describeStartupError(err: any, opts: { baseUrl?: string } = {}) 
       code: "operator_disabled", status,
       title: "Operator surface disabled",
       message: raw,
-      hint: "Start winch with WINCH_OPERATOR_TOKEN set (in addition to WINCH_BEARER) and retry.",
+      hint: "Start winch with WINCH_BEARER set and retry.",
       retryable: true,
     };
   }
   if (code === "unauthorized" || status === 401) {
     return {
       code: "unauthorized", status,
-      title: "Operator token rejected",
+      title: "Daemon bearer rejected",
       message: raw,
-      hint: "Check WINCH_OPERATOR_TOKEN matches the daemon's WINCH_OPERATOR_TOKEN (WINCH_BEARER is not accepted here).",
+      hint: "Check WINCH_BEARER matches the daemon's WINCH_BEARER.",
       retryable: true,
     };
   }
