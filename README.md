@@ -221,8 +221,10 @@ and the local-only Host/Origin guard for the local-only v1 console. Operator act
 generic capability verbs for repo/plugin actions) are audited in
 `operator-audit.jsonl` beside the store DB. Views: Queues (home), Backlog,
 Dispatch, Activity, Events. Runtime requires Bun ≥1.3.14 or Node ≥26.4; TUI v1
-is local-only. Setup, routes, action contracts, SSE and keybindings:
-[Operator TUI](packages/winch-tui/README.md).
+is local-only. TUI setup, views, keybindings and runtime:
+[Operator TUI](packages/winch-tui/README.md). Daemon routes, identity headers,
+SSE, audit and action contracts:
+[Operator API](docs/operator-api.md).
 
 ## Harnesses
 
@@ -383,7 +385,7 @@ directory. [Capabilities](docs/capabilities/README.md).
 | Goal | Start here |
 | --- | --- |
 | Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
-| Run the operator console and operator API | [Operator TUI](packages/winch-tui/README.md) |
+| Run the operator console and operator API | [Operator TUI](packages/winch-tui/README.md) · [Operator API](docs/operator-api.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Capability registry, layers, capability read | [Capabilities](docs/capabilities/README.md) |
