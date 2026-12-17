@@ -398,10 +398,9 @@ test("ensureSession reuses identity, retargets the item, and promotes a fanout",
   assert.equal(created.item_id, task.id);
   assert.equal(created.harness, "h");
   assert.equal(created.agent_id, "a");
-  assert.equal(created.external_session_id, "ext");
+  assert.equal(store.session.current(created.id).external_session_id, "ext");
   assert.equal(created.kind, "claim");
   assert.equal(created.parent_session_id, null);
-  assert.equal(created.session_key, "h:a:ext");
   assert.ok(created.created_at > 0);
 
   const reused = core.ensureSession({
@@ -447,7 +446,7 @@ test("systemSession creates a reusable system session per identity", (t) => {
   assert.match(first.id, /^SES-/);
   assert.equal(first.harness, "system");
   assert.equal(first.agent_id, "system");
-  assert.equal(first.external_session_id, "system");
+  assert.equal(store.session.current(first.id).external_session_id, "system");
   assert.equal(first.kind, "system");
   assert.equal(first.item_id, task.id);
   const again = core.systemSession(task.id);
@@ -564,17 +563,6 @@ test("liveAttempt returns only the attempt with ended_at null", (t) => {
   const a2 = core.createAttempt({ itemId: task.id, sessionId: session.id, claimedAt: 2000, leaseSeconds: 60 });
   assert.equal(core.liveAttempt(task.id).id, a2.id);
 });
-
-import { createStore } from "../../../../src/store/index.js";
-import { recover } from "../../../../src/dispatch/core.js";
-import { tempDb } from "./_helpers.js";
-
-function makeStore(t) {
-  const { dir, dbPath } = tempDb("winch-alias-");
-  const store = createStore({ dbPath });
-  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
-  return store;
-}
 
 function seedTask(store, { agent = "worker", harness = "test" } = {}) {
   const epic = store.epic.create({ title: "E", status: "in_progress" });

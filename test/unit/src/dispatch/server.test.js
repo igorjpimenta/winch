@@ -522,6 +522,7 @@ test("usage rejects malformed payloads, accepts aliases, and flags duplicate tur
   const sess = store.session.ensure({
     harness: "test", agentId: "worker", externalSessionId: "s1", itemId: task.id, kind: "claim",
   });
+  const sessionKey = "test:worker:s1";
 
   let res = await post(base, "/usage", { sessionKey: "   ", usage: { tokensIn: 1 } });
   assert.equal(res.status, 400);
@@ -532,13 +533,13 @@ test("usage rejects malformed payloads, accepts aliases, and flags duplicate tur
   assert.match((await res.json()).error, /no session: nope/);
 
   for (const usage of [[], { tokensIn: "5" }, { model: "   " }, { costUsd: null }, undefined]) {
-    res = await post(base, "/usage", { sessionKey: sess.session_key, usage });
+    res = await post(base, "/usage", { sessionKey, usage });
     assert.equal(res.status, 400);
     assert.match((await res.json()).error, /usage requires a non-empty usage object/);
   }
 
   const payload = {
-    sessionKey: sess.session_key,
+    sessionKey,
     turnRef: " turn-1 ",
     usage: {
       model: " gpt-4 ",

@@ -31,7 +31,7 @@ test("accepts a wake, trims the id, normalizes numbers, and returns the lease", 
   const { tools, recorded } = fakeTools(accepted);
   const res = await tools.backlog_accept_wake(
     { admissionId: "  ADM-1  ", attemptNo: "2", leaseEpoch: "0" },
-    { consumer: "cons_1" },
+    { consumer: "cons_1", harness: "test", agent: "planner", session: "ses-1" },
     {},
   );
   assert.deepEqual(recorded, [{
@@ -39,6 +39,7 @@ test("accepts a wake, trims the id, normalizes numbers, and returns the lease", 
     attemptNo: 2,
     consumerId: "cons_1",
     leaseEpoch: 0,
+    session: { harness: "test", agentId: "planner", externalSessionId: "ses-1" },
     leaseMs: 120000,
   }]);
   assert.deepEqual(res.details, { status: "ok", admissionId: "ADM-1", attemptNo: 2, leaseEpoch: 1 });

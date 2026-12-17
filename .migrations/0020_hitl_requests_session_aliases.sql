@@ -53,6 +53,24 @@ CREATE UNIQUE INDEX `uq_wse_current` ON `work_session_external_ids` (`session_id
 CREATE INDEX `idx_wse_session` ON `work_session_external_ids` (`session_id`);--> statement-breakpoint
 INSERT INTO `work_session_external_ids` (`session_id`, `harness`, `agent_id`, `external_session_id`, `is_current`, `created_at`)
 SELECT `id`, `harness`, `agent_id`, `external_session_id`, 1, `created_at` FROM `work_sessions`;--> statement-breakpoint
-DROP INDEX `uq_sessions_identity`;--> statement-breakpoint
-ALTER TABLE `work_sessions` DROP COLUMN `external_session_id`;--> statement-breakpoint
-ALTER TABLE `work_sessions` DROP COLUMN `session_key`;
+CREATE TABLE `__new_work_sessions` (
+	`id` text PRIMARY KEY NOT NULL,
+	`item_id` text NOT NULL,
+	`harness` text NOT NULL,
+	`agent_id` text NOT NULL,
+	`kind` text DEFAULT 'claim' NOT NULL,
+	`parent_session_id` text,
+	`created_at` integer NOT NULL,
+	`ended_at` integer,
+	`deleted_at` integer,
+	FOREIGN KEY (`item_id`) REFERENCES `items`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`parent_session_id`) REFERENCES `work_sessions`(`id`) ON UPDATE no action ON DELETE set null,
+	CONSTRAINT "work_sessions_kind" CHECK("__new_work_sessions"."kind" IN ('claim', 'review', 'system', 'fanout'))
+);
+--> statement-breakpoint
+INSERT INTO `__new_work_sessions`("id", "item_id", "harness", "agent_id", "kind", "parent_session_id", "created_at", "ended_at", "deleted_at")
+SELECT "id", "item_id", "harness", "agent_id", "kind", "parent_session_id", "created_at", "ended_at", "deleted_at" FROM `work_sessions`;--> statement-breakpoint
+DROP TABLE `work_sessions`;--> statement-breakpoint
+ALTER TABLE `__new_work_sessions` RENAME TO `work_sessions`;--> statement-breakpoint
+CREATE INDEX `idx_sessions_item` ON `work_sessions` (`item_id`);--> statement-breakpoint
+CREATE INDEX `idx_sessions_parent` ON `work_sessions` (`parent_session_id`);

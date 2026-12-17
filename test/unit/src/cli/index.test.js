@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import http from "node:http";
 import path from "node:path";
 import { rmSync } from "node:fs";
-import { createStore } from "../../../src/store/index.js";
+import { createStore } from "../../../../src/store/index.js";
 import { tempDb } from "../store/_helpers.js";
 
 const root = path.join(import.meta.dirname, "..", "..", "..", "..");

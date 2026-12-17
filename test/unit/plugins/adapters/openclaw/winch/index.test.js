@@ -112,6 +112,8 @@ test("the package exposes the winch plugin entry and config schema", () => {
     "dispatchOpenclawBin",
     "dispatchPublicBaseUrl",
     "dispatchReconcileMs",
+    "hitlTimeoutMs",
+    "hitlTools",
     "winchConsumerId",
     "winchExecutorId",
     "winchHarness",

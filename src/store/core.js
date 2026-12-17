@@ -30,6 +30,12 @@ export const ITEM_SELECT = `
 export function now() { return Date.now(); }
 export function jsonOut(v) { return v == null ? null : JSON.stringify(v); }
 export function jsonIn(v) { if (v == null) return null; try { return JSON.parse(v); } catch { return null; } }
+export function splitSessionKey(key) {
+  if (typeof key !== "string") return null;
+  const parts = key.split(":");
+  if (parts.length < 3) return null;
+  return { harness: parts[0], agent: parts[1], session: parts.slice(2).join(":") };
+}
 
 export function createCore({ db, cfg }) {
   let eventHook = null;
@@ -309,6 +315,7 @@ export function createCore({ db, cfg }) {
     now,
     jsonIn,
     jsonOut,
+    splitSessionKey,
     findExternalId,
     resolveSessionKey,
     currentExternalId,

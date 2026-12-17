@@ -162,7 +162,7 @@ test("the publish workflow carries the claude release line", () => {
   assert.match(workflow, /"winch-claude-\[0-9\]\*"/);
   assert.match(workflow, /\n  claude:\n/);
   assert.match(workflow, /winch-claude-\$\{?TAG|#winch-claude-/);
-  assert.match(workflow, /working-directory: plugins\/claude\/winch/);
+  assert.match(workflow, /working-directory: plugins\/adapters\/claude\/winch/);
   assert.match(workflow, /startsWith\(github\.ref_name, 'winch-claude-'\)/);
   assert.match(workflow, /startsWith\(github\.ref_name, 'winch-claude-'\) == false/);
 });
