@@ -15,7 +15,7 @@ import {
   actionRefreshScopes,
   actionTargetOf,
   describeActionResult,
-} from "../../../../../../packages/winch-tui/src/core/actions.ts";
+} from "../../../../../../packages/winch-tui/src/state/actions.ts";
 
 test("tags parse trims, dedupes comma/newline entries and formats back", () => {
   assert.deepEqual(parseTagsInput(" review, docs ,review\nbuild "), ["review", "docs", "build"]);

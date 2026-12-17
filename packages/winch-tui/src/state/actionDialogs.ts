@@ -1,4 +1,4 @@
-import { formatTagsInput, describeActionResult } from "../core/actions.ts";
+import { formatTagsInput, describeActionResult } from "./actions.ts";
 
 export function formatActionError(err: any) {
   if (!err) return null;
