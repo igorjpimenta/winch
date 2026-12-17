@@ -14,18 +14,24 @@ generate it.
 | `meta/_journal.json` | ordered entries with `idx`, `when`, `tag` and `breakpoints` |
 | `meta/<idx>_snapshot.json` | the Drizzle schema snapshot after that journal entry |
 
-Snapshots are named by their zero-padded index and never by the tag: renaming a
-migration's tag does not rename its snapshot.
+Snapshots are named by their zero-padded index and never by the tag, so the SQL
+and journal tag naming stays independent of the snapshot filename.
 
 ## Naming
 
-Drizzle generates random tags such as `0020_hard_romulus`. Before a migration is
-released, give it a descriptive snake_case tag naming the table or change it
-introduces, and keep the SQL filename and journal `tag` identical:
+Name the migration when generating it instead of renaming files afterwards.
+Drizzle accepts `--name` on `generate`: pass a descriptive snake_case tag naming
+the table or change it introduces:
 
-- rename `<idx>_<random>.sql` to `<idx>_<description>.sql`;
-- change the matching `tag` in `meta/_journal.json`;
-- leave `meta/<idx>_snapshot.json` untouched.
+```sh
+npm run db:generate -- --name tool_events
+```
+
+That writes `<idx>_tool_events.sql`, sets the journal `tag` to
+`<idx>_tool_events`, and leaves the snapshot as `meta/<idx>_snapshot.json`.
+Without `--name`, Drizzle generates a random tag such as `0020_hard_romulus`; if
+that happened while the migration is still unreleased, regenerate it with
+`--name` rather than hand-renaming its SQL and journal tag.
 
 ## Immutability and drift
 
@@ -47,8 +53,7 @@ introduces, and keep the SQL filename and journal `tag` identical:
 ## Changing the schema
 
 1. Edit `src/store/schema.js`.
-2. Run `npm run db:generate` and commit the new SQL, journal entry and snapshot.
-3. Rename an unreleased random tag to a descriptive one (SQL filename + journal
-   `tag`) if the change names a table or concept.
-4. Run `npm test`; the store tests apply migrations against a fresh database and
+2. Run `npm run db:generate -- --name <snake_case_tag>` and commit the new SQL,
+   journal entry and snapshot.
+3. Run `npm test`; the store tests apply migrations against a fresh database and
    assert the expected tables and ledger state.
