@@ -120,12 +120,11 @@ export function renderReceiverPrompt({ task, story, epic, artifacts }) {
     `## Upstream artifacts\n${artifacts.length ? artifacts.map((a) => `- ${a}`).join("\n") : "(none yet)"}`,
     `## Parent\n${epic?.title ?? "(none)"} — ${story?.title ?? "(none)"}`,
     `## PR protocol (mandatory when opening a pull request)\n` +
-    `1. PR body MUST contain:\n` +
-    `   Backlog: <epic-id>\n` +
-    `   Backlog-Task: <this task id>\n` +
+    `1. Write a real PR description (what changed, why, how it was verified); never put backlog item ids or\n` +
+    `   Backlog:/Backlog-Task: markers in the PR title or body — Winch keeps the task link in its own database.\n` +
     `2. Attach the PR while in_progress — never at done:\n` +
     `   backlog_update({ taskId, addArtifact: "<pr-url>", addArtifactKind: "pr" })\n` +
-    `   or open it through the GitHub plugin's repo pr_open verb.\n` +
+    `   or open it through the GitHub plugin's repo pr_open verb, which records the link in Winch's database.\n` +
     `   This spawns the human review child and parks this task on it.\n` +
     `3. Never call backlog_done while a HITL child is open — the human merge\n` +
     `   resolves the child; the GitHub plugin sync then closes this task.`,

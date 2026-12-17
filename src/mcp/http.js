@@ -26,6 +26,7 @@ import { createToolHandlers } from "../tools/index.js";
 import { resolveIdentity, identitySessionKey, assertDeclaration } from "../identity/index.js";
 import { VERSION } from "../version.js";
 import { toolErrorResult } from "./stdio.js";
+import { shapeFromJson as schemaShapeFromJson } from "./schema.js";
 import { toMcpResult } from "../tools/shared.js";
 import {
   authorizeToolCall,
@@ -123,27 +124,9 @@ function profileTokenFromRequest(req) {
   return { ok: true, token: header.value };
 }
 
-function fieldFromJson(schema) {
-  if (!schema || typeof schema !== "object") return z.unknown();
-  if (schema.enum && Array.isArray(schema.enum)) return z.enum(schema.enum);
-  if (schema.type === "string") return z.string();
-  if (schema.type === "integer" || schema.type === "number") return z.number();
-  if (schema.type === "boolean") return z.boolean();
-  if (schema.type === "array") return z.array(fieldFromJson(schema.items));
-  if (schema.type === "object") {
-    if (schema.additionalProperties !== false && !schema.properties) return z.record(z.string(), z.unknown());
-    return z.object(shapeFromJson(schema));
-  }
-  return z.unknown();
-}
 
 function shapeFromJson(schema) {
-  const shape = {};
-  const required = new Set(schema.required ?? []);
-  for (const [key, sub] of Object.entries(schema.properties ?? {})) {
-    const field = fieldFromJson(sub);
-    shape[key] = required.has(key) ? field : z.optional(field);
-  }
+  const shape = schemaShapeFromJson(schema);
   shape.winch_agent = z.optional(z.string());
   shape.winch_session = z.optional(z.string());
   shape.winch_consumer = z.optional(z.string());

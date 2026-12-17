@@ -57,7 +57,8 @@ test("register wires migrations, repo extension, github command and sync task", 
   plugin.register(api);
   assert.equal(calls.migrations, migrations);
   assert.equal(calls.extension.name, "repo");
-  assert.deepEqual(Object.keys(calls.extension.extension.verbs), ["push", "pr_open", "sync"]);
+  assert.deepEqual(Object.keys(calls.extension.extension.verbs), ["create", "push", "pr_open", "sync"]);
+  assert.equal(typeof calls.extension.extension.actions.create, "function");
   assert.equal(typeof calls.extension.extension.actions.pr_open, "function");
   assert.equal(typeof calls.extension.extension.read, "function");
   assert.equal(calls.commandNs, "github");
@@ -107,7 +108,7 @@ test("diagnose evaluates token/key state from a read-only database", async (t) =
     disabled: true, reason: "token_key_missing", connected: false,
   });
   assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath }), {
-    disabled: false, reason: null, connected: false,
+    disabled: true, reason: "unauthenticated", connected: false,
   });
 
   const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
@@ -130,7 +131,7 @@ test("diagnose evaluates token/key state from a read-only database", async (t) =
     disabled: true, reason: "token_rejected", connected: false,
   });
   assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath: path.join(tempDir(t), "missing.sqlite") }), {
-    disabled: false, reason: null, connected: false,
+    disabled: true, reason: "unauthenticated", connected: false,
   });
 });
 
@@ -139,13 +140,13 @@ test("diagnose tolerates a corrupt database file and missing github_tokens table
   const corrupt = path.join(dir, "corrupt.sqlite");
   writeFileSync(corrupt, "not a sqlite database");
   assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath: corrupt }), {
-    disabled: false, reason: null, connected: false,
+    disabled: true, reason: "unauthenticated", connected: false,
   });
   const empty = path.join(dir, "empty.sqlite");
   const { createStore } = await import("../../../../../../src/store/index.js");
   const store = createStore({ dbPath: empty });
   assert.deepEqual(await diagnose({ env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, dbPath: empty }), {
-    disabled: false, reason: null, connected: false,
+    disabled: true, reason: "unauthenticated", connected: false,
   });
   store.close();
 });

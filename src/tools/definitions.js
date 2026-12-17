@@ -87,7 +87,7 @@ export const TOOL_DEFS = [
           },
           executionKind: {
             type: "string",
-            enum: ["pipeclaw", "subagent", "cli", "gate", "manual"],
+            enum: ["gate", "manual"],
             description: "How the child is executed; default manual.",
           },
           executionArgs: { type: "object", description: "Execution arguments for the child." },
@@ -155,7 +155,7 @@ export const TOOL_DEFS = [
                       title: { type: "string" },
                       description: { type: "string", description: "Everything the worker needs: what to build, where, and the constraints. There is no other brief." },
                       key: { type: "string", description: "Referenced by dependsOn; defaults to s<story>t<task> (zero-based)." },
-                      executionKind: { type: "string", enum: ["pipeclaw", "subagent", "cli", "gate", "manual"] },
+                      executionKind: { type: "string", enum: ["gate", "manual"] },
                       executionArgs: { type: "object", description: "Structured args the worker's harness understands." },
                       tags: { type: "array", items: { type: "string" }, description: "Tags the work truly needs." },
                       capabilities: {
@@ -216,7 +216,7 @@ export const TOOL_DEFS = [
                       title: { type: "string" },
                       description: { type: "string" },
                       key: { type: "string", description: "Referenced by dependsOn within this call; defaults to s<story>t<task>." },
-                      executionKind: { type: "string", enum: ["pipeclaw", "subagent", "cli", "gate", "manual"] },
+                      executionKind: { type: "string", enum: ["gate", "manual"] },
                       executionArgs: { type: "object" },
                       tags: { type: "array", items: { type: "string" } },
                       capabilities: { type: "array", items: { type: "string" }, description: "Inherits the story's list when omitted." },
@@ -240,7 +240,7 @@ export const TOOL_DEFS = [
                 title: { type: "string" },
                 description: { type: "string", description: "What to build, where, how to verify, what is out of scope." },
                 key: { type: "string", description: "Referenced by dependsOn within this call; defaults to a<index>." },
-                executionKind: { type: "string", enum: ["pipeclaw", "subagent", "cli", "gate", "manual"] },
+                executionKind: { type: "string", enum: ["gate", "manual"] },
                 executionArgs: { type: "object" },
                 tags: { type: "array", items: { type: "string" } },
                 capabilities: { type: "array", items: { type: "string" }, description: "Capabilities this task needs; inherits the story's declarations when omitted." },
@@ -476,10 +476,12 @@ export const TOOL_DEFS = [
     {
       name: "backlog_capability_prepare",
       description:
-        "Create or refresh what an item's capability needs on disk. This tool admits class \"prepare\": workspace → " +
-        "provision, repo → checkout. `checkout` can take up to 180 s, and args.force discards an uncommitted tree. The " +
-        "item must be assigned to you and the capability must be enabled. For the repo a network check is a read-class " +
-        "verb: use backlog_capability_read with verb \"check\".",
+        "Create or refresh what an item's capability needs on disk. This tool admits class \"prepare\": core verbs " +
+        "are workspace → provision and repo → checkout, and plugins add more — call backlog_capability_describe " +
+        "{ capability } for the active verb list and argument schemas before calling (for example the GitHub plugin " +
+        "adds repo create, push, pr_open and sync). `checkout` can take up to 180 s, and args.force discards an " +
+        "uncommitted tree. The item must be assigned to you and the capability must be enabled. For the repo a " +
+        "network check is a read-class verb: use backlog_capability_read with verb \"check\".",
       inputSchema: {
         type: "object",
         additionalProperties: false,

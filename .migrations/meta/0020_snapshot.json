@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9dbf2e52-71a2-47e7-a5e0-63c6ba9c50dd",
+  "id": "39d00a69-b500-467a-a46d-5ba298c85905",
   "prevId": "aa26034a-5e1e-4710-8c63-912a241109fa",
   "tables": {
     "admission_attempts": {
@@ -1811,6 +1811,191 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "tool_events": {
+      "name": "tool_events",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "harness": {
+          "name": "harness",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "external_session_id": {
+          "name": "external_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tool": {
+          "name": "tool",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "command": {
+          "name": "command",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "call_ref": {
+          "name": "call_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'hook'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "idx_tool_events_item": {
+          "name": "idx_tool_events_item",
+          "columns": [
+            "item_id"
+          ],
+          "isUnique": false
+        },
+        "idx_tool_events_session": {
+          "name": "idx_tool_events_session",
+          "columns": [
+            "session_id"
+          ],
+          "isUnique": false
+        },
+        "idx_tool_events_attempt": {
+          "name": "idx_tool_events_attempt",
+          "columns": [
+            "attempt_id"
+          ],
+          "isUnique": false
+        },
+        "idx_tool_events_created": {
+          "name": "idx_tool_events_created",
+          "columns": [
+            "created_at"
+          ],
+          "isUnique": false
+        },
+        "idx_tool_events_identity": {
+          "name": "idx_tool_events_identity",
+          "columns": [
+            "harness",
+            "agent_id",
+            "external_session_id"
+          ],
+          "isUnique": false
+        },
+        "uq_tool_events_call": {
+          "name": "uq_tool_events_call",
+          "columns": [
+            "harness",
+            "agent_id",
+            "external_session_id",
+            "tool",
+            "call_ref"
+          ],
+          "isUnique": true,
+          "where": "\"tool_events\".\"call_ref\" IS NOT NULL"
+        }
+      },
+      "foreignKeys": {
+        "tool_events_item_id_items_id_fk": {
+          "name": "tool_events_item_id_items_id_fk",
+          "tableFrom": "tool_events",
+          "tableTo": "items",
+          "columnsFrom": [
+            "item_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "tool_events_session_id_work_sessions_id_fk": {
+          "name": "tool_events_session_id_work_sessions_id_fk",
+          "tableFrom": "tool_events",
+          "tableTo": "work_sessions",
+          "columnsFrom": [
+            "session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "tool_events_attempt_id_attempts_id_fk": {
+          "name": "tool_events_attempt_id_attempts_id_fk",
+          "tableFrom": "tool_events",
+          "tableTo": "attempts",
+          "columnsFrom": [
+            "attempt_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "usage_events": {
       "name": "usage_events",
       "columns": {
@@ -2687,72 +2872,6 @@
         "workspaces_state": {
           "name": "workspaces_state",
           "value": "\"workspaces\".\"state\" IN ('active', 'draining')"
-        }
-      }
-    },
-    "mcp_tokens": {
-      "name": "mcp_tokens",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "token_hash": {
-          "name": "token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "profile": {
-          "name": "profile",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "revoked_at": {
-          "name": "revoked_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "uq_mcp_tokens_hash": {
-          "name": "uq_mcp_tokens_hash",
-          "columns": [
-            "token_hash"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "mcp_tokens_profile_nonempty": {
-          "name": "mcp_tokens_profile_nonempty",
-          "value": "length(\"mcp_tokens\".\"profile\") > 0"
         }
       }
     }

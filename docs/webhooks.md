@@ -91,7 +91,7 @@ host-specific: OpenClaw fires on `reply_payload_sending` (one consumed
 `usageState` per run), OpenCode on a final `message.updated`.
 
 ```mermaid
-flowchart TD
+flowchart LR
   subgraph starts[how a session starts]
     S1[dispatched task wake]
     S2[planner wake<br/>story · append · review]
@@ -125,6 +125,29 @@ flowchart TD
 
 T2 is shared: `POST /usage` for every row above. T1 is every finalized turn,
 not every model call — the tool-loop aggregate is the row.
+
+## Tool-use ingestion
+
+Adapters also report external CLI tools invoked by agents — currently `gh`
+detected in shell tool calls — to the dispatch server. The body names the same
+`sessionKey`, the tool and the command string; winch records one `tool_events`
+row and logs `winch: tool gh from <sessionKey>`.
+
+    POST /tool-use
+    Authorization: Bearer $WINCH_DISPATCH_TOKEN
+    {"sessionKey":"<harness>:<agent>:<externalSession>",
+     "tool":"gh",
+     "command":"gh pr create --fill",
+     "callRef":"<host tool call id, optional>"}
+
+A bound session links the row's `item_id`, `session_id`, and live `attempt_id`.
+An unbound `sessionKey` in `harness:agent:session` form is still recorded with
+`item_id`/`session_id` null so pre-binding `gh` use stays auditable. A non-null
+`callRef` is unique per `(harness, agent_id, external_session_id, tool)`, so a
+retried hook report returns `{"duplicate":true}` instead of a second row. The
+endpoint requires the dispatch bearer when `WINCH_DISPATCH_TOKEN` is set. See
+[Harness adapters → CLI tool tracking](../plugins/adapters/README.md#cli-tool-tracking-gh)
+for detection scope and limits.
 
 ## Live enqueue
 

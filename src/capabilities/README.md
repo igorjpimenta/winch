@@ -238,7 +238,7 @@ of four generic MCP tools, so a new capability adds no tool definition:
 | `backlog_capability_read` | class `read` | default envelope; verbs `read`, `list`, `check` (`check` is network, still read) | default envelope |
 | `backlog_capability_describe` | introspection | verbs list, or one verb's `args` JSON Schema | same |
 | `backlog_capability_bind` | class `bind` | `bind` with a registered remote key only | none |
-| `backlog_capability_prepare` | class `prepare` (network) | `checkout` | `provision` |
+| `backlog_capability_prepare` | class `prepare` (network) | `checkout` (GitHub plugin adds `create`, `push`, `pr_open`, `sync`) | `provision` |
 | `backlog_capability_admin` | class `admin` | `prune`, `remote_add` | none |
 
 Every capability call passes the same gates in order. The first refusal stops

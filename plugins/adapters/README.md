@@ -58,6 +58,27 @@ last step's token snapshot). Both post fire-and-forget with `WINCH_DISPATCH_URL`
 and `WINCH_DISPATCH_TOKEN`; a failed post never affects the host turn, and the
 server dedups on the turn id.
 
+## CLI tool tracking (`gh`)
+
+Every adapter's pre-tool hook inspects shell tool calls for invocations of the
+GitHub CLI (`gh`) and reports them to winch's `POST /tool-use` under the same
+`harness:agent:session` key. The server writes a `tool_events` row linked to
+the session's item/attempt when the session is bound, and still records
+unbound sessions; the dispatch log line is `winch: tool gh from <sessionKey>`.
+OpenCode reports from both the current `execute.before` hook and legacy
+`tool.execute.before`; OpenClaw reports from `before_tool_call`. Posts are
+fire-and-forget with `WINCH_DISPATCH_URL` / `WINCH_DISPATCH_TOKEN` and never
+delay or fail the host turn.
+
+Detection is command-string parsing at the hook layer: it catches direct
+commands, pipelines, `$(...)`/backticks, shell `-c`, `eval` and simple wrappers
+(`sudo`, `env`, `xargs`, …), but cannot prove a process actually ran or catch
+`gh` reached through an opaque script, alias, or non-hook process. The
+canonical detector/reporter lives in `plugins/adapters/shared/tool-use.js`;
+each adapter package ships an identical `tool-use.js` copy, and the parity test
+under `test/unit/plugins/adapters/parity.test.js` enforces the copy, package
+`files` entry, and hook wiring so a new adapter gets the same feature.
+
 ## openclaw
 
 Setup verified against the existing extension wiring: every loaded extension
@@ -96,8 +117,9 @@ carries no explicit extensions path; the browser-lease extension lives at
 }
 ```
 
-Calls arrive as `mcp__winch__backlog_claim` etc.; the hook filters on the
-`winch` substring and stamps meta from `ctx.sessionKey` → `ctx.sessionId` →
+Calls arrive as `mcp__winch__backlog_claim` etc.; the hook matches exact winch
+tool prefixes (`mcp__winch__`, `winch__`, `winch_`, `mcp__plugin_winch_winch__`)
+and stamps meta from `ctx.sessionKey` → `ctx.sessionId` →
 `ctx.runId` (mirroring the HookContext the host guarantees for bundled MCP
 calls since v2026.5.16-beta.7; oldest compatible stable is v2026.5.18,
 declared in `package.json` as `openclaw.install.minHostVersion`, enforced by

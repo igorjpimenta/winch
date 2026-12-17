@@ -4,8 +4,14 @@ import { isWinchTool, stampWinchIdentity, stampWinchEvent } from "../../../../..
 
 test("isWinchTool matches winch names and rejects non-strings and other tools", () => {
   assert.equal(isWinchTool("winch__backlog_claim"), true);
+  assert.equal(isWinchTool("winch_backlog_claim"), true);
   assert.equal(isWinchTool("mcp__winch__backlog_get"), true);
-  assert.equal(isWinchTool("prefix_winch"), true);
+  assert.equal(isWinchTool("mcp__plugin_winch_winch__backlog_get"), true);
+  assert.equal(isWinchTool("prefix_winch"), false);
+  assert.equal(isWinchTool("winch"), false);
+  assert.equal(isWinchTool("winch__"), false);
+  assert.equal(isWinchTool("my_winch_tool"), false);
+  assert.equal(isWinchTool("mcp__other__winch__backlog_get"), false);
   assert.equal(isWinchTool("read"), false);
   assert.equal(isWinchTool(""), false);
   assert.equal(isWinchTool(null), false);

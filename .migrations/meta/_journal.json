@@ -145,8 +145,22 @@
     {
       "idx": 20,
       "version": "6",
-      "when": 1797460000000,
-      "tag": "0020_mcp_tokens",
+      "when": 1797522237145,
+      "tag": "0020_tool_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797545251984,
+      "tag": "0021_drop_stale_execution_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1797548888688,
+      "tag": "0022_mcp_tokens",
       "breakpoints": true
     }
   ]

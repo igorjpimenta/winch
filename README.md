@@ -44,7 +44,7 @@ first stable exists, its versionless install serves the newest beta.
 
 The optional GitHub plugin publishes on its own beta line as
 `@igorjpimenta/winch-github` and extends the core `repo` capability with
-`push`, `pr_open`, and `sync` for `github.com` repositories. It is loaded from
+`create`, `push`, `pr_open`, and `sync` for `github.com` repositories. It is loaded from
 `~/.winch/plugins.json` with an exact version pin:
 
     npm install --prefix ~/.winch @igorjpimenta/winch-github@2026.12.16-beta.1
@@ -317,9 +317,11 @@ in `hitlArtifactKinds` (`WINCH_HITL_ARTIFACT_KINDS`, default
 3. adds `parent → child` on the dependency DAG and parks the parent in a
    deps wait — claim and `backlog_done` refuse until the child resolves.
 
-The PR body carries `Backlog:` / `Backlog-Task:` markers; the claim handoff's
-`receiverPrompt` states the protocol (attach while `in_progress`, never
-self-complete while a child is open). Resolution is human-only: merge the PR
+The PR body is ordinary user prose (what changed, why, how it was verified) and
+carries no backlog item ids; the PR-to-task link lives in winch's database and
+the GitHub plugin records it when opening or syncing the PR. The claim
+handoff's `receiverPrompt` states the protocol (attach while `in_progress`,
+never self-complete while a child is open). Resolution is human-only: merge the PR
 and the GitHub plugin's sync/poll closes the child and frees the parent, or
 run `winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
 queue; `winch next` excludes it.
@@ -465,8 +467,8 @@ Schema lives in `src/store/schema.js` as Drizzle tables. The schema is one recur
 `items` tree (`kind` = epic/story/task, `parent_id` for nesting), with
 `item_state`, `item_tags`, `item_edges`, `attempts`, `work_sessions`,
 `artifacts`, `item_events`, `admission_queue`, `admission_attempts`,
-`dispatch_events`, `webhook_deliveries`, `webhook_delivery_attempts` and
-`webhooks`. Item ids are opaque; `kind`
+`dispatch_events`, `usage_events`, `tool_events`, `webhook_deliveries`,
+`webhook_delivery_attempts` and `webhooks`. Item ids are opaque; `kind`
 is the discriminator, never an id prefix. `npm run db:generate`
 turns schema changes into SQL in `.migrations/`; `src/store/db.js` applies pending
 migrations on open, and `npm run db:migrate` does the same explicitly for a

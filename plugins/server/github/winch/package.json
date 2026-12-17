@@ -1,7 +1,7 @@
 {
   "name": "@igorjpimenta/winch-github",
   "version": "2026.12.16-beta.1",
-  "description": "GitHub plugin for winch: token-authenticated push, idempotent PR open with HITL review, and background PR sync for github.com repositories.",
+  "description": "GitHub plugin for winch: REST repo create, token-authenticated push, idempotent PR open with HITL review, and background PR sync for github.com repositories.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -25,6 +25,7 @@
     "oauth.js",
     "cli.js",
     "repo-extension.js",
+    "repo-create.js",
     "git-push.js",
     "pr.js",
     "sync.js",

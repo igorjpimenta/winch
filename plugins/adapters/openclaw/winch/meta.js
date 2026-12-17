@@ -2,9 +2,13 @@
 // so it loads under `node --test` outside the openclaw gateway.
 
 // openclaw exposes MCP tools as mcp__<server>__<tool> (e.g.
-// mcp__winch__backlog_claim); the substring match survives a prefix change.
+// mcp__winch__backlog_claim). Match the exact winch tool prefixes so a model
+// tool whose name merely contains "winch" is never stamped or gated.
+const WINCH_TOOL = /^(?:mcp__winch__|winch__|winch_)[A-Za-z0-9][A-Za-z0-9_]*$/;
+const PLUGIN_WINCH_TOOL = /^mcp__plugin_winch_winch__[A-Za-z0-9][A-Za-z0-9_]*$/;
+
 export function isWinchTool(name) {
-  return typeof name === "string" && name.includes("winch");
+  return typeof name === "string" && (WINCH_TOOL.test(name) || PLUGIN_WINCH_TOOL.test(name));
 }
 
 // Session resolution mirrors the HookContext the host guarantees for bundled

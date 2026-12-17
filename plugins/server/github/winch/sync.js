@@ -10,7 +10,6 @@ import {
   githubRequest,
   normalizePullRequest,
   parseGitHubRepo,
-  parseMarkers,
   upsertPullRequestRow,
 } from "./pr.js";
 import { PLUGIN_VERSION } from "./migrations.js";
@@ -79,8 +78,8 @@ function addOutcomes(target, delta) {
 
 export function applyPrOutcome(store, prRow) {
   const out = emptyOutcomes();
-  const epicId = prRow.epic_id ?? parseMarkers(prRow.body ?? "").epicId ?? null;
-  const taskId = prRow.task_id ?? parseMarkers(prRow.body ?? "").taskId ?? null;
+  const epicId = prRow.epic_id ?? null;
+  const taskId = prRow.task_id ?? null;
   if (!epicId && !taskId) return out;
   const task = taskId ? store.task.get(taskId) : null;
   const epic = epicId ? store.epic.get(epicId) : null;
@@ -232,6 +231,7 @@ export async function syncRepo({
   maxPages = null,
   logger,
   version = PLUGIN_VERSION,
+  refreshAuth = null,
 } = {}) {
   const key = { host, owner, repo };
   const at = now();
@@ -240,7 +240,7 @@ export async function syncRepo({
     return summary({
       ...key, cursorUpdatedAt: cur?.cursor_updated_at ?? null,
       lastSyncedAt: cur?.last_synced_at ?? null, syncedAt: at,
-      skipped: "unauthenticated", reason: "unauthenticated",
+      skipped: "disabled", reason: "unauthenticated", disabled: true,
     });
   }
   const cur = getCursor(store, key);
@@ -260,14 +260,33 @@ export async function syncRepo({
   let upserted = 0;
   let newestProcessed = null;
   let page = 1;
+  let currentToken = token;
+  let refreshedAuth = false;
   const stamp = () => now();
 
   while (page <= pageLimit) {
     const url = `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls` +
       `?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`;
-    const response = await githubRequest({
-      url, token, fetchImpl, timeoutMs: 30_000, version,
+    let response = await githubRequest({
+      url, token: currentToken, fetchImpl, timeoutMs: 30_000, version,
     });
+    if (response.status === 401 && refreshAuth && !refreshedAuth) {
+      refreshedAuth = true;
+      const refreshed = await refreshAuth();
+      if (refreshed?.disabled) {
+        const after = getCursor(store, key);
+        return summary({
+          ...key, cursorUpdatedAt: after?.cursor_updated_at ?? null,
+          lastSyncedAt: after?.last_synced_at ?? null, syncedAt: stamp(),
+          skipped: "disabled", reason: refreshed.reason ?? "token_rejected",
+          error: refreshed.reason ?? "token rejected", disabled: true,
+        });
+      }
+      if (refreshed?.connected && refreshed.token && refreshed.token !== currentToken) {
+        currentToken = refreshed.token;
+        continue;
+      }
+    }
     if (response.status === 401) {
       markTokenInvalidated(store, host, "token_rejected", stamp());
       const after = getCursor(store, key);
@@ -321,7 +340,17 @@ export async function syncRepo({
         hitOlder = true;
         break;
       }
-      const record = normalizePullRequest(raw, { host, owner, repo, now: stamp() });
+      const existing = store.db.prepare(
+        "SELECT epic_id, task_id FROM github_pull_requests WHERE host=? AND owner=? AND repo=? AND number=?"
+      ).get(host, owner, repo, Number(raw?.number)) ?? null;
+      const record = normalizePullRequest(raw, {
+        host,
+        owner,
+        repo,
+        now: stamp(),
+        epicId: existing?.epic_id ?? null,
+        taskId: existing?.task_id ?? null,
+      });
       upsertPullRequestRow(store, record);
       scanned++;
       upserted++;

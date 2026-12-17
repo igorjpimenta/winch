@@ -14,28 +14,10 @@ import { createToolHandlers } from "../tools/index.js";
 import { toMcpResult } from "../tools/shared.js";
 import { resolveIdentity, identitySessionKey, assertDeclaration } from "../identity/index.js";
 import { VERSION } from "../version.js";
-
-// JSON Schema → zod raw shape for the subset the tool defs use (string,
-// boolean, string arrays, nested objects, string enums). zod is the MCP
-// SDK's required peer dependency, not a direct winch dependency.
-function fieldFromJson(schema) {
-  if (!schema || typeof schema !== "object") return z.unknown();
-  if (schema.enum && Array.isArray(schema.enum)) return z.enum(schema.enum);
-  if (schema.type === "string") return z.string();
-  if (schema.type === "integer" || schema.type === "number") return z.number();
-  if (schema.type === "boolean") return z.boolean();
-  if (schema.type === "array") return z.array(fieldFromJson(schema.items));
-  if (schema.type === "object") return z.object(shapeFromJson(schema));
-  return z.unknown();
-}
+import { shapeFromJson as schemaShapeFromJson } from "./schema.js";
 
 function shapeFromJson(schema) {
-  const shape = {};
-  const required = new Set(schema.required ?? []);
-  for (const [key, sub] of Object.entries(schema.properties ?? {})) {
-    const field = fieldFromJson(sub);
-    shape[key] = required.has(key) ? field : z.optional(field);
-  }
+  const shape = schemaShapeFromJson(schema);
   // Identity is a transport concern, not a tool-domain one — like _meta, it
   // rides every call without belonging to any tool's vocabulary. Declared
   // here (optional, so schemas stay backward compatible) rather than in each

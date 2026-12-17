@@ -3,8 +3,11 @@
 // args (src/identity/index.js, args channel). The hook overwrites them
 // unconditionally: a model-supplied pair must never survive.
 
+const WINCH_TOOL = /^(?:mcp__winch__|winch__|winch_)[A-Za-z0-9][A-Za-z0-9_]*$/;
+const PLUGIN_WINCH_TOOL = /^mcp__plugin_winch_winch__[A-Za-z0-9][A-Za-z0-9_]*$/;
+
 export function isWinchTool(name) {
-  return typeof name === "string" && name.includes("winch");
+  return typeof name === "string" && (WINCH_TOOL.test(name) || PLUGIN_WINCH_TOOL.test(name));
 }
 
 export function stampWinchIdentity(input, output, { agent = null, consumerId = null, instanceId = null } = {}) {
