@@ -47,4 +47,4 @@ A server plugin is a separate layer from a capability: a capability owns an
 item layer and its registry toggle, while a server plugin contributes
 migrations, extends existing capabilities, adds a CLI namespace and can run
 background server tasks. Capabilities are documented in
-[Capabilities](../docs/capabilities/README.md).
+[Capabilities](../src/capabilities/README.md).
