@@ -1,6 +1,13 @@
 // definitions.js — the MCP tool surface: names, descriptions, JSON schemas.
 // Behaviour lives one file per family; this file is the contract a harness reads.
 
+export const CAPABILITY_TOOL_META = Object.freeze({
+  backlog_capability_read: Object.freeze({ class: "read", capabilityArg: "name" }),
+  backlog_capability_bind: Object.freeze({ class: "bind", capabilityArg: "capability" }),
+  backlog_capability_prepare: Object.freeze({ class: "prepare", capabilityArg: "capability" }),
+  backlog_capability_admin: Object.freeze({ class: "admin", capabilityArg: "capability" }),
+});
+
 export const TOOL_DEFS = [
     {
       name: "backlog_claim",

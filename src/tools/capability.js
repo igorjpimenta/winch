@@ -1,12 +1,10 @@
 import { ok, err } from "./shared.js";
 import { checkCapabilityAccess, canBypassOwnership } from "../profiles/access.js";
+import { CAPABILITY_TOOL_META } from "./definitions.js";
 
-const CLASS_TOOL = {
-  read: "backlog_capability_read",
-  bind: "backlog_capability_bind",
-  prepare: "backlog_capability_prepare",
-  admin: "backlog_capability_admin",
-};
+const CLASS_TOOL = Object.fromEntries(
+  Object.entries(CAPABILITY_TOOL_META).map(([toolName, meta]) => [meta.class, toolName]),
+);
 
 const ITEM_VERBS = new Set(["bind", "check", "checkout", "provision", "read"]);
 
@@ -147,22 +145,16 @@ async function runVerb({ store, name, verb, itemId, args, toolClass, identity, a
 }
 
 function readName(args, toolName) {
-  const key = toolName === "backlog_capability_read" ? "name" : "capability";
+  const key = CAPABILITY_TOOL_META[toolName]?.capabilityArg ?? "capability";
   const raw = args?.[key];
   const name = typeof raw === "string" ? raw.trim() : "";
   if (!name) return { error: err(`${toolName}: ${key} is required`, "rejected") };
   return { name };
 }
 
-const TOOL_CLASSES = {
-  backlog_capability_read: "read",
-  backlog_capability_bind: "bind",
-  backlog_capability_prepare: "prepare",
-  backlog_capability_admin: "admin",
-};
-
 export function checkVerbAdmission(store, toolName, args) {
-  const toolClass = TOOL_CLASSES[toolName];
+  const meta = CAPABILITY_TOOL_META[toolName];
+  const toolClass = meta?.class;
   if (!toolClass) return { ok: true };
   const name = capabilityFromArgs(toolName, args);
   if (!name) return { ok: false, code: "rejected", message: `${toolName}: name is required` };
@@ -192,7 +184,9 @@ export function checkVerbAdmission(store, toolName, args) {
 }
 
 function capabilityFromArgs(toolName, args) {
-  const raw = toolName === "backlog_capability_read" ? args?.name : args?.capability;
+  const meta = CAPABILITY_TOOL_META[toolName];
+  if (!meta) return "";
+  const raw = args?.[meta.capabilityArg];
   return typeof raw === "string" ? raw.trim() : "";
 }
 

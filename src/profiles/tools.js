@@ -1,24 +1,19 @@
 import { CAPABILITIES } from "../capabilities/index.js";
-import { TOOL_DEFS } from "../tools/definitions.js";
+import { CAPABILITY_TOOL_META, TOOL_DEFS } from "../tools/definitions.js";
 import { isPlainObject } from "./common.js";
 import { frameError } from "./yaml.js";
 import { parseConstraint } from "./constraints.js";
 
-const VERB_DISPATCH_TOOLS = new Set([
-  "backlog_capability_read",
-  "backlog_capability_bind",
-  "backlog_capability_prepare",
-  "backlog_capability_admin",
-]);
-
-const TOOL_CLASS = {
-  backlog_capability_read: "read",
-  backlog_capability_bind: "bind",
-  backlog_capability_prepare: "prepare",
-  backlog_capability_admin: "admin",
-};
-
+const VERB_DISPATCH_TOOLS = new Set(Object.keys(CAPABILITY_TOOL_META));
 const TOOL_BY_NAME = new Map(TOOL_DEFS.map((def) => [def.name, def]));
+
+function toolClass(toolName) {
+  return CAPABILITY_TOOL_META[toolName]?.class;
+}
+
+function isDefaultEnvelopeTool(toolName) {
+  return toolClass(toolName) === "read";
+}
 
 function globRegex(pattern) {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
@@ -29,32 +24,32 @@ function specificity(pattern) {
   return pattern.replace(/\*/g, "").length;
 }
 
-function verbNames(capability) {
-  return Object.keys(CAPABILITIES[capability]?.meta?.verbs ?? {});
+function verbNames(capability, capabilities) {
+  return Object.keys(capabilities[capability]?.meta?.verbs ?? {});
 }
 
-function admittedVerbs(capability, toolName) {
-  const verbs = CAPABILITIES[capability]?.meta?.verbs ?? {};
-  const toolClass = TOOL_CLASS[toolName];
+function admittedVerbs(capability, toolName, capabilities) {
+  const verbs = capabilities[capability]?.meta?.verbs ?? {};
+  const matchClass = toolClass(toolName);
   return Object.entries(verbs)
-    .filter(([, meta]) => meta.class === toolClass)
+    .filter(([, meta]) => meta.class === matchClass)
     .map(([verb]) => verb)
     .sort();
 }
 
-function isAdmittedVerb(capability, verb, toolName) {
-  const meta = CAPABILITIES[capability]?.meta?.verbs?.[verb];
+function isAdmittedVerb(capability, verb, toolName, capabilities) {
+  const meta = capabilities[capability]?.meta?.verbs?.[verb];
   if (!meta) return false;
-  return meta.class === TOOL_CLASS[toolName];
+  return meta.class === toolClass(toolName);
 }
 
-function compileVerbEntry(capability, body, toolName, segments, doc, lineCounter, warnings) {
-  if (!CAPABILITIES[capability]) {
+function compileVerbEntry(capability, body, toolName, segments, doc, lineCounter, warnings, capabilities) {
+  if (!capabilities[capability]) {
     throw frameError(
       doc,
       lineCounter,
       segments,
-      `unknown capability "${capability}" (known: ${Object.keys(CAPABILITIES).join(", ")})`,
+      `unknown capability "${capability}" (known: ${Object.keys(capabilities).join(", ")})`,
     );
   }
   if (!isPlainObject(body)) {
@@ -62,7 +57,7 @@ function compileVerbEntry(capability, body, toolName, segments, doc, lineCounter
   }
   const keys = Object.keys(body);
   if (keys.length === 0) {
-    if (toolName === "backlog_capability_read") {
+    if (isDefaultEnvelopeTool(toolName)) {
       return { defaultEnvelope: true, verbs: new Map() };
     }
     throw frameError(
@@ -77,7 +72,7 @@ function compileVerbEntry(capability, body, toolName, segments, doc, lineCounter
   for (const verbKey of keys) {
     const verbBody = body[verbKey];
     if (verbKey === "*") {
-      const admitted = admittedVerbs(capability, toolName);
+      const admitted = admittedVerbs(capability, toolName, capabilities);
       if (admitted.length === 0) {
         throw frameError(
           doc,
@@ -87,25 +82,25 @@ function compileVerbEntry(capability, body, toolName, segments, doc, lineCounter
         );
       }
       for (const verb of admitted) {
-        const syntax = CAPABILITIES[capability].meta.verbs[verb].args ?? { type: "object", properties: {} };
+        const syntax = capabilities[capability].meta.verbs[verb].args ?? { type: "object", properties: {} };
         verbs.set(
           verb,
           parseConstraint(verbBody, [...segments, verbKey], syntax, doc, lineCounter, warnings),
         );
       }
-      if (toolName === "backlog_capability_read") defaultEnvelope = true;
+      if (isDefaultEnvelopeTool(toolName)) defaultEnvelope = true;
       continue;
     }
-    if (!CAPABILITIES[capability].meta.verbs?.[verbKey]) {
+    if (!capabilities[capability].meta.verbs?.[verbKey]) {
       throw frameError(
         doc,
         lineCounter,
         [...segments, verbKey],
-        `unknown verb "${verbKey}" for capability ${capability} (declared: ${verbNames(capability).join(", ") || "(none)"})`,
+        `unknown verb "${verbKey}" for capability ${capability} (declared: ${verbNames(capability, capabilities).join(", ") || "(none)"})`,
       );
     }
-    if (!isAdmittedVerb(capability, verbKey, toolName)) {
-      const actual = CAPABILITIES[capability].meta.verbs[verbKey].class;
+    if (!isAdmittedVerb(capability, verbKey, toolName, capabilities)) {
+      const actual = capabilities[capability].meta.verbs[verbKey].class;
       throw frameError(
         doc,
         lineCounter,
@@ -113,12 +108,12 @@ function compileVerbEntry(capability, body, toolName, segments, doc, lineCounter
         `verb "${verbKey}" is class ${actual} and is not admitted by ${toolName}`,
       );
     }
-    const syntax = CAPABILITIES[capability].meta.verbs[verbKey].args ?? { type: "object", properties: {} };
+    const syntax = capabilities[capability].meta.verbs[verbKey].args ?? { type: "object", properties: {} };
     verbs.set(
       verbKey,
       parseConstraint(verbBody, [...segments, verbKey], syntax, doc, lineCounter, warnings),
     );
-    if (toolName === "backlog_capability_read" && verbKey === "read") defaultEnvelope = true;
+    if (isDefaultEnvelopeTool(toolName) && verbKey === "read") defaultEnvelope = true;
   }
   return { defaultEnvelope, verbs };
 }
@@ -127,7 +122,7 @@ function compileUnrestrictedConstraint() {
   return { allow: null, deny: [], allowValues: new Map(), denyValues: new Map() };
 }
 
-function compileVerbToolBody(body, toolName, segments, doc, lineCounter, warnings, { wildcardAll = false } = {}) {
+function compileVerbToolBody(body, toolName, segments, doc, lineCounter, warnings, capabilities, { wildcardAll = false } = {}) {
   if (!isPlainObject(body)) {
     throw frameError(doc, lineCounter, segments, "tool body must be a map");
   }
@@ -135,13 +130,13 @@ function compileVerbToolBody(body, toolName, segments, doc, lineCounter, warning
   if (keys.length === 0) {
     if (wildcardAll) {
       const caps = new Map();
-      for (const capability of Object.keys(CAPABILITIES)) {
-        const admitted = admittedVerbs(capability, toolName);
+      for (const capability of Object.keys(capabilities)) {
+        const admitted = admittedVerbs(capability, toolName, capabilities);
         const verbs = new Map();
         for (const verb of admitted) verbs.set(verb, compileUnrestrictedConstraint());
-        if (toolName === "backlog_capability_read" || admitted.length) {
+        if (isDefaultEnvelopeTool(toolName) || admitted.length) {
           caps.set(capability, {
-            defaultEnvelope: toolName === "backlog_capability_read",
+            defaultEnvelope: isDefaultEnvelopeTool(toolName),
             verbs,
           });
         }
@@ -161,12 +156,12 @@ function compileVerbToolBody(body, toolName, segments, doc, lineCounter, warning
     }
     caps.set(
       capKey,
-      compileVerbEntry(capKey, entryBody, toolName, [...segments, capKey], doc, lineCounter, warnings),
+      compileVerbEntry(capKey, entryBody, toolName, [...segments, capKey], doc, lineCounter, warnings, capabilities),
     );
   }
   if (wildcardCaps !== null) {
     const expanded = new Map();
-    for (const capability of Object.keys(CAPABILITIES)) {
+    for (const capability of Object.keys(capabilities)) {
       try {
         const compiled = compileVerbEntry(
           capability,
@@ -176,6 +171,7 @@ function compileVerbToolBody(body, toolName, segments, doc, lineCounter, warning
           doc,
           lineCounter,
           [],
+          capabilities,
         );
         if (compiled.verbs.size > 0 || compiled.defaultEnvelope) expanded.set(capability, compiled);
       } catch {
@@ -205,7 +201,7 @@ function compileDirectBody(body, schema, segments, doc, lineCounter, warnings) {
   return parseConstraint(body, segments, schema, doc, lineCounter, warnings);
 }
 
-export function compileProfileTools(profileName, tools, doc, lineCounter, warnings) {
+export function compileProfileTools(profileName, tools, doc, lineCounter, warnings, capabilities = CAPABILITIES) {
   const profilePath = ["profiles", profileName, "tools"];
   const entries = [];
   for (const [pattern, body] of Object.entries(tools ?? {})) {
@@ -253,6 +249,7 @@ export function compileProfileTools(profileName, tools, doc, lineCounter, warnin
           doc,
           lineCounter,
           warnings,
+          capabilities,
           { wildcardAll: isWildcard && (!isPlainObject(body) || Object.keys(body).length === 0) },
         );
         if (caps.size === 0) continue;

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { CAPABILITIES } from "../capabilities/index.js";
 import { defaultProfilesPath, lastGoodPath } from "./common.js";
 import { compileProfilesText } from "./compile.js";
 
@@ -93,8 +94,8 @@ function logSummary(logger, snapshot) {
   );
 }
 
-function acceptText({ text, filePath, logger, clock, writeActive = true, refreshLastGood = true }) {
-  const { snapshot, warnings } = compileProfilesText(text, { filePath });
+function acceptText({ text, filePath, logger, clock, writeActive = true, refreshLastGood = true, capabilities = CAPABILITIES }) {
+  const { snapshot, warnings } = compileProfilesText(text, { filePath, capabilities });
   const now = clock();
   const newWarnings = warningLines(warnings, text);
   let finalText = text;
@@ -126,7 +127,7 @@ function acceptText({ text, filePath, logger, clock, writeActive = true, refresh
   return { snapshot, warnings, newWarnings, finalText: finalText, activeText: finalText };
 }
 
-function tryReadLastGood(filePath, logger, clock) {
+function tryReadLastGood(filePath, logger, clock, capabilities = CAPABILITIES) {
   const lgPath = lastGoodPath(filePath);
   if (!fs.existsSync(lgPath)) return null;
   let bytes;
@@ -144,6 +145,7 @@ function tryReadLastGood(filePath, logger, clock) {
       clock,
       writeActive: false,
       refreshLastGood: false,
+      capabilities,
     });
     return { bytes, snapshot: accepted.snapshot, acceptedText: accepted.finalText };
   } catch (err) {
@@ -157,7 +159,7 @@ function restoreLastGood(filePath, lastGoodBytes) {
 }
 
 /** CLI-facing loader: accepts the active file, falling back to last-good once. */
-export function loadProfilesForCli({ filePath = defaultProfilesPath(), logger = null, clock = () => new Date() } = {}) {
+export function loadProfilesForCli({ filePath = defaultProfilesPath(), logger = null, clock = () => new Date(), capabilities = CAPABILITIES } = {}) {
   let bytes;
   try {
     bytes = fs.readFileSync(filePath);
@@ -169,11 +171,11 @@ export function loadProfilesForCli({ filePath = defaultProfilesPath(), logger = 
   }
   const text = bytes.toString("utf8");
   try {
-    return acceptText({ text, filePath, logger, clock }).snapshot;
+    return acceptText({ text, filePath, logger, clock, capabilities }).snapshot;
   } catch (err) {
     const rejected = rejectActiveFile(filePath, text, err, clock(), logger);
     logger?.warn?.(`winch: rejected ${filePath}: ${err.message} (saved as ${rejected})`);
-    const lastGood = tryReadLastGood(filePath, logger, clock);
+    const lastGood = tryReadLastGood(filePath, logger, clock, capabilities);
     if (!lastGood) {
       throw new Error(`winch: refused profiles file ${filePath}: ${err.message} (rejected copy: ${rejected})`);
     }
@@ -184,13 +186,15 @@ export function loadProfilesForCli({ filePath = defaultProfilesPath(), logger = 
       filePath,
       logger,
       clock,
+      capabilities,
     }).snapshot;
   }
 }
 
 export class ProfilesManager {
-  constructor({ filePath = defaultProfilesPath(), logger = null, clock = () => new Date(), watchIntervalMs = 1000 } = {}) {
+  constructor({ filePath = defaultProfilesPath(), logger = null, clock = () => new Date(), watchIntervalMs = 1000, capabilities = CAPABILITIES } = {}) {
     this.filePath = filePath;
+    this.capabilities = capabilities;
     this.logger = logger;
     this.clock = clock;
     this.watchIntervalMs = watchIntervalMs;
@@ -234,6 +238,7 @@ export class ProfilesManager {
         filePath: this.filePath,
         logger: this.logger,
         clock: this.clock,
+        capabilities: this.capabilities,
       });
       this.current = accepted.snapshot;
       this.lastSeenHash = sha256(fs.readFileSync(this.filePath));
@@ -242,7 +247,7 @@ export class ProfilesManager {
     } catch (err) {
       const rejected = rejectActiveFile(this.filePath, text, err, this.clock(), this.logger);
       this.logger?.warn?.(`winch: rejected ${this.filePath}: ${err.message} (saved as ${rejected})`);
-      const lastGood = tryReadLastGood(this.filePath, this.logger, this.clock);
+      const lastGood = tryReadLastGood(this.filePath, this.logger, this.clock, this.capabilities);
       if (!lastGood) {
         throw new Error(`winch: refused profiles file ${this.filePath}: ${err.message} (rejected copy: ${rejected})`);
       }
@@ -253,6 +258,7 @@ export class ProfilesManager {
         filePath: this.filePath,
         logger: this.logger,
         clock: this.clock,
+        capabilities: this.capabilities,
       });
       this.current = accepted.snapshot;
       this.lastSeenHash = sha256(fs.readFileSync(this.filePath));
@@ -293,7 +299,7 @@ export class ProfilesManager {
       if (err?.code === "ENOENT") {
         if (this.current) {
           this.logger?.warn?.(`winch: profiles file ${this.filePath} disappeared; keeping current snapshot`);
-          const lastGood = tryReadLastGood(this.filePath, this.logger, this.clock);
+          const lastGood = tryReadLastGood(this.filePath, this.logger, this.clock, this.capabilities);
           if (lastGood) {
             try {
               restoreLastGood(this.filePath, lastGood.bytes);
@@ -320,6 +326,7 @@ export class ProfilesManager {
         filePath: this.filePath,
         logger: this.logger,
         clock: this.clock,
+        capabilities: this.capabilities,
       });
       this.current = accepted.snapshot;
       this.lastSeenHash = sha256(fs.readFileSync(this.filePath));
@@ -333,7 +340,7 @@ export class ProfilesManager {
       this.logger?.warn?.(
         `winch: rejected reload of ${this.filePath}: ${err.message}${rejected ? ` (saved as ${rejected})` : ""}; keeping current snapshot`,
       );
-      const lastGood = tryReadLastGood(this.filePath, this.logger, this.clock);
+      const lastGood = tryReadLastGood(this.filePath, this.logger, this.clock, this.capabilities);
       if (lastGood) {
         try {
           restoreLastGood(this.filePath, lastGood.bytes);

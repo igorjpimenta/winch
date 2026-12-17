@@ -203,6 +203,7 @@ export async function startMcpHttpServer({
     filePath: fixedProfilesPath,
     logger,
     watchIntervalMs,
+    capabilities: store.capability?.modules,
   });
   profiles.start();
 

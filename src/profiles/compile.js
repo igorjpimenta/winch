@@ -1,3 +1,4 @@
+import { CAPABILITIES } from "../capabilities/index.js";
 import {
   defaultProfilesPath,
   isPlainObject,
@@ -113,14 +114,14 @@ function resolveProfiles(rawProfiles, doc, lineCounter) {
  * Compile YAML text into a profile snapshot. Pure: no file writes.
  * Throws ProfileError with keyPath/line/column on invalid input.
  */
-export function compileProfilesText(text, { filePath = defaultProfilesPath() } = {}) {
+export function compileProfilesText(text, { filePath = defaultProfilesPath(), capabilities = CAPABILITIES } = {}) {
   const { doc, lineCounter, value } = parseYaml(text, filePath);
   validateRootShape(value, doc, lineCounter);
   const effective = resolveProfiles(value.profiles, doc, lineCounter);
   const warnings = [];
   const profiles = new Map();
   for (const [name, profile] of effective) {
-    const tools = compileProfileTools(name, profile.tools, doc, lineCounter, warnings);
+    const tools = compileProfileTools(name, profile.tools, doc, lineCounter, warnings, capabilities);
     profiles.set(name, {
       name,
       bypassOwnership: Boolean(profile.bypassOwnership),

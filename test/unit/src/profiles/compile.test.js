@@ -7,6 +7,7 @@ import {
   compileProfilesText,
   parseProfiles,
 } from "../../../../src/profiles/compile.js";
+import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 
 function compile(text, options) {
   return compileProfilesText(text, options);
@@ -152,4 +153,38 @@ test("extends refuses unknown, self and cyclic parents", () => {
   assert.throws(() => compile("profiles:\n  p:\n    extends: nope\n"), /extends unknown profile/);
   assert.throws(() => compile("profiles:\n  p:\n    extends: p\n"), /cannot extend itself/);
   assert.throws(() => compile("profiles:\n  a:\n    extends: b\n  b:\n    extends: a\n"), /extends cycle/);
+});
+
+test("compileProfilesText accepts capability extensions supplied at runtime", () => {
+  const yaml = `profiles:
+  operator:
+    tools:
+      backlog_capability_prepare:
+        repo:
+          github_sync:
+            allow: [storyId]
+`;
+  assert.throws(() => compile(yaml), /unknown verb "github_sync"/);
+  const repo = CAPABILITIES.repo;
+  const capabilities = {
+    ...CAPABILITIES,
+    repo: {
+      ...repo,
+      meta: {
+        ...repo.meta,
+        verbs: {
+          ...repo.meta.verbs,
+          github_sync: {
+            class: "prepare",
+            network: true,
+            args: { type: "object", properties: { storyId: { type: "string" } } },
+          },
+        },
+      },
+    },
+  };
+  const { snapshot } = compile(yaml, { capabilities });
+  const verb = snapshot.profiles.get("operator").tools
+    .get("backlog_capability_prepare").capabilities.get("repo").verbs.get("github_sync");
+  assert.deepEqual(verb.allow, ["storyId"]);
 });

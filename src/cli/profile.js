@@ -33,20 +33,24 @@ export async function runProfile({ rest, openStore }) {
     }
     const profile = String(profiles[0]).trim();
     const logger = makeLogger();
-    let snapshot;
-    try {
-      snapshot = loadProfilesForCli({ filePath: defaultProfilesPath(), logger });
-    } catch (e) {
-      fail(String(e?.message ?? e), 1);
-    }
-    if (!snapshot.profiles.has(profile)) {
-      fail(
-        `winch: unknown profile: ${profile} (known: ${snapshot.profileNames.join(", ") || "(none)"})`,
-        1,
-      );
-    }
     const store = openStore();
     try {
+      let snapshot;
+      try {
+        snapshot = loadProfilesForCli({
+          filePath: defaultProfilesPath(),
+          logger,
+          capabilities: store.capability?.modules,
+        });
+      } catch (e) {
+        fail(String(e?.message ?? e), 1);
+      }
+      if (!snapshot.profiles.has(profile)) {
+        fail(
+          `winch: unknown profile: ${profile} (known: ${snapshot.profileNames.join(", ") || "(none)"})`,
+          1,
+        );
+      }
       const created = store.mcpToken.add({ name: values.name ?? "", profile });
       console.log(JSON.stringify(created, null, 2));
     } catch (e) {

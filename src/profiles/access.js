@@ -6,7 +6,7 @@
 // single-profile policy gate.
 
 import { isDeepStrictEqual } from "node:util";
-import { TOOL_DEFS } from "../tools/definitions.js";
+import { CAPABILITY_TOOL_META, TOOL_DEFS } from "../tools/definitions.js";
 
 const DEFS_BY_NAME = new Map(TOOL_DEFS.map((def) => [def.name, def]));
 
@@ -133,15 +133,12 @@ export function checkConstraint(constraint, rawArgs) {
   return { ok: true };
 }
 
-const VERB_DISPATCH = new Set([
-  "backlog_capability_read",
-  "backlog_capability_bind",
-  "backlog_capability_prepare",
-  "backlog_capability_admin",
-]);
+const VERB_DISPATCH = new Set(Object.keys(CAPABILITY_TOOL_META));
 
 function capabilityFromArgs(toolName, args) {
-  const raw = toolName === "backlog_capability_read" ? args?.name : args?.capability;
+  const meta = CAPABILITY_TOOL_META[toolName];
+  if (!meta) return "";
+  const raw = args?.[meta.capabilityArg];
   return typeof raw === "string" ? raw.trim() : "";
 }
 
@@ -170,7 +167,7 @@ export function checkCapabilityAccess(access, toolName, capability, verb, verbAr
   }
   const verbName = typeof verb === "string" ? verb.trim() : "";
   if (!verbName) {
-    if (toolName === "backlog_capability_read" && capGrant.defaultEnvelope) return { ok: true };
+    if (CAPABILITY_TOOL_META[toolName]?.class === "read" && capGrant.defaultEnvelope) return { ok: true };
     return denied(
       "verb_not_granted",
       `${capability}: default read envelope is not granted`,
