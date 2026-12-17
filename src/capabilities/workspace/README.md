@@ -13,7 +13,7 @@ named after its id, and kept until the item closes.
 | settings | `root`, `retentionMs` |
 | satisfied by | the row itself; there is no verb to run |
 | network | none |
-| shared contract | [capabilities](../../../docs/capabilities/README.md) |
+| shared contract | [capabilities](../README.md) |
 
 ## Lifecycle
 
@@ -55,7 +55,7 @@ new root without a restart; a `path` already written is never relocated.
 
 One table for every way to reach the capability, so "can an agent do this?" is
 answered without reading two sections. Declaration and enforcement are the
-shared MCP contract ([capabilities](../../../docs/capabilities/README.md#declaring-a-need));
+shared MCP contract ([capabilities](../README.md#declaring-a-need));
 the rows below are what is specific to `workspace`.
 
 | surface | call | does | access | network |

@@ -329,7 +329,7 @@ data. A task gets `["workspace"]` while the capability is on, and a draining
 task keeps it until close; the delivery provisions the layer before the wake
 leaves. An empty list means nothing applies to this item: a planner wake on a
 kind the capability does not cover, or a task with no layer because the
-capability is off. To read one, see [capabilities](capabilities/README.md).
+capability is off. To read one, see [capabilities](../src/capabilities/README.md).
 
 The receiver should verify the bearer, keep the request bounded, and return 2xx
 once the wake is queued locally. The receiver is the attempt's owner and is the

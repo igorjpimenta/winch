@@ -2,7 +2,7 @@
 
 A capability is one toggle in the `capabilities` table plus the per-item data it
 owns in its own table. The shared contract — registry, layer lifecycle,
-declaration, reads — lives in [`docs/capabilities/README.md`](../../docs/capabilities/README.md).
+declaration, reads — lives in [`README.md`](README.md).
 This file is the build procedure and the invariants behind it.
 
 ## Layout
@@ -135,7 +135,7 @@ resurrect a capability that is disabled, and a read must never provision.
 4. The creation hooks above, wherever the layer must exist before announcement.
 5. Declarations need no new code: `validateDeclarations` and the assign gate
    read `meta.kinds` and `meta.layer`.
-6. A row in the "Available capabilities" table of `docs/capabilities/README.md`.
+6. A row in the "Available capabilities" table of `src/capabilities/README.md`.
 7. A README in the nine sections, linking the shared contract instead of
    restating it.
 8. Tests: the layer's own behaviour, the toggle, the close sweep, and the read
@@ -146,7 +146,7 @@ resurrect a capability that is disabled, and a read must never provision.
 
 `README.md` answers, in this order: promise · At a glance · Lifecycle ·
 Settings · Surfaces · Reading it · Failures · Boundaries · In the code.
-`docs/capabilities/README.md#the-capability-page` states what each slot holds. Keep a
+`README.md#the-capability-page` states what each slot holds. Keep a
 mapping in a table and a sequence or state machine in Mermaid; prose introduces,
 it does not carry the facts.
 

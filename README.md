@@ -352,7 +352,7 @@ by winch, at a path derived from the item id. Rows live in `workspaces`
 receiver reads the path with `backlog_capability_read` or
 `GET /capabilities/workspace`. Switching the capability off drains live layers
 without deleting them, and the next dispatch sweep drops a closed task's row and
-directory. [Capabilities](docs/capabilities/README.md).
+directory. [Capabilities](src/capabilities/README.md).
 
 ## Documentation
 
@@ -361,7 +361,7 @@ directory. [Capabilities](docs/capabilities/README.md).
 | Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
-| Capability registry, layers, capability read | [Capabilities](docs/capabilities/README.md) |
+| Capability registry, layers, capability read | [Capabilities](src/capabilities/README.md) |
 | Plugin classes, manifest, migrations, extensions and doctor | [Plugins](plugins/README.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
