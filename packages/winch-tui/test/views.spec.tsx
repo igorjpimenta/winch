@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { renderApp } from "./helpers.tsx";
+import { renderApp } from "./_helpers.tsx";
 
 test("backlog: terminal toggle, folds, epic picker and selection detail", async () => {
   const app = await renderApp();

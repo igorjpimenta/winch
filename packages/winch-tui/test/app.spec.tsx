@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { renderApp, createFakeServer, clone } from "./helpers.tsx";
+import { renderApp, createFakeServer, clone } from "./_helpers.tsx";
 
 test("landing chooses HITL once when hitlTotal > 0, shows numbered tabs, badges and sub-tabs", async () => {
   const app = await renderApp();

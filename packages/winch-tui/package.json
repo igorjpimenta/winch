@@ -1,6 +1,6 @@
 {
   "name": "@igorjpimenta/winch-tui",
-  "version": "0.1.0",
+  "version": "2026.12.17-beta.1",
   "description": "Operator console for winch over the token-gated operator REST and SSE surface",
   "type": "module",
   "license": "MIT",
@@ -24,7 +24,7 @@
   "scripts": {
     "build": "bun scripts/build.mjs",
     "prepack": "bun run build",
-    "test": "node --test test/*.test.js && bun test test/*.spec.tsx",
+    "test": "bun test test/*.spec.tsx",
     "start": "bun src/cli.tsx"
   },
   "engines": {

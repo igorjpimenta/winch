@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { renderApp, createFakeServer, clone } from "./helpers.tsx";
+import { renderApp, createFakeServer, clone } from "./_helpers.tsx";
 
 test("HITL resolve: form submits note, advances selection after removal, toasts and refetches", async () => {
   const server = createFakeServer({
