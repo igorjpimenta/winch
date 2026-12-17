@@ -13,7 +13,7 @@ The default entrypoint runs the shared MCP HTTP daemon on
 `WINCH_BEARER` is mandatory on every MCP request. Terminate TLS in front. Back
 up the volume like any stateful file.
 
-### Capability profiles and tokens
+### Profiles and tokens
 
 Profiles live at `~/.winch/profiles.yaml`; in the image the `winch` user's
 home is `/home/winch`, so the container reads

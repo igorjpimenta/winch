@@ -1,4 +1,4 @@
-# Winch capability profiles — starter example.
+# Winch MCP profiles — starter example.
 #
 # Copy this file to ~/.winch/profiles.yaml and edit it. A profile grants the
 # tools, capabilities, verbs and arguments one token may use; a token resolves

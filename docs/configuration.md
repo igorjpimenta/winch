@@ -22,7 +22,7 @@ overrides starts with dispatch enabled.
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
 | MCP HTTP auth | `WINCH_BEARER` | required to serve HTTP; the sole authentication gate. Profile scope uses hashed `winch mcp token` credentials in `X-Winch-Profile-Token` |
-| Capability profiles | `~/.winch/profiles.yaml` | absent file = unrestricted with a warning; loaded profiles scope each request, see [profiles](../src/profiles/README.md) |
+| MCP profiles | `~/.winch/profiles.yaml` | absent file = unrestricted with a warning; loaded profiles scope each request, see [profiles](../src/profiles/README.md) |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |

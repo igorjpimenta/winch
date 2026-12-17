@@ -408,7 +408,7 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
 - The container listens on `WINCH_MCP_HTTP_PORT` (default 38292); `GET /health`
   is unauthenticated (load-balancer / `HEALTHCHECK` probe); everything else
   needs `Authorization: Bearer <WINCH_BEARER>`. `WINCH_BEARER` is mandatory on
-  every request. User-shipped capability profiles live at
+  every request. User-shipped MCP profiles live at
   `~/.winch/profiles.yaml` (no profile file = unrestricted with a warning).
   When profiles load, each request also needs an `X-Winch-Profile-Token` minted
   with `winch mcp token add --profile <name>`; tokens are stored hashed in
