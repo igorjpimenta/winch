@@ -61,7 +61,7 @@ clones it again instead of trusting the row.
 ### What a checkout does
 
 ```mermaid
-flowchart TD
+flowchart LR
   A["capability repo checkout"] --> B{"clone exists?"}
   B -->|no| C["git clone --bare"]
   B -->|yes| D["git fetch --prune"]

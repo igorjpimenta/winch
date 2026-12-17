@@ -43,7 +43,7 @@ and `doctor` can repair it; GitHub verbs refuse and the `github` read reports
 the disabled state.
 
 ```mermaid
-flowchart TD
+flowchart LR
   A["Manifest lists plugin at exact pin"] --> B{"Manifest, pin, core version and migrations valid?"}
   B -->|no| X["Startup refused before the store opens"]
   B -->|yes| C["Plugin loaded: repo verbs, github read, CLI and task registered"]
@@ -108,7 +108,7 @@ plugin is then disabled with reason `unauthenticated` until a new login.
 Other hosts are refused.
 
 ```mermaid
-flowchart TD
+flowchart LR
   A["winch plugins github login [--no-open]"] --> B{"Token key valid?"}
   B -->|no| X["Exit 1: plugin disabled: token_key_missing or token_key_invalid"]
   B -->|yes| C["POST /login/device/code<br/>client_id + scope repo read:user"]
@@ -169,7 +169,7 @@ When the plugin is disabled, core `repo` bind/checkout still work and the
 GitHub extension is gated on credential state:
 
 ```mermaid
-flowchart TD
+flowchart LR
   A["GitHub verb or read request"] --> B{"Credential state"}
   B -->|disabled| C["Verb refuses plugin disabled: reason<br/>Read reports disabled: true, reason"]
   B -->|connected| D{"Item owned by caller and args valid?"}
@@ -219,7 +219,7 @@ it updates rows and never parses PR bodies for markers. No tag, epic release,
 `Release:` marker or `release.shipped` event exists in v1.
 
 ```mermaid
-flowchart TD
+flowchart LR
   A["Long-lived server listens: stdio, HTTP or webhook serve"] --> B["github.sync task starts"]
   B --> C{"WINCH_GITHUB_POLL_MS = 0?"}
   C -->|yes| Z["No poll loop"]

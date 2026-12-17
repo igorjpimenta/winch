@@ -91,7 +91,7 @@ host-specific: OpenClaw fires on `reply_payload_sending` (one consumed
 `usageState` per run), OpenCode on a final `message.updated`.
 
 ```mermaid
-flowchart TD
+flowchart LR
   subgraph starts[how a session starts]
     S1[dispatched task wake]
     S2[planner wake<br/>story · append · review]
