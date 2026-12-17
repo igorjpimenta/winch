@@ -317,9 +317,11 @@ in `hitlArtifactKinds` (`WINCH_HITL_ARTIFACT_KINDS`, default
 3. adds `parent → child` on the dependency DAG and parks the parent in a
    deps wait — claim and `backlog_done` refuse until the child resolves.
 
-The PR body carries `Backlog:` / `Backlog-Task:` markers; the claim handoff's
-`receiverPrompt` states the protocol (attach while `in_progress`, never
-self-complete while a child is open). Resolution is human-only: merge the PR
+The PR body is ordinary user prose (what changed, why, how it was verified) and
+carries no backlog item ids; the PR-to-task link lives in winch's database and
+the GitHub plugin records it when opening or syncing the PR. The claim
+handoff's `receiverPrompt` states the protocol (attach while `in_progress`,
+never self-complete while a child is open). Resolution is human-only: merge the PR
 and the GitHub plugin's sync/poll closes the child and frees the parent, or
 run `winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
 queue; `winch next` excludes it.

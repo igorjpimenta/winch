@@ -95,9 +95,10 @@ This plugin adds no HITL logic — the server owns it. What an OpenClaw session
 needs to know:
 
 - **Agents** get the PR protocol from the claim handoff's `receiverPrompt`:
-  put `Backlog:` / `Backlog-Task:` in the PR body, attach with
-  `backlog_update({ addArtifact: "<pr-url>", addArtifactKind: "pr" })` while
-  `in_progress`, and never `backlog_done` while a review child is open.
+  write a real PR description without backlog item ids or markers, attach with
+  `backlog_update({ addArtifact: "<pr-url>", addArtifactKind: "pr" })` (or the
+  GitHub plugin's `pr_open` verb) while `in_progress`, and never `backlog_done`
+  while a review child is open.
 - **Operators** list the human queue with `winch hitl` (not `winch next`,
   which excludes `human`). Resolve a non-PR child with
   `winch resolve <taskId> --note "…"`. For PR children, merge on GitHub —
