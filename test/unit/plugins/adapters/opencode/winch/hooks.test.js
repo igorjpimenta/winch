@@ -247,3 +247,17 @@ test("event reporting skips a message when no agent resolves and logs fetch fail
   assert.equal(logs.length, 1);
   assert.match(logs[0], /usage report failed: offline/);
 });
+
+test("legacy tool hook fails closed when winch identity stamping throws", async () => {
+  const warnings = [];
+  const hooks = createWinchHooks({ logger: { warn: (line) => warnings.push(line) } });
+  await assert.rejects(
+    () => hooks["tool.execute.before"](
+      { tool: "winch__backlog_claim", sessionID: "ses_1" },
+      Object.freeze({ args: {} }),
+    ),
+    /identity guard failed; winch tool call refused/,
+  );
+  assert.ok(warnings.some((line) => /identity guard failed/.test(line)));
+  await hooks["tool.execute.before"]({ tool: "read", sessionID: "ses_1" }, Object.freeze({ args: {} }));
+});

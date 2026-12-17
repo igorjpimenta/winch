@@ -190,7 +190,8 @@ input JSON — one-shot, never a standing allow or answer.
 
 The Claude plugin's bundled `permission_prompt` MCP tool implements this path
 for wake children (`--permission-mode auto --permission-prompts host
---permission-prompt-tool mcp__winch__permission_prompt`); its sidecar runs
+--permission-prompt-tool mcp__winch__permission_prompt`) on both the stdio and
+Streamable HTTP MCP transports; its sidecar runs
 `winch hitl sweep` on an interval. The dispatch server also runs the
 waiter-lost sweep on every dispatch sweep. OpenClaw wake records are swept at
 plugin startup and periodically (`wakeSweepMs`); Claude and OpenCode wake

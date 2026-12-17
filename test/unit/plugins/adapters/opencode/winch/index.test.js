@@ -497,3 +497,23 @@ test("a non-2xx settle is logged", { timeout: 30_000 }, async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("current host tool hook fails closed when winch identity stamping throws", async () => {
+  const mod = await import("../../../../../../plugins/adapters/opencode/winch/index.js");
+  let stampInput = null;
+  const ctx = {
+    options: { dispatchEnabled: false },
+    session: { hook: async () => {} },
+    tool: { hook: async (_name, cb) => { stampInput = cb; } },
+  };
+  const dispose = await mod.default.setup(ctx);
+  try {
+    await assert.rejects(
+      () => stampInput(Object.freeze({ tool: "winch__backlog_claim", sessionID: "ses_1", input: {} })),
+      /identity guard failed; winch tool call refused/,
+    );
+    await stampInput(Object.freeze({ tool: "read", sessionID: "ses_1", input: {} }));
+  } finally {
+    dispose?.();
+  }
+});

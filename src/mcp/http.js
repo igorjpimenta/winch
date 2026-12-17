@@ -19,7 +19,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import * as z from "zod/v4-mini";
 import { createToolHandlers } from "../tools/index.js";
-import { resolveIdentity, identitySessionKey, assertDeclaration } from "../identity/index.js";
+import { createPermissionPromptHandler, PERMISSION_PROMPT_DEF } from "../tools/permission-prompt.js";
+import { resolveIdentity, resolveWakeIdentity, identitySessionKey, assertDeclaration } from "../identity/index.js";
 import { VERSION } from "../version.js";
 import { toolErrorResult } from "./stdio.js";
 import { toMcpResult } from "../tools/shared.js";
@@ -119,6 +120,7 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
     const sid = req.headers["mcp-session-id"];
     if (typeof sid === "string" && sessions.has(sid)) return sessions.get(sid);
     const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
+    const permissionPrompt = createPermissionPromptHandler({ store, logger });
     const server = new McpServer({ name: "winch", version: VERSION });
     for (const def of TOOL_DEFS) {
       server.registerTool(
@@ -136,6 +138,36 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
         }
       );
     }
+    server.registerTool(
+      PERMISSION_PROMPT_DEF.name,
+      {
+        description: PERMISSION_PROMPT_DEF.description,
+        inputSchema: z.object({
+          tool_name: z.optional(z.string()),
+          input: z.optional(z.unknown()),
+          tool_use_id: z.optional(z.string()),
+          winch_agent: z.optional(z.string()),
+          winch_session: z.optional(z.string()),
+          winch_consumer: z.optional(z.string()),
+          winch_instance: z.optional(z.string()),
+        }),
+      },
+      async (args, extra) => {
+        try {
+          let identity;
+          try {
+            identity = resolveIdentity({ meta: extra?._meta, args, base, env: process.env });
+          } catch (err) {
+            identity = resolveWakeIdentity({ store, base, env: process.env });
+            if (!identity) throw err;
+          }
+          logger?.info?.(`winch: permission_prompt from ${identitySessionKey(identity)}`);
+          return await permissionPrompt.handle(args, identity, extra?._meta);
+        } catch (err) {
+          return toolErrorResult(err);
+        }
+      }
+    );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id) => sessions.set(id, { server, transport }),

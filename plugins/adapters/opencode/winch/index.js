@@ -1,5 +1,5 @@
 import { createWinchHooks } from "./hooks.js";
-import { stampWinchEvent } from "./identity.js";
+import { isWinchTool, stampWinchEvent } from "./identity.js";
 import { startDispatch, DEFAULT_DISPATCH_URL } from "./dispatch.js";
 import { armsUsage, infoFromStepEnded, isFinalAssistant, remember, reportAssistantUsage } from "./usage.js";
 import { buildWakeArgs, buildWakeEnv, isInvalidSessionSignal, rebindWakeAlias } from "./resume.js";
@@ -237,12 +237,18 @@ export default {
       ensureDispatch();
     });
     await ctx.tool.hook("execute.before", async (event) => {
-      const agent = agents.get(event.sessionID) ?? process.env.WINCH_AGENT ?? null;
-      const pending = rebind({ sessionID: event.sessionID, agent });
-      if (pending) await pending;
-      // Unconditional: unknown agent blanks the slot, the server refuses
-      // rather than trusting whatever the model wrote there.
-      if (stampWinchEvent(event, agent, consumerId, executorId) && armsUsage(event.tool, event.input)) remember(engaged, event.sessionID);
+      const toolName = event?.tool;
+      try {
+        const agent = agents.get(event.sessionID) ?? process.env.WINCH_AGENT ?? null;
+        const pending = rebind({ sessionID: event.sessionID, agent });
+        if (pending) await pending;
+        // Unconditional: unknown agent blanks the slot, the server refuses
+        // rather than trusting whatever the model wrote there.
+        if (stampWinchEvent(event, agent, consumerId, executorId) && armsUsage(event.tool, event.input)) remember(engaged, event.sessionID);
+      } catch (err) {
+        console.warn(`winch: identity guard failed: ${err?.message ?? err}`);
+        if (isWinchTool(toolName)) throw new Error("winch: identity guard failed; winch tool call refused");
+      }
     });
     const hitl = await attachOpenCodeHitl({
       ctx,
