@@ -31,7 +31,7 @@ and the same local-only Host/Origin guard (v1 TUI is local-only).
 `WINCH_OPERATOR_AUDIT_LOG` overrides the audit JSONL path; otherwise
 `operator-audit.jsonl` is written beside the resolved store DB. Operator
 identity headers, route limits, action contracts and the TUI runtime are
-documented in [Operator TUI](operator-tui.md).
+documented in [Operator TUI](../packages/winch-tui/README.md).
 | Scan limits | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
