@@ -45,7 +45,7 @@ import {
   visibleRows,
 } from "./state/viewModel.ts";
 import { mergeEventRows, resumeEvents, feedSinceForWindow } from "./state/eventsFeed.ts";
-import { startupErrorView, describeStartupError, minSnapshotCursor } from "./core/startup.ts";
+import { startupErrorView, describeStartupError, minSnapshotCursor } from "./state/startup.ts";
 import {
   actionBusyKey,
   actionRefreshScopes,
@@ -78,9 +78,9 @@ import {
   flattenPaletteGroups,
   describeSnapshot,
 } from "./state/palette.ts";
-import { keymap, normalizeKey } from "./core/keymap.ts";
+import { keymap, normalizeKey } from "./state/keymap.ts";
 import { createToastQueue } from "./state/toasts.ts";
-import { theme } from "./core/theme.ts";
+import { theme } from "./ui/theme.ts";
 import { Header } from "./ui/molecules/Header.tsx";
 import { TopTabs } from "./ui/molecules/TopTabs.tsx";
 import { Footer } from "./ui/molecules/Footer.tsx";
@@ -95,7 +95,7 @@ import { ToastHost } from "./ui/organisms/ToastHost.tsx";
 import { DialogHelp } from "./ui/molecules/DialogHelp.tsx";
 import { DialogPrompt } from "./ui/molecules/DialogPrompt.tsx";
 import { EventDetailDialog, eventDetailLinks } from "./ui/organisms/EventDetailDialog.tsx";
-import { nextFieldIndex } from "./core/form.ts";
+import { nextFieldIndex } from "./state/form.ts";
 
 const SCOPES = ["queues", "backlog", "dispatch", "activity", "events"];
 const VIEW_SCOPE = { queues: "queues", backlog: "backlog", dispatch: "dispatch", activity: "activity", events: "events" };

@@ -1,5 +1,5 @@
 import { For } from "solid-js";
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 
 export function KbdLine(props: { label: string; items: Array<{ key: string; label: string; disabled?: boolean; reason?: string | null }> }) {
   return (

@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import { TextAttributes } from "@opentui/core";
-import { theme } from "../../core/theme.ts";
-import { glyphs } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
+import { glyphs } from "../theme.ts";
 
 export function SubTabs(props: {
   tabs: Array<{ id: string; label: string; count?: number }>;

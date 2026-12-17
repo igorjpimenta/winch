@@ -3,8 +3,8 @@ import { TextAttributes } from "@opentui/core";
 import { EmptyState } from "../atoms/EmptyState.tsx";
 import { SelectRow } from "../atoms/SelectRow.tsx";
 import { Spinner } from "../atoms/Spinner.tsx";
-import { formatClock, statusColor, truncate } from "../../core/format.ts";
-import { theme } from "../../core/theme.ts";
+import { formatClock, statusColor, truncate } from "../format.ts";
+import { theme } from "../theme.ts";
 import { currentTabKey, tabStateFor } from "../../state/navigation.ts";
 
 export function EventsView(props: any) {

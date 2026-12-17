@@ -1,6 +1,6 @@
 import { render } from "@opentui/solid";
 import { parseArgs, usageText } from "./core/args.ts";
-import { createSessionId } from "./core/session.ts";
+import { createSessionId } from "./services/session.ts";
 import { App } from "./app.tsx";
 import { VERSION } from "./version.ts";
 

@@ -1,7 +1,7 @@
 import { For } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import { VIEWS } from "../../state/navigation.ts";
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 
 export function TopTabs(props: {
   currentView: string;

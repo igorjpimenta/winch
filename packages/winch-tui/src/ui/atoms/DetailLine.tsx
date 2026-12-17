@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 
 export function DetailLine(props: { label?: string; children?: any; color?: string; bold?: boolean }) {
   return (

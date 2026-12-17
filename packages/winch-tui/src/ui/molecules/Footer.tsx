@@ -1,5 +1,5 @@
 import { For } from "solid-js";
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 
 export function Footer(props: { hints: Array<{ key: string; label: string; disabled?: boolean }>; right?: string }) {
   return (

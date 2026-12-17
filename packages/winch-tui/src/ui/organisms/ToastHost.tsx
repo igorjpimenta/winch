@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { theme } from "../../core/theme.ts";
+import { theme } from "../theme.ts";
 import type { ToastItem } from "../../state/toasts.ts";
 
 function toastColor(kind: string) {

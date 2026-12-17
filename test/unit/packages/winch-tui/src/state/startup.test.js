@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { minSnapshotCursor, missingTokenError, describeStartupError, startupErrorView } from "../../../../../../packages/winch-tui/src/core/startup.ts";
+import { minSnapshotCursor, missingTokenError, describeStartupError, startupErrorView } from "../../../../../../packages/winch-tui/src/state/startup.ts";
 
 test("minSnapshotCursor picks minimum present cursor and ignores missing", () => {
   assert.equal(minSnapshotCursor(null), 0);
