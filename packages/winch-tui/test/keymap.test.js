@@ -23,25 +23,20 @@ test("normalizeKey canonicalizes arrows, modifiers, enter/esc aliases and capita
 });
 
 test("layered keymap isolates typing from shortcuts and routes modal controls", () => {
-  // Root layer view keys
   assert.equal(keymap.resolve("1", { layers: ["root"] }).id, "view.queues");
   assert.equal(keymap.resolve("j", { layers: ["root"] }).id, "list.move");
   assert.equal(keymap.resolve("q", { layers: ["root"] }).id, "app.quit");
-  // Input + modal: printable keys go to input, never shortcuts
   assert.equal(keymap.resolve("q", { layers: ["input", "modal"] }), null);
   assert.equal(keymap.resolve("1", { layers: ["input", "modal"] }), null);
   assert.equal(keymap.resolve("ctrl+p", { layers: ["input", "modal"] }), null);
-  // Modal controls still resolve while input active
   assert.equal(keymap.resolve("escape", { layers: ["input", "modal"] }).id, "modal.escape");
   assert.equal(keymap.resolve("ctrl+c", { layers: ["input", "modal"] }).id, "modal.cancel");
   assert.equal(keymap.resolve("tab", { layers: ["input", "modal"] }).id, "modal.tab");
   assert.equal(keymap.resolve("enter", { layers: ["input", "modal"] }).id, "modal.submit");
   assert.equal(keymap.resolve("up", { layers: ["input", "modal"] }).id, "modal.up");
-  // Modal layer blocks root shortcuts
   assert.equal(keymap.resolve("q", { layers: ["modal"] }), null);
   assert.equal(keymap.resolve("1", { layers: ["modal"] }), null);
   assert.equal(keymap.resolve("escape", { layers: ["modal"] }).id, "modal.escape");
-  // Detail layer owns esc/scroll, root remains reachable when not claimed
   assert.equal(keymap.resolve("escape", { layers: ["detail", "root"] }).id, "detail.back");
   assert.equal(keymap.resolve("j", { layers: ["detail", "root"] }).id, "detail.move");
   assert.equal(keymap.resolve("ctrl+p", { layers: ["detail", "root"] }).id, "app.palette");

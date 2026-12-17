@@ -30,7 +30,8 @@ overrides starts with dispatch enabled.
 | Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
 
 `serve --mcp http` requires `WINCH_BEARER`; `/operator/*` shares that bearer
-and the same local-only Host/Origin guard (v1 TUI is local-only).
+and the same local-only Host/Origin guard. The TUI connects only to this HTTP
+daemon; a stdio-only daemon exposes no `/operator/*` routes.
 `WINCH_OPERATOR_AUDIT_LOG` overrides the audit JSONL path; otherwise
 `operator-audit.jsonl` is written beside the resolved store DB. Operator
 identity headers, route limits and action contracts are documented in

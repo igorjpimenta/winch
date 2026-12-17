@@ -7,7 +7,6 @@ test("events: live item ingestion, pause buffers, resume applies, unseen badge c
     await app.key("5");
     await app.wait("task.ready");
     expect(app.frame()).toContain("following");
-    // Pause, then item arrives and is buffered, not shown in feed.
     await app.key("p");
     await app.wait("paused · 0 buffered");
     app.server.pushItem({
@@ -17,12 +16,10 @@ test("events: live item ingestion, pause buffers, resume applies, unseen badge c
     });
     await app.wait("paused · 1 buffered");
     expect(app.frame()).not.toContain("task.done");
-    // Resume applies the buffer in order and toasts.
     await app.key("p");
     await app.wait("resumed event ingestion (1 buffered applied)");
     await app.wait("task.done");
     expect(app.frame()).toContain("finished");
-    // Leaving Events then receiving an event marks Events tab unseen.
     await app.key("1");
     await app.wait("HITL TASK T-20");
     app.server.pushItem({
@@ -45,7 +42,7 @@ test("events detail opens links, Enter jumps into Backlog item, history restores
   try {
     await app.key("5");
     await app.wait("task.ready");
-    // Latest event 101 is selected; choose older 100 via k? selection starts last: 101 (T-11).
+    // Events starts on the latest row; k moves to older rows.
     await app.key("k");
     await app.sleep(20);
     await app.enter();
@@ -54,11 +51,9 @@ test("events detail opens links, Enter jumps into Backlog item, history restores
     expect(app.frame()).toContain("ENVELOPE");
     await app.enter();
     await app.wait("Task description for jump");
-    // Alt+Left goes back to Events snapshot
     await app.key("left", { meta: true });
     await app.wait("task.ready");
     expect(app.frame()).toContain("p pause");
-    // Alt+Right returns to the jumped Backlog item detail
     await app.key("right", { meta: true });
     await app.wait("Task description for jump");
   } finally {
@@ -74,7 +69,7 @@ test("events filters support kind prefix and field filters via / modal", async (
     await app.key("/");
     await app.wait("Filter Events");
     await app.text("task.done");
-    // kindFilter is the first field; Enter applies it
+    // Filter form focuses kindFilter first; Enter submits.
     await app.enter();
     await app.wait("kind:task.done");
     await app.wait("No events match the filters");

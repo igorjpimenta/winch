@@ -130,7 +130,7 @@ test("operator routes share WINCH_BEARER; /health and /mcp unaffected when it is
   assert.equal(mcp.status, 200);
 });
 
-test("shared WINCH_BEARER opens both /mcp and /operator; wrong and legacy tokens are rejected", async () => {
+test("shared WINCH_BEARER opens both /mcp and /operator; wrong bearer is rejected", async () => {
   await start();
   const mcp = await request(base, "/mcp", {
     method: "POST",
@@ -144,15 +144,15 @@ test("shared WINCH_BEARER opens both /mcp and /operator; wrong and legacy tokens
   assert.equal(mcp.status, 200);
   const oper = await request(base, "/operator/queues", { headers: opHeaders("operator", "ses_x") });
   assert.equal(oper.status, 200);
-  const legacy = await request(base, "/operator/queues", {
-    headers: opHeaders("operator", "ses_x", "operator-secret"),
+  const wrongOperator = await request(base, "/operator/queues", {
+    headers: opHeaders("operator", "ses_x", "not-the-bearer"),
   });
-  assert.equal(legacy.status, 401);
-  assert.equal(legacy.json.error.code, "unauthorized");
+  assert.equal(wrongOperator.status, 401);
+  assert.equal(wrongOperator.json.error.code, "unauthorized");
   const wrongMcp = await request(base, "/mcp", {
     method: "POST",
     headers: {
-      authorization: "Bearer operator-secret",
+      authorization: "Bearer not-the-bearer",
       "x-winch-harness": "test",
       accept: "application/json, text/event-stream",
     },

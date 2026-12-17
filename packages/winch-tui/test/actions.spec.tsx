@@ -30,7 +30,7 @@ test("HITL resolve: form submits note, advances selection after removal, toasts 
     expect(app.frame()).toContain("HITL TASK T-20");
     await app.key("r");
     await app.wait("parked parents:");
-    // opening key must not leak into the note input
+    // Opening key must not leak into the prefilled note.
     expect(app.frame()).not.toContain("resolved by operatoror");
     await app.text("checked ok");
     await app.enter();
@@ -76,7 +76,7 @@ test("assign: validates non-human harness, submits tags, surfaces no_route warni
     await app.wait("Ready first");
     await app.key("a");
     await app.wait("Assign / unassign task");
-    // no leaked opening key in prefilled agent field
+    // Opening key must not leak into the prefilled agent field.
     expect(app.frame()).not.toContain("abuilder");
     await app.tab();
     for (let i = 0; i < 8; i++) await app.key("backspace");
@@ -287,7 +287,6 @@ test("pending action can close; duplicate target reports Action in progress unti
       },
     });
     await app.wait("Resolved T-20");
-    // busy cleared: action form opens again
     await app.key("r");
     await app.wait("parked parents:");
   } finally {

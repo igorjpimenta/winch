@@ -186,22 +186,18 @@ test("selection reconcile preserves key, picks default, and reports vanished", (
   assert.equal(res.vanished, false);
   res = reconcileNavSelection(res.nav, snaps);
   assert.equal(res.key, "T-1");
-  // remembered key missing -> nearest index
   nav = selectKey(nav, "T-missing", 1);
   res = reconcileNavSelection(nav, snaps);
   assert.equal(res.vanished, true);
   assert.equal(res.vanishedKey, "T-missing");
   assert.equal(res.key, "T-2");
   assert.equal(res.index, 1);
-  // events default selects last
   const evNav = setView(createNavState(), "events");
   const evRes = reconcileNavSelection(evNav, snaps);
   assert.equal(evRes.key, "10");
-  // empty list clears selection
   const empty = createNavState();
   const out = reconcileNavSelection(empty, { ...snaps, queues: { ...snaps.queues, ready: [], hitlTotal: 1, hitl: snaps.queues.hitl } });
   assert.ok(out);
-  // selectionAfterRemoval picks next then previous
   assert.equal(selectionAfterRemoval([{ key: "a" }, { key: "b" }, { key: "c" }], "b"), "c");
   assert.equal(selectionAfterRemoval([{ key: "a" }, { key: "b" }], "b"), "a");
   assert.equal(selectionAfterRemoval([], "a"), null);
@@ -222,7 +218,6 @@ test("badges and subtab counts summarize ready/HITL, alerts, live attempts and u
 
 test("action descriptors gate HITL resolve, resume, assign, capability-verb and webhook actions", () => {
   const snaps = snapshot();
-  // Queues HITL human blocked: resolve + resume + assign + capability-verb available
   let nav = setSubTab(createNavState(), "hitl");
   let descs = actionDescriptors(nav, snaps);
   const byId = Object.fromEntries(descs.map((d) => [d.id, d]));
@@ -231,31 +226,25 @@ test("action descriptors gate HITL resolve, resume, assign, capability-verb and 
   assert.equal(byId["assign"].available, true);
   assert.equal(byId["capability-verb"].available, true);
   assert.equal(byId["capability-verb"].key, "c");
-  // non-human HITL row cannot resolve
   const nonHumanSnaps = { ...snaps, queues: { ...snaps.queues, hitl: [{ ...snaps.queues.hitl[0], assigneeAgent: "builder", assigneeHarness: "codex" }] } };
   descs = actionDescriptors(nav, nonHumanSnaps);
   assert.equal(descs.find((d) => d.id === "hitl-resolve").available, false);
   assert.match(descs.find((d) => d.id === "hitl-resolve").reason, /not human/);
-  // Ready row in_progress: assign refused, resume unavailable
   nav = setSubTab(nav, "ready");
   const progressSnaps = { ...snaps, queues: { ...snaps.queues, ready: [queueRow({ status: "in_progress" })] } };
   descs = actionDescriptors(nav, progressSnaps);
   assert.equal(descs.find((d) => d.id === "assign").available, false);
   assert.match(descs.find((d) => d.id === "assign").reason, /in_progress/);
   assert.equal(descs.find((d) => d.id === "resume").available, false);
-  // Capability verb remains available for the selected ready row
   descs = actionDescriptors(nav, snaps);
   assert.equal(descs.find((d) => d.id === "capability-verb").available, true);
-  // Home queues ready selected has epic -> available; HITL resolve unavailable in Ready
   assert.equal(descs.find((d) => d.id === "hitl-resolve").available, false);
-  // Dispatch endpoints: test + revoke available, queue actions unavailable
   const dispNav = setView(createNavState(), "dispatch");
   descs = actionDescriptors(dispNav, snaps);
   assert.equal(descs.find((d) => d.id === "webhook-test").available, true);
   assert.equal(descs.find((d) => d.id === "webhook-revoke").available, true);
   assert.equal(descs.find((d) => d.id === "assign").available, false);
   assert.equal(descs.find((d) => d.id === "capability-verb").available, false);
-  // Deliveries subtab disables webhook actions
   const delivNav = { ...dispNav, subTabs: { ...dispNav.subTabs, dispatch: "deliveries" } };
   descs = actionDescriptors(delivNav, snaps);
   assert.equal(descs.find((d) => d.id === "webhook-test").available, false);

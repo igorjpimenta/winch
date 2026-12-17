@@ -205,7 +205,7 @@ test("hello then replay from Last-Event-ID (preferred over since), no id on hell
   assert.equal(item1.data.type, "event");
   assert.equal(item1.data.item.id, task.id);
   assert.equal(item2.data.id, e2);
-  // since=0 was ignored because Last-Event-ID had precedence.
+  // Last-Event-ID takes precedence over since=0.
   assert.equal(client.events.filter((e) => e.event === "item").length, 2);
   client.close();
 });
@@ -259,7 +259,6 @@ test("live in-process item push and out-of-process catch-up both fan out", async
 
   const store2 = createStore({ dbPath });
   try {
-    // Ensure store2 sees the current row, then write from the second connection.
     store2.task.assign({ id: task.id, agentId: "remote", harness: "codex", actor: "remote" });
     const remote = await client.waitFor((e) => e.event === "item" && Number(e.id) > Number(live.id));
     assert.equal(remote.data.item.id, task.id);
@@ -267,7 +266,6 @@ test("live in-process item push and out-of-process catch-up both fan out", async
   } finally {
     store2.close();
   }
-  // Assert that an event written through the second connection is seen by catch-up.
   const store3 = createStore({ dbPath });
   try {
     const evId = store3.event.append({
@@ -349,7 +347,7 @@ test("slow client is disconnected from write buffer pressure; shutdown ends SSE 
   assert.equal(stream.clientCount(), 0);
   stream.close();
 
-  // disconnect cleanup via res close event on a normal fake response
+  // Response close triggers disconnect cleanup.
   const stream2 = createOperatorStream({
     store,
     logger: { warn() {}, error() {} },
@@ -372,7 +370,7 @@ test("slow client is disconnected from write buffer pressure; shutdown ends SSE 
   assert.equal(stream2.clientCount(), 0);
   stream2.close();
 
-  // real server shutdown closes an open SSE response so close() resolves
+  // Server shutdown closes open SSE responses so close() resolves.
   await start();
   const live = await openSse("/operator/stream", opHeaders());
   await live.waitFor((e) => e.event === "hello");

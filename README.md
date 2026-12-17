@@ -216,14 +216,14 @@ WINCH_BEARER="$WINCH_BEARER" \
 ```
 
 The daemon requires `WINCH_BEARER` to start; `/operator/*` shares that bearer
-and the local-only Host/Origin guard for the local-only v1 console. Operator actions
-(Resolve HITL, resume gate, task assign/unassign, webhook test/revoke, and
-generic capability verbs for repo/plugin actions) are audited in
-`operator-audit.jsonl` beside the store DB. Views: Queues (home), Backlog,
-Dispatch, Activity, Events. Runtime requires Bun ≥1.3.14 or Node ≥26.4; TUI v1
-is local-only. TUI setup, views, keybindings and runtime:
-[Operator TUI](packages/winch-tui/README.md). Daemon routes, identity headers,
-SSE, audit and action contracts:
+and the local-only Host/Origin guard. Operator actions (Resolve HITL, resume
+gate, task assign/unassign, webhook test/revoke, and generic capability verbs
+for repo/plugin actions) are audited in `operator-audit.jsonl` beside the
+store DB. Views: Queues (home), Backlog, Dispatch, Activity, Events. Runtime
+requires Bun ≥1.3.14 or Node ≥26.4, and the console requires an HTTP daemon; a
+stdio-only daemon exposes no `/operator/*` routes. TUI setup,
+views, keybindings and runtime: [Operator TUI](packages/winch-tui/README.md).
+Daemon routes, identity headers, SSE, audit and action contracts:
 [Operator API](docs/operator-api.md).
 
 ## Harnesses

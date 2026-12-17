@@ -10,16 +10,15 @@ TUI setup, views and keybindings: [Operator TUI](../packages/winch-tui/README.md
 ## Daemon setup
 
 `winch serve --mcp http` requires `WINCH_BEARER` to start, and the operator
-routes on `/operator/*` use that same bearer. This is acceptable because the
-v1 console is local-only; remote access remains out of scope.
+routes on `/operator/*` use that same bearer. The operator console is
+local-only and shares the same Host/Origin guard as `/mcp`.
 
 ```sh
 export WINCH_BEARER="$(openssl rand -hex 32)"
 winch serve --mcp http --port 38292
 ```
 
-- `/mcp` and `/operator/*` both authenticate with `WINCH_BEARER`; there is no
-  separate operator token.
+- `/mcp` and `/operator/*` both authenticate with `WINCH_BEARER`.
 - `/operator/*` uses the same local-only Host/Origin guard as `/mcp`
   (`localRequest`); a non-local `Host` or mismatched `Origin` returns
   `403 forbidden`. There is no CORS and tokens are never accepted in URLs or
@@ -78,12 +77,12 @@ Action endpoints (`POST /operator/actions/<action>`) return
 | `webhook-revoke` | `{ topic?, id }` | removes one endpoint; topic defaults to `dispatch` |
 | `capability-verb` | `{ capability, verb, itemId?, args? }` | invokes a declared capability or plugin verb after validating capability, verb, enabled state, item and args schema; returns the verb handler result |
 
-`capability-verb` is the generic repo/plugin action surface: there are no
-hardcoded merge or release actions on the operator API. The daemon looks up
-the capability module registered in the store, checks that the verb is
-declared in its metadata, that the capability is enabled, that item-scoped
-verbs received an existing `itemId`, and that `args` satisfy the verb's
-declared schema. The handler receives the operator identity
+`capability-verb` is the generic repo/plugin action surface: capability
+modules declare their verbs and the daemon dispatches them without
+action-specific branches. The daemon looks up the capability module registered
+in the store, checks that the verb is declared in its metadata, that the
+capability is enabled, that item-scoped verbs received an existing `itemId`,
+and that `args` satisfy the verb's declared schema. The handler receives the operator identity
 (`harness: "winch-tui"`, agent/session headers) and the verb class. Unknown
 capabilities return `404 not_found`; malformed or undeclared verbs and args
 return `400 invalid_args`; disabled capabilities and handler refusals return
@@ -100,8 +99,8 @@ Error codes: `400 invalid_body` / `invalid_args` / `invalid_identity`,
 
 ## SSE stream
 
-`GET /operator/stream` uses the same auth and identity headers. The TUI
-bootstraps from the minimum `cursor` in its snapshots and connects with
+`GET /operator/stream` uses the same auth and identity headers. Clients
+bootstrap from the minimum `cursor` in their snapshots and connect with
 `Last-Event-ID` (preferred) or `?since=<cursor>`.
 
 - `event: hello` — `{ cursor }`; no SSE `id`.

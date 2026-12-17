@@ -67,7 +67,7 @@ export function describeStartupError(err: any, opts: { baseUrl?: string } = {}) 
       code: "forbidden", status,
       title: "Operator route refused",
       message: raw,
-      hint: "winch-tui v1 connects only to a local daemon URL (loopback host, matching Origin).",
+      hint: "winch-tui connects only to a local daemon URL (loopback host, matching Origin).",
       retryable: true,
     };
   }

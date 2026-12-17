@@ -228,7 +228,7 @@ export function DispatchView(props: any) {
               <text fg={theme.danger} wrapMode="word">{row.lastError}</text>
             </DetailSection>
           </Show>
-          <text fg={theme.dim} marginTop={1}>No delivery mutations in v1.</text>
+          <text fg={theme.dim} marginTop={1}>Deliveries are read-only.</text>
           <Show when={props.overlay}><text fg={theme.muted} marginTop={1}>Esc back to list · selection stays intact</text></Show>
         </DetailScroll>
       );
@@ -244,7 +244,7 @@ export function DispatchView(props: any) {
         <DetailLine label="attempt">{`#${row.attemptNo ?? "—"} · executor ${row.executorId ?? "—"} · active consumer ${row.activeConsumerId ?? "—"}`}</DetailLine>
         <DetailLine label="lease">{`epoch ${row.leaseEpoch ?? 0} · until ${row.leaseUntil ? `${formatClock(row.leaseUntil)} (${formatCountdown(row.leaseUntil, now())})` : "—"}`}</DetailLine>
         <DetailLine label="times">{`created ${formatClock(row.createdAt)} · offered ${row.offeredAt ? formatClock(row.offeredAt) : "—"} · accepted ${row.acceptedAt ? formatClock(row.acceptedAt) : "—"} · ended ${row.endedAt ? formatClock(row.endedAt) : "—"}`}</DetailLine>
-        <text fg={theme.dim} marginTop={1}>No admission mutations in v1.</text>
+        <text fg={theme.dim} marginTop={1}>Admissions are read-only.</text>
         <Show when={props.overlay}><text fg={theme.muted} marginTop={1}>Esc back to list · selection stays intact</text></Show>
       </DetailScroll>
     );
