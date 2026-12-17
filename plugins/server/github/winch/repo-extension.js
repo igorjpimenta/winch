@@ -11,10 +11,29 @@ import {
 } from "./tokens.js";
 import { refreshStoredCredentials, requireFreshCredentials } from "./oauth.js";
 import { openPullRequest, parseGitHubRepo } from "./pr.js";
+import { createGitHubRepo } from "./repo-create.js";
 import { pushWithToken, headSha } from "./git-push.js";
 import { listGitHubRepos, syncRepo } from "./sync.js";
 
 export const verbs = {
+  create: {
+    class: "prepare",
+    network: true,
+    summary: "create a github.com repository, bind it to the task, and check out its worktree",
+    args: {
+      type: "object",
+      additionalProperties: false,
+      required: ["name"],
+      properties: {
+        name: { type: "string", description: "repository name (letters, digits, '.', '_' or '-')" },
+        owner: { type: "string", description: "GitHub organization or account; defaults to the authenticated user" },
+        private: { type: "boolean", description: "create a private repository; defaults to true" },
+        description: { type: "string", description: "repository description" },
+        auto_init: { type: "boolean", description: "initialize with a README so the default branch exists; defaults to true" },
+        checkout: { type: "boolean", description: "bind the repository and check out a task worktree; defaults to true" },
+      },
+    },
+  },
   push: {
     class: "prepare",
     network: true,
@@ -61,6 +80,18 @@ function requireCheckedOutGitHubRepo(store, itemId) {
 }
 
 export const actions = {
+  async create({ store, itemId, args = {} }) {
+    const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
+    return createGitHubRepo({
+      store,
+      itemId,
+      args,
+      state,
+      env: process.env,
+      refreshAuth: () => refreshStoredCredentials({ store, env: process.env, host: HOST }),
+    });
+  },
+
   async push({ store, itemId }) {
     const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
     const { row, owner, repo } = requireCheckedOutGitHubRepo(store, itemId);

@@ -44,7 +44,7 @@ first stable exists, its versionless install serves the newest beta.
 
 The optional GitHub plugin publishes on its own beta line as
 `@igorjpimenta/winch-github` and extends the core `repo` capability with
-`push`, `pr_open`, and `sync` for `github.com` repositories. It is loaded from
+`create`, `push`, `pr_open`, and `sync` for `github.com` repositories. It is loaded from
 `~/.winch/plugins.json` with an exact version pin:
 
     npm install --prefix ~/.winch @igorjpimenta/winch-github@2026.12.16-beta.1

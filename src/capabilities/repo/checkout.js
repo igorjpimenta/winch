@@ -12,12 +12,12 @@ function gitSentence(err) {
 }
 
 export function createRepoCheckout({ db, now, settings, scope, get, getRepo, adopt }) {
-  async function checkout({ itemId, force = false, timeoutMs = CHECKOUT_TIMEOUT_MS, at = now() } = {}) {
+  async function checkout({ itemId, force = false, timeoutMs = CHECKOUT_TIMEOUT_MS, at = now(), env: envOverride = null } = {}) {
     let row = get(itemId);
     if (!row) throw new Error(`repo: nothing bound for ${itemId} — bind first`);
     if (!settings.enabled("repo")) throw new Error("repo: capability is off");
 
-    const env = gitEnv();
+    const env = envOverride ?? gitEnv();
     const state = treeState(row.path);
     // Refusing here is the difference between a retry and a data loss: the
     // caller asked for a worktree, and one exists with work in it.

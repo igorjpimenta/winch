@@ -3,6 +3,7 @@ import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { actions, githubRepoRead, verbs } from "../../../../../../plugins/server/github/winch/repo-extension.js";
+import { authHeader } from "../../../../../../plugins/server/github/winch/git-push.js";
 import { DEFAULT_DEVICE_CLIENT_ID } from "../../../../../../plugins/server/github/winch/oauth.js";
 import { HOST, evaluateCredentials, parseTokenKey, writeTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
 import {
@@ -23,12 +24,17 @@ function connectedStore(t, store) {
 }
 
 test("verbs declare prepare class, network true and bounded args", () => {
-  assert.deepEqual(Object.keys(verbs).sort(), ["pr_open", "push", "sync"]);
+  assert.deepEqual(Object.keys(verbs).sort(), ["create", "pr_open", "push", "sync"]);
   for (const [name, verb] of Object.entries(verbs)) {
     assert.equal(verb.class, "prepare", name);
     assert.equal(verb.network, true, name);
     assert.equal(verb.args.additionalProperties, false, name);
   }
+  assert.deepEqual(verbs.create.args.required, ["name"]);
+  assert.deepEqual(
+    Object.keys(verbs.create.args.properties).sort(),
+    ["auto_init", "checkout", "description", "name", "owner", "private"],
+  );
   assert.deepEqual(Object.keys(verbs.pr_open.args.properties).sort(), ["base", "body", "title"]);
 });
 
@@ -102,14 +108,14 @@ test("github read joins bound repo, latest PR and cursor without writing", async
 test("github verbs refuse disabled and unauthenticated credentials before any repo lookup", async (t) => {
   const { store } = await makePluginStore(t);
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: "short" });
-  for (const name of ["push", "pr_open", "sync"]) {
+  for (const name of ["create", "push", "pr_open", "sync"]) {
     await assert.rejects(
       () => actions[name]({ store, itemId: "missing", args: {} }),
       (err) => err.code === "plugin_disabled" && /plugin disabled: token_key_invalid/.test(err.message),
     );
   }
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
-  for (const name of ["push", "pr_open", "sync"]) {
+  for (const name of ["create", "push", "pr_open", "sync"]) {
     await assert.rejects(
       () => actions[name]({ store, itemId: "missing", args: {} }),
       (err) => err.code === "unauthenticated" && /unauthenticated — run winch plugins github login/.test(err.message),
@@ -130,6 +136,62 @@ test("push, pr_open and sync validate repo binding, host and ready worktree", as
   await assert.rejects(() => actions.sync({ store, itemId: task.id }), /only github.com is supported/);
   await assert.rejects(() => actions.push({ store, itemId: task.id }), /only github.com is supported/);
   await assert.rejects(() => actions.pr_open({ store, itemId: task.id, args: {} }), /only github.com is supported/);
+});
+
+test("create action refuses existing bindings and creates through the plugin", async (t) => {
+  const { store } = await makePluginStore(t);
+  connectedStore(t, store);
+  const boundTask = seedTask(store).task;
+  bindGithubTask(store, boundTask);
+  const freshTask = seedTask(store).task;
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  let fetchCalls = 0;
+  globalThis.fetch = async (url, opts = {}) => {
+    fetchCalls++;
+    assert.equal(String(url), "https://api.github.com/user/repos");
+    assert.equal(opts.headers.authorization, "Bearer gho_connected_token");
+    assert.deepEqual(JSON.parse(opts.body), {
+      name: "new-site",
+      private: true,
+      auto_init: true,
+      description: "fresh",
+    });
+    return response(201, {
+      name: "new-site",
+      full_name: "acme/new-site",
+      owner: { login: "acme" },
+      default_branch: "main",
+      private: true,
+      html_url: "https://github.com/acme/new-site",
+    });
+  };
+
+  await assert.rejects(
+    () => actions.create({ store, itemId: boundTask.id, args: { name: "site" } }),
+    /already has a bound repository/,
+  );
+  assert.equal(fetchCalls, 0);
+
+  const checkoutCalls = [];
+  store.repo.checkout = async ({ itemId, env }) => {
+    checkoutCalls.push({ itemId, env });
+    const row = store.repo.get(itemId);
+    store.db.prepare("UPDATE repo_checkouts SET state='ready', error=NULL WHERE id=?").run(row.id);
+    return store.repo.get(itemId);
+  };
+  const result = await actions.create({
+    store,
+    itemId: freshTask.id,
+    args: { name: "new-site", description: "fresh" },
+  });
+  assert.equal(fetchCalls, 1);
+  assert.equal(result.created, true);
+  assert.equal(result.key, "github.com/acme/new-site");
+  assert.equal(result.state, "ready");
+  assert.equal(checkoutCalls.length, 1);
+  assert.equal(checkoutCalls[0].env.GIT_CONFIG_VALUE_0, authHeader("gho_connected_token"));
+  assert.equal(store.repo.get(freshTask.id).repo_id, "github.com/acme/new-site");
 });
 
 test("sync requires bound github repo and forwards to syncRepo", async (t) => {

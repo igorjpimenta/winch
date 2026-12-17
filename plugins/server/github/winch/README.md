@@ -1,9 +1,11 @@
 # `@igorjpimenta/winch-github`
 
 **Promise.** An optional winch plugin that extends the core `repo` capability
-for `github.com` repositories: token-authenticated HTTPS `push`, idempotent
-`pr_open` with automatic review/HITL attachment, and `sync` plus a leased
-background poll that applies merged and closed-unmerged PR outcomes.
+for `github.com` repositories: REST `create` with bind/worktree checkout,
+token-authenticated HTTPS `push`, idempotent `pr_open` with automatic
+review/HITL attachment, and `sync` plus a leased background poll that applies
+merged and closed-unmerged PR outcomes. Every GitHub operation runs through
+the plugin; `gh` is not required or invoked.
 
 ## Install and enable
 
@@ -75,11 +77,12 @@ hosts are refused.
 
 ## Repo verbs and read block
 
-The plugin adds three `prepare` verbs to the existing `repo` capability — there
+The plugin adds four `prepare` verbs to the existing `repo` capability — there
 is no separate `github` capability and no standalone GitHub CLI for verbs:
 
 | verb | behavior |
 |---|---|
+| `create` | creates a repository with `POST /user/repos` or `POST /orgs/{owner}/repos` (defaults: `private: true`, `auto_init: true`, `checkout: true`; optional `description`), refuses a task that is already bound before calling GitHub, registers and binds the canonical `github.com/<owner>/<repo>` remote using the API `default_branch`, then checks out the task worktree with the token in git's ephemeral `GIT_CONFIG_COUNT` header env (no `gh`, no credential helper, no token in URLs/argv/errors). `checkout: false` stops after bind; `auto_init: false` requires `checkout: false`. A REST `401` refreshes once and retries, then invalidates with `token_rejected` |
 | `push` | pushes `HEAD:refs/heads/<branch>` to `https://github.com/<owner>/<repo>.git`; the token rides only in the child git environment's ephemeral config header (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`), never argv, config files, URLs or errors. No `--force` exists in v1 |
 | `pr_open` | requires the remote branch to already exist (it never pushes); rejects caller `Backlog:`/`Backlog-Task:` marker lines, appends canonical markers, finds/updates an existing open PR for the branch or creates one, upserts the PR row and attaches the `pr` artifact through core `attachArtifact` (idempotent HITL review child) |
 | `sync` | immediately syncs the task's bound GitHub repo through the shared REST cursor/outcome core, without requiring a local worktree or the poll lease |
@@ -128,7 +131,7 @@ marker or `release.shipped` event exists in v1.
   registration-contract or migration-ledger failures refuse startup before
   the store opens.
 - Credential failures disable only this plugin: `repo` remains registered and
-  core `repo` verbs keep working; `push`/`pr_open`/`sync` refuse
+  core `repo` verbs keep working; `create`/`push`/`pr_open`/`sync` refuse
   `plugin disabled: <reason>`; the read reports `disabled: true, reason`.
 - `login` refuses a missing/invalid key before opening the store; device-flow
   authorization denial/expiry and provider errors exit 1 without storing a
@@ -151,6 +154,7 @@ marker or `release.shipped` event exists in v1.
 | `oauth.js` | device code flow, token polling, refresh-token rotation, account lookup and login |
 | `cli.js` | `winch plugins github login\|status\|logout` |
 | `repo-extension.js` | verb schemas/actions and the `github` read extension |
+| `repo-create.js` | REST repository create, bind and token-authenticated checkout |
 | `git-push.js` | token-env HTTPS git push and redaction |
 | `pr.js` | REST PR lookup/create/update, markers, PR rows and artifact attach |
 | `sync.js` | REST closed-PR sync, cursor/backoff and merge/close outcomes |

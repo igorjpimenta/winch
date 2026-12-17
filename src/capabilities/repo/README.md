@@ -128,7 +128,7 @@ the rows below are what is specific to `repo`.
 | MCP tool | `backlog_capability_describe({ capability: "repo"[, verb] })` | verbs, or one verb's `args` JSON Schema | read | no |
 | MCP tool | `backlog_capability_bind` verb `bind` | same as CLI bind, remote key only | write | no |
 | MCP tool | `backlog_capability_prepare` verb `checkout` | same as CLI checkout; requires the item assigned to the caller | write | yes |
-| MCP tool (GitHub plugin) | `backlog_capability_prepare` verbs `push`, `pr_open`, `sync` | token HTTPS push, idempotent PR open/review attach, PR outcome sync | prepare | yes |
+| MCP tool (GitHub plugin) | `backlog_capability_prepare` verbs `create`, `push`, `pr_open`, `sync` | REST repo create + bind/checkout, token HTTPS push, idempotent PR open/review attach, PR outcome sync | prepare | yes |
 | MCP tool | `backlog_capability_admin` verbs `prune`, `remote_add` | deployment-wide | write | no |
 | MCP tool | `backlog_capability_list()` | names, `verbs`, `summary`, `satisfiedBy` | read | no |
 | MCP, at plan time | `backlog_plan` / `backlog_append` with `capabilities: ["repo"]` | records the declaration, allocates nothing | write | no |
@@ -136,9 +136,11 @@ the rows below are what is specific to `repo`.
 | HTTP | `GET /capabilities/repo?item=TASK-…` | the same block as `backlog_capability_read` | read | no |
 | HTTP | `GET /capabilities` | the same list as `backlog_capability_list` | read | no |
 
-Only `checkout` and `check` spend network. Over MCP they are
+Core `checkout` and `check` spend network; over MCP they are
 `backlog_capability_prepare checkout` and the read-class
 `backlog_capability_read check`; profiles without `prepare` can still probe.
+The GitHub plugin's `create`, `push`, `pr_open`, and `sync` are additional
+network `prepare` verbs when the plugin is loaded.
 
 `checkout` runs with `GIT_TERMINAL_PROMPT=0`, so a missing credential is a
 failure rather than a hang; it retries twice on the `.git/worktrees` lock two

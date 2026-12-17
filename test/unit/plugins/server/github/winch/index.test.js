@@ -57,7 +57,8 @@ test("register wires migrations, repo extension, github command and sync task", 
   plugin.register(api);
   assert.equal(calls.migrations, migrations);
   assert.equal(calls.extension.name, "repo");
-  assert.deepEqual(Object.keys(calls.extension.extension.verbs), ["push", "pr_open", "sync"]);
+  assert.deepEqual(Object.keys(calls.extension.extension.verbs), ["create", "push", "pr_open", "sync"]);
+  assert.equal(typeof calls.extension.extension.actions.create, "function");
   assert.equal(typeof calls.extension.extension.actions.pr_open, "function");
   assert.equal(typeof calls.extension.extension.read, "function");
   assert.equal(calls.commandNs, "github");

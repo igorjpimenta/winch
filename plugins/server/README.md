@@ -19,7 +19,7 @@ background server tasks.
 
 | plugin | package | contributes | release line | mechanics |
 |---|---|---|---|---|
-| `github` | `@igorjpimenta/winch-github` | `repo` `prepare` verbs `push`, `pr_open`, `sync`; local-only `github` block in the `repo` read | `winch-github-<calver>` | [GitHub plugin](github/winch/README.md) |
+| `github` | `@igorjpimenta/winch-github` | `repo` `prepare` verbs `create`, `push`, `pr_open`, `sync`; local-only `github` block in the `repo` read | `winch-github-<calver>` | [GitHub plugin](github/winch/README.md) |
 
 ## Manifest
 
