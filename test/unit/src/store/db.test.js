@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { openDatabase } from "../../../../src/store/db.js";
+import * as schema from "../../../../src/store/schema.js";
 import { tempDb } from "./_helpers.js";
 
 test("openDatabase creates missing directories, migrates, and configures pragmas", (t) => {
@@ -60,4 +64,39 @@ test("openDatabase tolerates a logger without info and reopens without duplicati
   t.after(() => second.sqlite.close());
   assert.equal(second.sqlite.prepare("SELECT COUNT(*) AS n FROM __drizzle_migrations").get().n, migrations);
   assert.equal(second.sqlite.prepare("SELECT title FROM items WHERE id='ITM-1'").get().title, "E");
+});
+
+test("openDatabase maps retired execution kinds to manual when migrating", (t) => {
+  const { dir, dbPath } = tempDb("winch-db-execution-kinds-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const migrationsDir = path.join(dir, "migrations");
+  cpSync(path.resolve(import.meta.dirname, "../../../../.migrations"), migrationsDir, { recursive: true });
+  const journalPath = path.join(migrationsDir, "meta", "_journal.json");
+  const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+  const last = journal.entries.pop();
+  rmSync(path.join(migrationsDir, `${last.tag}.sql`));
+  writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+
+  const legacy = new Database(dbPath);
+  migrate(drizzle(legacy, { schema }), { migrationsFolder: migrationsDir });
+  for (const [id, kind] of [["ITM-cli", "cli"], ["ITM-subagent", "subagent"], ["ITM-pipeclaw", "pipeclaw"], ["ITM-gate", "gate"]]) {
+    legacy.prepare("INSERT INTO items(id, kind, title, execution_kind, created_at) VALUES (?, 'epic', 'E', ?, 1)").run(id, kind);
+  }
+  legacy.close();
+
+  const { sqlite } = openDatabase({ dbPath });
+  t.after(() => sqlite.close());
+  assert.deepEqual(
+    sqlite.prepare("SELECT id, execution_kind FROM items ORDER BY id").all(),
+    [
+      { id: "ITM-cli", execution_kind: "manual" },
+      { id: "ITM-gate", execution_kind: "gate" },
+      { id: "ITM-pipeclaw", execution_kind: "manual" },
+      { id: "ITM-subagent", execution_kind: "manual" },
+    ],
+  );
+  assert.throws(
+    () => sqlite.prepare("INSERT INTO items(id, kind, title, execution_kind, created_at) VALUES ('ITM-stale', 'epic', 'E', 'pipeclaw', 1)").run(),
+    /CHECK constraint failed/,
+  );
 });
