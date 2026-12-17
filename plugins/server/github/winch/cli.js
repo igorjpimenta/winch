@@ -150,6 +150,9 @@ export async function runGithubCommand(argv = [], ctx = {}) {
         accountLogin: row?.account_login ?? null,
         invalidatedAt: row?.invalidated_at ?? null,
         keyFingerprint: state.keyFingerprint ?? null,
+        tokenExpiresAt: state.tokenExpiresAt ?? null,
+        refreshTokenExpiresAt: state.refreshTokenExpiresAt ?? null,
+        hasRefreshToken: Boolean(state.refreshToken),
         pollMs,
         pollIntervalMs: pollMs,
         poll: {

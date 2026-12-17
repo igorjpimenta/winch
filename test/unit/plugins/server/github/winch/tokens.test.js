@@ -10,6 +10,7 @@ import {
   markTokenInvalidated,
   parseTokenKey,
   readTokenRow,
+  writeRefreshedTokenRow,
   writeTokenRow,
 } from "../../../../../../plugins/server/github/winch/tokens.js";
 import { TOKEN_KEY, makePluginStore, withEnv } from "./_helpers.js";
@@ -91,4 +92,102 @@ test("token rows encrypt at rest, invalidate, delete and re-evaluate after repla
   state = evaluateCredentials({ store, env: {} });
   assert.equal(state.disabled, true);
   assert.equal(state.reason, "token_key_missing");
+});
+
+test("token rows encrypt refresh credentials and expiry metadata and refresh writes are compare-and-swap", async (t) => {
+  const { store } = await makePluginStore(t);
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const env = { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY };
+  const keyInfo = parseTokenKey(env);
+  writeTokenRow(store, {
+    token: "gho_access_token",
+    refreshToken: "ghr_refresh_token",
+    tokenExpiresAt: 1_000_000,
+    refreshTokenExpiresAt: 9_000_000,
+    scope: "repo read:user",
+    tokenType: "bearer",
+    accountLogin: "acme",
+    keyInfo,
+    at: 1000,
+  });
+  const row = readTokenRow(store);
+  const serialized = JSON.stringify(row);
+  for (const secret of ["gho_access_token", "ghr_refresh_token"]) {
+    assert.equal(serialized.includes(secret), false, secret);
+  }
+  let state = evaluateCredentials({ store, env });
+  assert.equal(state.connected, true);
+  assert.equal(state.token, "gho_access_token");
+  assert.equal(state.refreshToken, "ghr_refresh_token");
+  assert.equal(state.tokenExpiresAt, 1_000_000);
+  assert.equal(state.refreshTokenExpiresAt, 9_000_000);
+  assert.equal(state.scope, "repo read:user");
+  assert.equal(state.tokenType, "bearer");
+
+  const oldCiphertext = row.token_ciphertext;
+  assert.equal(
+    writeRefreshedTokenRow(store, {
+      expectedTokenCiphertext: "stale-ciphertext",
+      token: "gho_wrong",
+      refreshToken: "ghr_wrong",
+      keyInfo,
+      at: 2000,
+    }),
+    false,
+  );
+  assert.equal(evaluateCredentials({ store, env }).token, "gho_access_token");
+
+  assert.equal(
+    writeRefreshedTokenRow(store, {
+      expectedTokenCiphertext: oldCiphertext,
+      token: "gho_rotated",
+      refreshToken: "ghr_rotated",
+      tokenExpiresAt: 2_000_000,
+      refreshTokenExpiresAt: 10_000_000,
+      scope: "repo",
+      tokenType: "bearer",
+      keyInfo,
+      at: 3000,
+    }),
+    true,
+  );
+  state = evaluateCredentials({ store, env });
+  assert.equal(state.token, "gho_rotated");
+  assert.equal(state.refreshToken, "ghr_rotated");
+  assert.equal(state.tokenExpiresAt, 2_000_000);
+  assert.equal(state.refreshTokenExpiresAt, 10_000_000);
+  assert.equal(state.row.account_login, "acme");
+  const rotatedSerialized = JSON.stringify(readTokenRow(store));
+  for (const secret of ["gho_rotated", "ghr_rotated"]) {
+    assert.equal(rotatedSerialized.includes(secret), false, secret);
+  }
+});
+
+test("legacy plaintext token rows evaluate without expiry or refresh credentials", async (t) => {
+  const { store } = await makePluginStore(t);
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const env = { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY };
+  const keyInfo = parseTokenKey(env);
+  const encrypted = encryptToken("gho_legacy_token", keyInfo.key, "github.com");
+  store.db.prepare(`
+    INSERT INTO github_tokens(
+      host, account_login, token_ciphertext, token_iv, token_tag,
+      key_fingerprint, invalidated_at, invalidated_reason, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)
+  `).run(
+    "github.com",
+    "acme",
+    encrypted.token_ciphertext,
+    encrypted.token_iv,
+    encrypted.token_tag,
+    keyInfo.fingerprint,
+    1000,
+  );
+  const state = evaluateCredentials({ store, env });
+  assert.equal(state.connected, true);
+  assert.equal(state.token, "gho_legacy_token");
+  assert.equal(state.refreshToken, null);
+  assert.equal(state.tokenExpiresAt, null);
+  assert.equal(state.refreshTokenExpiresAt, null);
+  assert.equal(state.scope, null);
 });

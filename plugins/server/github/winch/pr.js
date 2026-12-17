@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { attachArtifact } from "./core.js";
-import { HOST, markTokenInvalidated } from "./tokens.js";
+import { HOST, assertUsableState, markTokenInvalidated } from "./tokens.js";
 import { redact } from "./oauth.js";
 import { PLUGIN_VERSION } from "./migrations.js";
 
@@ -191,16 +191,6 @@ function defaultBase(row) {
   return base.startsWith("origin/") ? base.slice("origin/".length) : base;
 }
 
-async function listOpenPrs({ store, state, owner, repo, branch, fetchImpl, now, version }) {
-  const url = `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls` +
-    `?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`;
-  const response = await githubRequest({ url, token: state.token, fetchImpl, version });
-  if (response.status === 401) throw markRejected(store, now());
-  if (!response.ok) throw new Error(`pr_open: open PR lookup failed: ${apiErrorMessage(response, "request failed")}`);
-  const list = Array.isArray(response.data) ? response.data : [];
-  return list.find((p) => p?.head?.ref === branch) ?? list[0] ?? null;
-}
-
 export async function openPullRequest({
   store,
   itemId,
@@ -210,6 +200,7 @@ export async function openPullRequest({
   fetchImpl = fetch,
   now = Date.now,
   version = PLUGIN_VERSION,
+  refreshAuth = null,
 } = {}) {
   if (!itemId) throw new Error("pr_open requires itemId");
   validatePrArgs(args);
@@ -229,11 +220,41 @@ export async function openPullRequest({
   const branch = row.branch;
   const markers = { epicId, taskId: task.id };
 
-  const refResponse = await githubRequest({
+  let authState = state;
+  const authRequest = async (request) => {
+    const first = await githubRequest({
+      ...request,
+      token: authState.token,
+      fetchImpl,
+      version,
+    });
+    if (first.status !== 401 || !refreshAuth) return first;
+    const refreshed = await refreshAuth();
+    if (!refreshed) return first;
+    assertUsableState(refreshed);
+    if (refreshed.token === authState.token) return first;
+    authState = refreshed;
+    return githubRequest({
+      ...request,
+      token: authState.token,
+      fetchImpl,
+      version,
+    });
+  };
+  const fetchOpenPrs = async () => {
+    const url = `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls` +
+      `?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`;
+    const response = await authRequest({ url });
+    if (response.status === 401) throw markRejected(store, now());
+    if (!response.ok) {
+      throw new Error(`pr_open: open PR lookup failed: ${apiErrorMessage(response, "request failed")}`);
+    }
+    const list = Array.isArray(response.data) ? response.data : [];
+    return list.find((p) => p?.head?.ref === branch) ?? list[0] ?? null;
+  };
+
+  const refResponse = await authRequest({
     url: `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/ref/heads/${refPath(branch)}`,
-    token: state.token,
-    fetchImpl,
-    version,
   });
   if (refResponse.status === 401) throw markRejected(store, now());
   if (refResponse.status === 404) {
@@ -243,7 +264,7 @@ export async function openPullRequest({
     throw new Error(`pr_open: branch check failed: ${apiErrorMessage(refResponse, "request failed")}`);
   }
 
-  let existing = await listOpenPrs({ store, state, owner, repo, branch, fetchImpl, now, version });
+  let existing = await fetchOpenPrs();
   let pr = null;
   let created = false;
   let updated = false;
@@ -267,13 +288,10 @@ export async function openPullRequest({
     else if (!markersMatch) patch.body = renderBody(stripMarkerLines(found.body ?? ""), markers);
     if (Object.keys(patch).length === 0) return { pr: found, updated: false };
     if (args.base !== undefined) desiredBase = args.base.trim();
-    const patchResponse = await githubRequest({
+    const patchResponse = await authRequest({
       method: "PATCH",
       url: `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${found.number}`,
-      token: state.token,
-      fetchImpl,
       body: patch,
-      version,
     });
     if (patchResponse.status === 401) throw markRejected(store, now());
     if (!patchResponse.ok) {
@@ -293,17 +311,14 @@ export async function openPullRequest({
     const body = renderBody(args.body ?? "", markers);
     const title = args.title ?? task.title;
     const postBody = { title, body, head: branch, base: desiredBase };
-    const postResponse = await githubRequest({
+    const postResponse = await authRequest({
       method: "POST",
       url: `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`,
-      token: state.token,
-      fetchImpl,
       body: postBody,
-      version,
     });
     if (postResponse.status === 401) throw markRejected(store, now());
     if (postResponse.status === 422) {
-      const winner = await listOpenPrs({ store, state, owner, repo, branch, fetchImpl, now, version });
+      const winner = await fetchOpenPrs();
       if (winner) {
         pr = winner;
         existing = winner;

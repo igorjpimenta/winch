@@ -3,11 +3,13 @@ import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { actions, githubRepoRead, verbs } from "../../../../../../plugins/server/github/winch/repo-extension.js";
-import { HOST, parseTokenKey, writeTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
+import { DEFAULT_DEVICE_CLIENT_ID } from "../../../../../../plugins/server/github/winch/oauth.js";
+import { HOST, evaluateCredentials, parseTokenKey, writeTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
 import {
   TOKEN_KEY,
   bindGithubTask,
   makePluginStore,
+  response,
   samplePr,
   seedTask,
   tempDir,
@@ -193,6 +195,51 @@ exit 0
   const pr = store.db.prepare("SELECT * FROM github_pull_requests WHERE number=7").get();
   assert.ok(pr.updated_at > 1);
   assert.equal(pr.head, row.branch);
+});
+
+test("sync action refreshes expiring stored credentials before calling GitHub", async (t) => {
+  const { store } = await makePluginStore(t);
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const now = Date.now();
+  writeTokenRow(store, {
+    token: "gho_stale_action_token",
+    refreshToken: "ghr_action_old_refresh",
+    tokenExpiresAt: now + 1000,
+    refreshTokenExpiresAt: now + 1_000_000,
+    accountLogin: "acme",
+    keyInfo,
+  });
+  const { task } = seedTask(store);
+  bindGithubTask(store, task);
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const calls = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    calls.push({ url: String(url), opts });
+    if (String(url) === "https://github.com/login/oauth/access_token") {
+      assert.deepEqual(JSON.parse(opts.body), {
+        client_id: DEFAULT_DEVICE_CLIENT_ID,
+        grant_type: "refresh_token",
+        refresh_token: "ghr_action_old_refresh",
+      });
+      return response(200, {
+        access_token: "gho_fresh_action_token",
+        refresh_token: "ghr_action_new_refresh",
+        expires_in: 28800,
+        refresh_token_expires_in: 15897600,
+      });
+    }
+    assert.match(String(url), /^https:\/\/api\.github\.com\/repos\/acme\/site\/pulls\?state=closed/);
+    assert.equal(opts.headers.authorization, "Bearer gho_fresh_action_token");
+    return response(200, []);
+  };
+  const result = await actions.sync({ store, itemId: task.id });
+  assert.equal(result.scanned, 0);
+  assert.equal(calls.length, 2);
+  const state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } });
+  assert.equal(state.token, "gho_fresh_action_token");
+  assert.equal(state.refreshToken, "ghr_action_new_refresh");
 });
 
 test("repo read stays usable when repo checkouts are absent or table missing", async (t) => {

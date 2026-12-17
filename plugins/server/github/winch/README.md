@@ -37,12 +37,14 @@ and absolute-path entries are reported as `manual-path`.
 | `WINCH_GITHUB_TOKEN_KEY` | whenever the plugin is enabled | 32 random bytes as 64 hex characters or standard base64. Missing/malformed disables only the plugin (`token_key_missing`/`token_key_invalid`); winch keeps running and never invents a fallback key |
 | `WINCH_GITHUB_POLL_MS` | optional | positive integer milliseconds, default `60000`; `0` disables the background poll loop; invalid or negative refuses startup while the plugin is enabled |
 
-`github.com` is the only supported host in v1. The token is stored only as
-AES-256-GCM ciphertext bound to the host via AAD `winch-github-token:v1:<host>`
-with a fresh 96-bit IV per write. No stored token means enabled but
-unauthenticated (`connected: false, disabled: false`); a missing key, changed
-key, undecryptable ciphertext, invalidated/revoked token or GitHub `401`
-disables the plugin without refusing winch startup.
+`github.com` is the only supported host in v1. The credential payload — access
+token, refresh token (when issued), expiry timestamps, scope and token type — is
+stored only as AES-256-GCM ciphertext bound to the host via AAD
+`winch-github-token:v1:<host>` with a fresh 96-bit IV per write. No stored token
+means enabled but unauthenticated (`connected: false, disabled: false`); a
+missing key, changed key, undecryptable ciphertext, invalidated/expired
+unrefreshable token or GitHub `401` disables the plugin without refusing winch
+startup.
 
 ## Login, status, logout
 
@@ -52,15 +54,24 @@ winch plugins github status
 winch plugins github logout [--host github.com]
 ```
 
-`login` uses the GitHub OAuth device flow only, with the built-in public GitHub
-CLI OAuth app client id (`178c6fc778ccc68e1d6a`): it requests a device code,
-prints `https://github.com/login/device` and the one-time user code (scope
+`login` uses the GitHub OAuth device flow only, with the winch-owned OAuth App
+client id (`Ov23lib5oh6nQrYI2HhJ`): it requests a device code, prints
+`https://github.com/login/device` and the one-time user code (scope
 `repo read:user`), opens the browser unless `--no-open`, polls until the user
 authorizes the device, resolves the account login when available, and stores
-the encrypted token. `status` prints JSON with plugin versions,
-connection/disabled state, account login, key fingerprint, poll lease and
-repository cursors; it never prints a token, ciphertext or key. `logout`
-deletes the host row and returns `{ host, loggedOut }`; other hosts are refused.
+the encrypted credential payload. When the app issues expiring tokens, login
+stores the refresh token and expiry timestamps; API actions and the poller
+refresh within 5 minutes of access-token expiry via `grant_type=refresh_token`
+with the client id and refresh token (no client secret), persist the rotated
+pair encrypted under a SQLite lease, retry REST calls once on `401` after a
+refresh, and invalidate with `token_expired`, `refresh_token_expired` or
+`refresh_token_rejected` when re-login is required. Transient refresh failures
+leave stored credentials in place for retry.
+`status` prints JSON with plugin versions, connection/disabled state, account
+login, key fingerprint, expiry timestamps, refresh-token presence, poll lease
+and repository cursors; it never prints a token, refresh token, ciphertext or
+key. `logout` deletes the host row and returns `{ host, loggedOut }`; other
+hosts are refused.
 
 ## Repo verbs and read block
 
@@ -99,14 +110,17 @@ creates rows or triggers sync.
 Long-lived servers (`serve --mcp stdio`, `serve --mcp http`, `webhook serve`)
 start the plugin's `github.sync` server task after listening; one-shot commands
 never start it. A SQLite lease in `github_poll_leases` keeps one leader across
-processes; the leader renews on each tick and runs an immediate sync on
-acquisition. Polling skips API work while disabled or unauthenticated, and
-`WINCH_GITHUB_POLL_MS=0` starts no loop. REST closed-PR pages are read newest
-first with a per-repo `updated_at` cursor and 60-second overlap; `403`/`429`
-persist backoff from `Retry-After`/reset headers without advancing the cursor;
-`401` invalidates the token. Applied outcomes close merged tasks/HITL children
-and cascade ready parents, or reopen closed-unmerged tasks per the core rules.
-No tag, epic release, `Release:` marker or `release.shipped` event exists in v1.
+processes; the same table holds a `token_refresh:<host>` lease so refresh-token
+rotation is serialized across processes. The leader renews on each tick and
+runs an immediate sync on acquisition. Polling skips API work while disabled or
+unauthenticated, and `WINCH_GITHUB_POLL_MS=0` starts no loop. REST closed-PR
+pages are read newest first with a per-repo `updated_at` cursor and 60-second
+overlap; `403`/`429` persist backoff from `Retry-After`/reset headers without
+advancing the cursor; expiring tokens refresh before a tick and rejected
+refresh credentials disable the plugin; `401` invalidates the token. Applied
+outcomes close merged tasks/HITL children and cascade ready parents, or reopen
+closed-unmerged tasks per the core rules. No tag, epic release, `Release:`
+marker or `release.shipped` event exists in v1.
 
 ## Failures and boundaries
 
@@ -118,7 +132,9 @@ No tag, epic release, `Release:` marker or `release.shipped` event exists in v1.
   `plugin disabled: <reason>`; the read reports `disabled: true, reason`.
 - `login` refuses a missing/invalid key before opening the store; device-flow
   authorization denial/expiry and provider errors exit 1 without storing a
-  token.
+  token. Expired access tokens refresh transparently with a valid refresh token;
+  rejected or expired refresh credentials disable only the plugin and require
+  `winch plugins github login`.
 - Out of scope in v1: GitHub Enterprise/multi-host, webhook receiver,
   release/tag automation, per-agent tokens, and CLI mirrors of the verbs.
 
@@ -131,8 +147,8 @@ No tag, epic release, `Release:` marker or `release.shipped` event exists in v1.
 | `drizzle.config.js` | drizzle-kit config generating `.migrations/` from `schema.js` |
 | `.migrations/` | generated SQL, `meta/_journal.json` and snapshots |
 | `migrations.js` | reads the `.migrations` journal into ordered migrations for the core runner |
-| `tokens.js` | key parsing, AES-256-GCM encryption, token rows and credential state |
-| `oauth.js` | device code flow, token polling, account lookup and login |
+| `tokens.js` | key parsing, AES-256-GCM encryption, token rows, refresh leases and credential state |
+| `oauth.js` | device code flow, token polling, refresh-token rotation, account lookup and login |
 | `cli.js` | `winch plugins github login\|status\|logout` |
 | `repo-extension.js` | verb schemas/actions and the `github` read extension |
 | `git-push.js` | token-env HTTPS git push and redaction |

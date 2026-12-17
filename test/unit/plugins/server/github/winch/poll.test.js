@@ -12,7 +12,13 @@ import {
   releaseLease,
   startPollTask,
 } from "../../../../../../plugins/server/github/winch/poll.js";
-import { HOST, parseTokenKey, writeTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
+import { DEFAULT_DEVICE_CLIENT_ID } from "../../../../../../plugins/server/github/winch/oauth.js";
+import {
+  HOST,
+  evaluateCredentials,
+  parseTokenKey,
+  writeTokenRow,
+} from "../../../../../../plugins/server/github/winch/tokens.js";
 import {
   TOKEN_KEY,
   bindGithubTask,
@@ -106,6 +112,92 @@ test("pollOnce syncs every configured GitHub repo", async (t) => {
   assert.deepEqual(result.repos.map((r) => r.repo).sort(), ["one", "two"]);
   assert.equal(fetchImpl.calls.length, 2);
   assert.equal(infos.length, 2);
+});
+
+test("pollOnce refreshes expiring credentials before syncing repos", async (t) => {
+  const { store } = await makePluginStore(t);
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const now = Date.now();
+  writeTokenRow(store, {
+    token: "gho_poll_stale_token",
+    refreshToken: "ghr_poll_old_refresh",
+    tokenExpiresAt: now + 1000,
+    refreshTokenExpiresAt: now + 1_000_000,
+    accountLogin: "acme",
+    keyInfo,
+  });
+  const a = seedTask(store);
+  bindGithubTask(store, a.task, { owner: "acme", repo: "one" });
+  let tokenCalls = 0;
+  let pullAuth = null;
+  const fetchImpl = fakeFetch(({ url, opts }) => {
+    if (url === "https://github.com/login/oauth/access_token") {
+      tokenCalls++;
+      const body = JSON.parse(opts.body);
+      assert.equal(body.client_id, DEFAULT_DEVICE_CLIENT_ID);
+      assert.equal(body.grant_type, "refresh_token");
+      assert.equal(body.refresh_token, "ghr_poll_old_refresh");
+      return response(200, {
+        access_token: "gho_poll_fresh_token",
+        refresh_token: "ghr_poll_new_refresh",
+        expires_in: 28800,
+        refresh_token_expires_in: 15897600,
+      });
+    }
+    assert.match(url, /\/repos\/acme\/one\/pulls\?state=closed/);
+    pullAuth = opts.headers.authorization;
+    return response(200, []);
+  });
+  const result = await pollOnce({
+    store,
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    fetchImpl,
+    now: () => Date.now(),
+  });
+  assert.equal(result.skipped, null);
+  assert.equal(result.repos.length, 1);
+  assert.equal(tokenCalls, 1);
+  assert.equal(pullAuth, "Bearer gho_poll_fresh_token");
+  const state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } });
+  assert.equal(state.refreshToken, "ghr_poll_new_refresh");
+});
+
+test("pollOnce reports transient refresh failures without invalidating credentials", async (t) => {
+  const { store } = await makePluginStore(t);
+  withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  const now = Date.now();
+  writeTokenRow(store, {
+    token: "gho_poll_stale_token",
+    refreshToken: "ghr_poll_old_refresh",
+    tokenExpiresAt: now + 1000,
+    refreshTokenExpiresAt: now + 1_000_000,
+    accountLogin: "acme",
+    keyInfo,
+  });
+  const a = seedTask(store);
+  bindGithubTask(store, a.task, { owner: "acme", repo: "one" });
+  const fetchImpl = fakeFetch(({ url }) => {
+    assert.equal(url, "https://github.com/login/oauth/access_token");
+    return response(503, { error: "server_error", error_description: "down" });
+  });
+  const warns = [];
+  const result = await pollOnce({
+    store,
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    fetchImpl,
+    now: () => Date.now(),
+    logger: { warn: (message) => warns.push(message) },
+  });
+  assert.equal(result.skipped, "error");
+  assert.equal(result.reason, "refresh_failed");
+  assert.deepEqual(result.repos, []);
+  assert.match(result.error, /down/);
+  assert.equal(warns.length, 1);
+  const state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } });
+  assert.equal(state.connected, true);
+  assert.equal(state.disabled, false);
 });
 
 test("pollOnce stops on token rejection and reports disabled", async (t) => {

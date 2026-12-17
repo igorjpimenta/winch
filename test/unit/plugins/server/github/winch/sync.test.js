@@ -282,6 +282,54 @@ test("syncRepo backs off on 429/403 without advancing the cursor", async (t) => 
   assert.equal(rate403.backoffUntil, at + 31_000);
 });
 
+test("syncRepo retries once on 401 through refreshAuth", async (t) => {
+  const { store } = await makePluginStore(t);
+  const auths = [];
+  const fetchImpl = pageFetch(({ opts }) => {
+    auths.push(opts.headers.authorization);
+    return auths.length === 1
+      ? response(401, { message: "Bad credentials" })
+      : response(200, []);
+  });
+  let refreshes = 0;
+  const out = await syncRepo({
+    store,
+    owner: "acme",
+    repo: "site",
+    token: "gho_stale",
+    fetchImpl,
+    now: () => BASE,
+    refreshAuth: async () => {
+      refreshes++;
+      return { connected: true, token: "gho_fresh" };
+    },
+  });
+  assert.equal(refreshes, 1);
+  assert.equal(auths.length, 2);
+  assert.deepEqual(auths, ["Bearer gho_stale", "Bearer gho_fresh"]);
+  assert.equal(out.skipped, null);
+});
+
+test("syncRepo reports disabled when refreshAuth cannot recover a 401", async (t) => {
+  const { store } = await makePluginStore(t);
+  const out = await syncRepo({
+    store,
+    owner: "acme",
+    repo: "site",
+    token: "gho_stale",
+    fetchImpl: pageFetch(() => response(401, { message: "Bad credentials" })),
+    now: () => BASE,
+    refreshAuth: async () => ({
+      connected: false,
+      disabled: true,
+      reason: "refresh_token_rejected",
+    }),
+  });
+  assert.equal(out.skipped, "disabled");
+  assert.equal(out.reason, "refresh_token_rejected");
+  assert.equal(out.disabled, true);
+});
+
 test("syncRepo 401 invalidates the token, returns disabled and keeps cursor", async (t) => {
   const { store } = await makePluginStore(t);
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });

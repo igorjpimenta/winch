@@ -7,9 +7,9 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   HOST,
-  assertUsableCredentials,
   evaluateCredentials,
 } from "./tokens.js";
+import { refreshStoredCredentials, requireFreshCredentials } from "./oauth.js";
 import { openPullRequest, parseGitHubRepo } from "./pr.js";
 import { pushWithToken, headSha } from "./git-push.js";
 import { listGitHubRepos, syncRepo } from "./sync.js";
@@ -62,7 +62,7 @@ function requireCheckedOutGitHubRepo(store, itemId) {
 
 export const actions = {
   async push({ store, itemId }) {
-    const state = assertUsableCredentials({ store, env: process.env, host: HOST });
+    const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
     const { row, owner, repo } = requireCheckedOutGitHubRepo(store, itemId);
     const branch = row.branch;
     await pushWithToken({
@@ -92,18 +92,19 @@ export const actions = {
   },
 
   async pr_open({ store, itemId, args = {} }) {
-    const state = assertUsableCredentials({ store, env: process.env, host: HOST });
+    const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
     return openPullRequest({
       store,
       itemId,
       args,
       state,
       env: process.env,
+      refreshAuth: () => refreshStoredCredentials({ store, env: process.env, host: HOST }),
     });
   },
 
   async sync({ store, itemId }) {
-    const state = assertUsableCredentials({ store, env: process.env, host: HOST });
+    const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
     if (!itemId) throw new Error("itemId is required");
     const task = store.task.get(itemId);
     if (!task) throw new Error(`not found: ${itemId}`);
@@ -120,6 +121,7 @@ export const actions = {
       repo: parsed.repo,
       token: state.token,
       env: process.env,
+      refreshAuth: () => refreshStoredCredentials({ store, env: process.env, host: HOST }),
     });
     return { itemId, ...summary };
   },

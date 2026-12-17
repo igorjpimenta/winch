@@ -1,11 +1,13 @@
 // tokens.js — WINCH_GITHUB_TOKEN_KEY parsing, AES-256-GCM encryption at rest,
-// and the github_tokens row API. Plaintext never leaves this module except as
-// the bearer token passed to GitHub API headers or git's child environment.
+// refresh leases, and the github_tokens row API. Plaintext never leaves this
+// module except as bearer/refresh material passed to GitHub API requests or
+// git's child environment.
 
 import crypto from "node:crypto";
 
 export const HOST = "github.com";
 export const AAD_PREFIX = "winch-github-token:v1:";
+export const REFRESH_LEASE_PREFIX = "token_refresh:";
 
 function validBase64Key(raw) {
   if (/^[A-Za-z0-9+/]{43}=$/.test(raw) || /^[A-Za-z0-9+/]{43}$/.test(raw)) {
@@ -62,6 +64,52 @@ export function decryptToken(encrypted, key, host = HOST) {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
 }
 
+function encodeTokenPayload({
+  token,
+  tokenType = null,
+  scope = null,
+  refreshToken = null,
+  tokenExpiresAt = null,
+  refreshTokenExpiresAt = null,
+}) {
+  return JSON.stringify({
+    v: 2,
+    token,
+    tokenType: typeof tokenType === "string" && tokenType !== "" ? tokenType : null,
+    scope: typeof scope === "string" ? scope : null,
+    refreshToken: typeof refreshToken === "string" && refreshToken !== "" ? refreshToken : null,
+    tokenExpiresAt: Number.isFinite(tokenExpiresAt) ? Math.trunc(tokenExpiresAt) : null,
+    refreshTokenExpiresAt: Number.isFinite(refreshTokenExpiresAt) ? Math.trunc(refreshTokenExpiresAt) : null,
+  });
+}
+
+function decodeTokenPayload(text) {
+  if (typeof text !== "string" || text === "") throw new Error("empty token payload");
+  if (!text.startsWith("{")) {
+    return {
+      token: text,
+      tokenType: null,
+      scope: null,
+      refreshToken: null,
+      tokenExpiresAt: null,
+      refreshTokenExpiresAt: null,
+    };
+  }
+  let data = null;
+  try { data = JSON.parse(text); } catch {}
+  if (!data || data.v !== 2 || typeof data.token !== "string" || data.token === "") {
+    throw new Error("malformed token payload");
+  }
+  return {
+    token: data.token,
+    tokenType: typeof data.tokenType === "string" && data.tokenType !== "" ? data.tokenType : null,
+    scope: typeof data.scope === "string" ? data.scope : null,
+    refreshToken: typeof data.refreshToken === "string" && data.refreshToken !== "" ? data.refreshToken : null,
+    tokenExpiresAt: Number.isFinite(data.tokenExpiresAt) ? data.tokenExpiresAt : null,
+    refreshTokenExpiresAt: Number.isFinite(data.refreshTokenExpiresAt) ? data.refreshTokenExpiresAt : null,
+  };
+}
+
 function tableExists(store, name) {
   try {
     return Boolean(store.db.prepare(
@@ -77,9 +125,27 @@ export function readTokenRow(store, host = HOST) {
   return store.db.prepare("SELECT * FROM github_tokens WHERE host=?").get(host) ?? null;
 }
 
-export function writeTokenRow(store, { host = HOST, token, accountLogin = null, keyInfo, at = Date.now() } = {}) {
+export function writeTokenRow(store, {
+  host = HOST,
+  token,
+  tokenType = null,
+  scope = null,
+  refreshToken = null,
+  tokenExpiresAt = null,
+  refreshTokenExpiresAt = null,
+  accountLogin = null,
+  keyInfo,
+  at = Date.now(),
+} = {}) {
   if (!keyInfo?.ok) throw new Error(`plugin disabled: ${keyInfo?.reason ?? "token_key_invalid"}`);
-  const encrypted = encryptToken(token, keyInfo.key, host);
+  const encrypted = encryptToken(encodeTokenPayload({
+    token,
+    tokenType,
+    scope,
+    refreshToken,
+    tokenExpiresAt,
+    refreshTokenExpiresAt,
+  }), keyInfo.key, host);
   store.db.prepare(`
     INSERT INTO github_tokens(
       host, account_login, token_ciphertext, token_iv, token_tag,
@@ -106,6 +172,95 @@ export function writeTokenRow(store, { host = HOST, token, accountLogin = null, 
   return readTokenRow(store, host);
 }
 
+export function writeRefreshedTokenRow(store, {
+  host = HOST,
+  expectedTokenCiphertext,
+  token,
+  tokenType = null,
+  scope = null,
+  refreshToken = null,
+  tokenExpiresAt = null,
+  refreshTokenExpiresAt = null,
+  accountLogin = null,
+  keyInfo,
+  at = Date.now(),
+} = {}) {
+  if (!keyInfo?.ok) throw new Error(`plugin disabled: ${keyInfo?.reason ?? "token_key_invalid"}`);
+  if (typeof expectedTokenCiphertext !== "string" || expectedTokenCiphertext === "") {
+    throw new Error("github: expected token ciphertext is required");
+  }
+  const encrypted = encryptToken(encodeTokenPayload({
+    token,
+    tokenType,
+    scope,
+    refreshToken,
+    tokenExpiresAt,
+    refreshTokenExpiresAt,
+  }), keyInfo.key, host);
+  const result = store.db.prepare(`
+    UPDATE github_tokens
+       SET token_ciphertext=?,
+           token_iv=?,
+           token_tag=?,
+           key_fingerprint=?,
+           account_login=COALESCE(?, account_login),
+           invalidated_at=NULL,
+           invalidated_reason=NULL,
+           updated_at=?
+     WHERE host=? AND token_ciphertext=? AND invalidated_at IS NULL
+  `).run(
+    encrypted.token_ciphertext,
+    encrypted.token_iv,
+    encrypted.token_tag,
+    keyInfo.fingerprint,
+    accountLogin,
+    at,
+    host,
+    expectedTokenCiphertext,
+  );
+  return result.changes > 0;
+}
+
+export function acquireRefreshLease({ store, host = HOST, owner, ttlMs, at = Date.now() } = {}) {
+  if (typeof owner !== "string" || owner === "") throw new Error("github: refresh lease owner is required");
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new Error("github: refresh lease ttlMs must be positive");
+  const name = `${REFRESH_LEASE_PREFIX}${host}`;
+  const db = store.db;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db.prepare(
+      "SELECT owner, expires_at FROM github_poll_leases WHERE name=?"
+    ).get(name);
+    if (row && row.owner !== owner && row.expires_at > at) {
+      db.exec("COMMIT");
+      return false;
+    }
+    db.prepare(`
+      INSERT INTO github_poll_leases(name, owner, expires_at, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(name) DO UPDATE SET
+        owner=excluded.owner,
+        expires_at=excluded.expires_at,
+        updated_at=excluded.updated_at
+    `).run(name, owner, at + ttlMs, at);
+    db.exec("COMMIT");
+    return true;
+  } catch (err) {
+    try { db.exec("ROLLBACK"); } catch {}
+    throw err;
+  }
+}
+
+export function releaseRefreshLease({ store, host = HOST, owner } = {}) {
+  try {
+    return store.db.prepare(
+      "DELETE FROM github_poll_leases WHERE name=? AND owner=?"
+    ).run(`${REFRESH_LEASE_PREFIX}${host}`, owner).changes > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function markTokenInvalidated(store, host = HOST, reason = "token_invalidated", at = Date.now()) {
   if (!tableExists(store, "github_tokens")) return false;
   const result = store.db.prepare(`
@@ -123,85 +278,93 @@ export function deleteTokenRow(store, host = HOST) {
   return store.db.prepare("DELETE FROM github_tokens WHERE host=?").run(host).changes > 0;
 }
 
+function tokenState({
+  host,
+  keyInfo,
+  keyFingerprint = null,
+  row = null,
+  token = null,
+  connected = false,
+  disabled = false,
+  reason = null,
+  unauthenticated = false,
+  payload = null,
+}) {
+  return {
+    host,
+    keyInfo,
+    keyFingerprint,
+    token,
+    tokenType: payload?.tokenType ?? null,
+    scope: payload?.scope ?? null,
+    refreshToken: payload?.refreshToken ?? null,
+    tokenExpiresAt: payload?.tokenExpiresAt ?? null,
+    refreshTokenExpiresAt: payload?.refreshTokenExpiresAt ?? null,
+    row,
+    connected,
+    disabled,
+    reason,
+    unauthenticated,
+  };
+}
+
 export function evaluateTokenRow({ row, keyInfo, host = HOST }) {
   if (!keyInfo?.ok) {
-    return {
+    return tokenState({
       host,
       keyInfo,
-      keyFingerprint: null,
-      token: null,
-      row,
-      connected: false,
       disabled: true,
       reason: keyInfo?.reason ?? "token_key_invalid",
-      unauthenticated: false,
-    };
+    });
   }
   if (!row) {
-    return {
+    return tokenState({
       host,
       keyInfo,
       keyFingerprint: keyInfo.fingerprint,
-      token: null,
-      row: null,
-      connected: false,
-      disabled: false,
-      reason: null,
       unauthenticated: true,
-    };
+    });
   }
   if (row.invalidated_at != null) {
-    return {
+    return tokenState({
       host,
       keyInfo,
       keyFingerprint: keyInfo.fingerprint,
-      token: null,
       row,
-      connected: false,
       disabled: true,
       reason: row.invalidated_reason || "token_invalidated",
-      unauthenticated: false,
-    };
+    });
   }
   if (row.key_fingerprint !== keyInfo.fingerprint) {
-    return {
+    return tokenState({
       host,
       keyInfo,
       keyFingerprint: keyInfo.fingerprint,
-      token: null,
       row,
-      connected: false,
       disabled: true,
       reason: "token_undecryptable",
-      unauthenticated: false,
-    };
+    });
   }
   try {
-    const token = decryptToken(row, keyInfo.key, host);
-    if (!token) throw new Error("empty token");
-    return {
+    const payload = decodeTokenPayload(decryptToken(row, keyInfo.key, host));
+    return tokenState({
       host,
       keyInfo,
       keyFingerprint: keyInfo.fingerprint,
-      token,
       row,
+      token: payload.token,
+      payload,
       connected: true,
-      disabled: false,
-      reason: null,
-      unauthenticated: false,
-    };
+    });
   } catch {
-    return {
+    return tokenState({
       host,
       keyInfo,
       keyFingerprint: keyInfo.fingerprint,
-      token: null,
       row,
-      connected: false,
       disabled: true,
       reason: "token_undecryptable",
-      unauthenticated: false,
-    };
+    });
   }
 }
 
@@ -211,8 +374,7 @@ export function evaluateCredentials({ store, env = process.env, host = HOST } = 
   return evaluateTokenRow({ row, keyInfo, host });
 }
 
-export function assertUsableCredentials({ store, env = process.env, host = HOST } = {}) {
-  const state = evaluateCredentials({ store, env, host });
+export function assertUsableState(state) {
   if (state.disabled) {
     const err = new Error(`plugin disabled: ${state.reason}`);
     err.code = "plugin_disabled";
@@ -225,4 +387,8 @@ export function assertUsableCredentials({ store, env = process.env, host = HOST 
     throw err;
   }
   return state;
+}
+
+export function assertUsableCredentials({ store, env = process.env, host = HOST } = {}) {
+  return assertUsableState(evaluateCredentials({ store, env, host }));
 }

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runGithubCommand } from "../../../../../../plugins/server/github/winch/cli.js";
 import { acquireLease } from "../../../../../../plugins/server/github/winch/poll.js";
-import { HOST, parseTokenKey, readTokenRow, writeTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
+import { HOST, evaluateCredentials, parseTokenKey, readTokenRow, writeTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
 import {
   PLUGIN_VERSION,
   TOKEN_KEY,
@@ -61,7 +61,7 @@ test("login CLI uses GitHub device flow and stores encrypted credentials", async
     if (String(url) === "https://github.com/login/device/code") {
       const body = JSON.parse(opts.body);
       assert.equal(body.scope, "repo read:user");
-      assert.equal(body.client_id, "178c6fc778ccc68e1d6a");
+      assert.equal(body.client_id, "Ov23lib5oh6nQrYI2HhJ");
       return response(200, {
         device_code: "device-secret-code",
         user_code: "ABCD-EFGH",
@@ -72,9 +72,18 @@ test("login CLI uses GitHub device flow and stores encrypted credentials", async
     }
     if (String(url) === "https://github.com/login/oauth/access_token") {
       const body = JSON.parse(opts.body);
+      assert.deepEqual(Object.keys(body).sort(), ["client_id", "device_code", "grant_type"]);
       assert.equal(body.device_code, "device-secret-code");
       assert.equal(body.grant_type, "urn:ietf:params:oauth:grant-type:device_code");
-      return response(200, { access_token: accessToken, token_type: "bearer", scope: "repo,read:user" });
+      assert.equal(body.client_id, "Ov23lib5oh6nQrYI2HhJ");
+      return response(200, {
+        access_token: accessToken,
+        token_type: "bearer",
+        scope: "repo,read:user",
+        expires_in: 28800,
+        refresh_token: "ghr_cli_refresh_token",
+        refresh_token_expires_in: 15897600,
+      });
     }
     if (String(url) === "https://api.github.com/user") {
       return response(200, { login: "octocat" });
@@ -100,9 +109,17 @@ test("login CLI uses GitHub device flow and stores encrypted credentials", async
   assert.match(printed, /Logged in to GitHub as octocat/);
   assert.equal(printed.includes(accessToken), false);
   assert.equal(printed.includes("device-secret-code"), false);
+  assert.equal(printed.includes("ghr_cli_refresh_token"), false);
   const row = readTokenRow(store);
   assert.equal(row.account_login, "octocat");
   assert.equal(JSON.stringify(row).includes(accessToken), false);
+  assert.equal(JSON.stringify(row).includes("ghr_cli_refresh_token"), false);
+  const state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } });
+  assert.equal(state.connected, true);
+  assert.equal(state.refreshToken, "ghr_cli_refresh_token");
+  assert.equal(typeof state.tokenExpiresAt, "number");
+  assert.equal(typeof state.refreshTokenExpiresAt, "number");
+  assert.ok(state.refreshTokenExpiresAt > state.tokenExpiresAt);
 });
 
 test("status reports local credentials, poll config, cursor and lease without secrets", async (t) => {
@@ -147,6 +164,9 @@ test("status reports local credentials, poll config, cursor and lease without se
   assert.equal(data.reason, null);
   assert.equal(data.accountLogin, "octocat");
   assert.equal(data.keyFingerprint, keyInfo.fingerprint);
+  assert.equal(data.tokenExpiresAt, null);
+  assert.equal(data.refreshTokenExpiresAt, null);
+  assert.equal(data.hasRefreshToken, false);
   assert.equal(data.pollMs, 5000);
   assert.equal(data.poll.intervalMs, 5000);
   assert.equal(data.poll.enabled, true);
@@ -158,6 +178,35 @@ test("status reports local credentials, poll config, cursor and lease without se
     ["acme", "site", "github.com/acme/site", 500, 1000],
   ]);
   for (const secret of ["gho_status_token", TOKEN_KEY]) {
+    assert.equal(stdout.toString().includes(secret), false, secret);
+  }
+});
+
+test("status reports expiry metadata without exposing token material", async (t) => {
+  const { store } = await makePluginStore(t);
+  const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  writeTokenRow(store, {
+    token: "gho_status_access_token",
+    refreshToken: "ghr_status_refresh_token",
+    tokenExpiresAt: 111_000,
+    refreshTokenExpiresAt: 222_000,
+    accountLogin: "octocat",
+    keyInfo,
+  });
+  const stdout = memoryWriter();
+  const code = await runGithubCommand(["status"], {
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    openStore: () => openStore(store),
+    stdout,
+    stderr: memoryWriter(),
+  });
+  assert.equal(code, 0);
+  const data = JSON.parse(stdout.toString());
+  assert.equal(data.connected, true);
+  assert.equal(data.tokenExpiresAt, 111_000);
+  assert.equal(data.refreshTokenExpiresAt, 222_000);
+  assert.equal(data.hasRefreshToken, true);
+  for (const secret of ["gho_status_access_token", "ghr_status_refresh_token", TOKEN_KEY]) {
     assert.equal(stdout.toString().includes(secret), false, secret);
   }
 });

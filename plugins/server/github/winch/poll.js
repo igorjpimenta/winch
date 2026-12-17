@@ -3,6 +3,7 @@
 // idempotent so lease expiry handoff cannot duplicate closures or artifacts.
 
 import crypto from "node:crypto";
+import { ensureFreshCredentials, refreshStoredCredentials } from "./oauth.js";
 import { HOST, evaluateCredentials } from "./tokens.js";
 import { listGitHubRepos, syncRepo } from "./sync.js";
 
@@ -92,7 +93,14 @@ export async function pollOnce({
   fetchImpl = fetch,
   now = Date.now,
 } = {}) {
-  const initial = evaluateCredentials({ store, env, host: HOST });
+  let initial;
+  try {
+    initial = await ensureFreshCredentials({ store, env, host: HOST, fetchImpl, now });
+  } catch (err) {
+    const message = String(err?.message ?? err);
+    logger?.warn?.(`winch: github token refresh failed: ${message}`);
+    return { skipped: "error", reason: "refresh_failed", error: message, repos: [] };
+  }
   if (initial.disabled) {
     return { skipped: "disabled", reason: initial.reason, repos: [] };
   }
@@ -119,6 +127,13 @@ export async function pollOnce({
         fetchImpl,
         now,
         logger,
+        refreshAuth: () => refreshStoredCredentials({
+          store,
+          env,
+          host: repo.host,
+          fetchImpl,
+          now,
+        }),
       });
       repos.push(summary);
       if (summary.disabled) {

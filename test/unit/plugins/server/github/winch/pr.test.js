@@ -320,6 +320,39 @@ test("openPullRequest refuses non-in_progress tasks without an attached artifact
   );
 });
 
+test("openPullRequest retries once after a 401 rotates the token via refreshAuth", async (t) => {
+  const { store } = await makePluginStore(t);
+  const { task } = seedTask(store);
+  bindGithubTask(store, task);
+  const mock = mockGitHub();
+  let first = true;
+  const fetchImpl = async (url, opts = {}) => {
+    if (first) {
+      first = false;
+      assert.equal(opts.headers.authorization, "Bearer gho_old");
+      return response(401, { message: "Bad credentials" });
+    }
+    assert.equal(opts.headers.authorization, "Bearer gho_fresh");
+    return mock.fetchImpl(url, opts);
+  };
+  let refreshes = 0;
+  const result = await openPullRequest({
+    store,
+    itemId: task.id,
+    args: {},
+    state: { token: "gho_old" },
+    fetchImpl,
+    now: () => 300,
+    refreshAuth: async () => {
+      refreshes++;
+      return { connected: true, token: "gho_fresh" };
+    },
+  });
+  assert.equal(refreshes, 1);
+  assert.equal(result.created, true);
+  assert.equal(result.number, 42);
+});
+
 test("GitHub 401 during pr_open invalidates the stored token and disables the plugin", async (t) => {
   const { store } = await makePluginStore(t);
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
