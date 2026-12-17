@@ -10,7 +10,7 @@ import {
   visibleTools,
 } from "../../../../src/profiles/access.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
-import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
 
 const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });

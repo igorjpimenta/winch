@@ -5,7 +5,9 @@ import { makeHarness, ATLAS, WORKER } from "./_harness.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 import { compileProfilesText } from "../../../../src/profiles/index.js";
 import { resolveAccess } from "../../../../src/profiles/access.js";
-import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
+import { createCapabilityGrantAdapter } from "../../../../src/tools/capability.js";
+import { CAPABILITY_TOOL_META } from "../../../../src/tools/definitions.js";
 
 const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 const SNAPSHOT = compileProfilesText(`profiles:
@@ -360,4 +362,43 @@ test("ownership bypass only applies when the profile sets bypassOwnership", asyn
   const bypass = await h.handle("backlog_capability_bind", args, WORKER, null, BYPASS_ACCESS);
   assert.equal(bypass.details.status, "ok");
   assert.equal(JSON.parse(bypass.content[0].text).state, "bound");
+});
+
+test("capability adapter requires a runtime registry", () => {
+  assert.throws(() => createCapabilityGrantAdapter(), /requires the runtime capability registry/);
+  assert.throws(() => createCapabilityGrantAdapter({ capabilities: null }), /requires the runtime capability registry/);
+});
+
+test("capability adapter maps dispatch tools, classes and runtime extension verbs", () => {
+  const repo = CAPABILITIES.repo;
+  const capabilities = {
+    ...CAPABILITIES,
+    repo: {
+      ...repo,
+      meta: {
+        ...repo.meta,
+        verbs: {
+          ...repo.meta.verbs,
+          github_sync: {
+            class: "prepare",
+            network: true,
+            args: { type: "object", properties: { storyId: { type: "string" } } },
+          },
+        },
+      },
+    },
+  };
+  const adapter = createCapabilityGrantAdapter({ capabilities });
+  assert.deepEqual(adapter.toolNames, Object.keys(CAPABILITY_TOOL_META));
+  const readSpec = adapter.toolSpec("backlog_capability_read");
+  assert.deepEqual(readSpec.selectorPath, ["name"]);
+  assert.equal(readSpec.defaultEnvelopeAction, "read");
+  const bindSpec = adapter.toolSpec("backlog_capability_bind");
+  assert.deepEqual(bindSpec.selectorPath, ["capability"]);
+  assert.equal(bindSpec.defaultEnvelopeAction, null);
+  const repoActions = adapter.entities().find((entity) => entity.name === "repo").actions;
+  const sync = repoActions.find((action) => action.name === "github_sync");
+  assert.equal(sync.class, "prepare");
+  assert.equal(adapter.admitsAction(readSpec, {}, sync), false);
+  assert.equal(adapter.admitsAction(bindSpec, {}, sync), false);
 });

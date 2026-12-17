@@ -8,7 +8,7 @@ import { createToolHandlers } from "../../../../src/tools/index.js";
 import { compileProfilesText } from "../../../../src/profiles/index.js";
 import { resolveAccess } from "../../../../src/profiles/access.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
-import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 
 const TEST_SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 

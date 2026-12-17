@@ -8,7 +8,7 @@ import {
   parseProfiles,
 } from "../../../../src/profiles/compile.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
-import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 
 const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 

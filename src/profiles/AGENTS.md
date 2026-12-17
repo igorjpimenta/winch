@@ -7,10 +7,10 @@ contract is [`README.md`](README.md).
 Profiles depend on a tool grant surface (`surface.js`), not on capability
 internals. Direct tools compile to one flat constraint; dispatched tools
 delegate their action catalogue, argument schema and action/class admission to
-an adapter supplied by the tool owner. The capability adapter lives in
-`src/tools/capability-grants.js` and is composed with the runtime capability
-registry by the HTTP and CLI entry points. `src/profiles/*` imports no
-capability registry.
+an adapter supplied by the tool owner. `src/tools/tool-surface.js` composes the
+adapters; the capability adapter lives beside capability dispatch in
+`src/tools/capability.js` and is combined with the runtime capability registry
+there. `src/profiles/*` imports no capability registry.
 
 ## Layout
 
@@ -26,11 +26,11 @@ capability registry.
 | `src/profiles/lifecycle.js` | accept/reject, last-good fallback, CLI loader, watcher |
 | `src/profiles/README.md` | profiles and token contract |
 | `src/profiles/access.js` | request scope, visibility, single `authorizeToolCall` gate and constraint evaluation |
-| `src/tools/capability-grants.js` | capability-dispatch adapter for the profile surface |
+| `src/tools/tool-surface.js` | composition root: builds the runtime tool surface from tool-owner adapters |
 | `src/tools/ownership.js` | shared ownership precondition and profile bypass check |
 | `src/store/mcp-tokens.js` | hashed token store (`mcp_tokens`) |
 | `src/mcp/http.js` | bearer auth, per-request profile token resolution, HTTP 403 denials |
-| `src/tools/capability.js` | capability verb dispatch and ownership gates |
+| `src/tools/capability.js` | capability verb dispatch, ownership gates and the profile grant adapter |
 | `test/unit/src/profiles/index.test.js` | facade exports |
 | `test/unit/src/profiles/common.test.js` | paths, errors, value guards |
 | `test/unit/src/profiles/yaml.test.js` | strict parsing and line diagnostics |
@@ -40,7 +40,7 @@ capability registry.
 | `test/unit/src/profiles/compile.test.js` | root shape, inheritance and snapshots |
 | `test/unit/src/profiles/lifecycle.test.js` | last-good fallback, rejected copies, watcher |
 | `test/unit/src/profiles/access.test.js` | visibility, constraint reasons, ownership bypass |
-| `test/unit/src/tools/capability-grants.test.js` | capability adapter and runtime extensions |
+| `test/unit/src/tools/tool-surface.test.js` | runtime tool surface composition and extensions |
 | `test/unit/src/tools/ownership.test.js` | shared ownership gate and bypass semantics |
 | `test/unit/src/store/mcp-tokens.test.js` | token hashing, resolve and revocation |
 | `test/unit/src/mcp/http.test.js` | startup, auth, filtering, denials and reload |

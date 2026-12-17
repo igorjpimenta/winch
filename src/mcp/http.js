@@ -33,7 +33,7 @@ import {
   resolveAccess,
   visibleTools,
 } from "../profiles/access.js";
-import { createRuntimeToolSurface } from "../tools/capability-grants.js";
+import { createRuntimeToolSurface } from "../tools/tool-surface.js";
 import {
   createProfilesManager,
   defaultProfilesPath,

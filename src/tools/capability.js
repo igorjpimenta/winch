@@ -281,3 +281,46 @@ export function createCapabilityTools({ store, logger }) {
     backlog_capability_admin: action("admin", "backlog_capability_admin"),
   };
 }
+
+export function createCapabilityGrantAdapter({ capabilities } = {}) {
+  if (!capabilities || typeof capabilities !== "object") {
+    throw new Error("winch: capability grant adapter requires the runtime capability registry");
+  }
+  const entityNames = Object.keys(capabilities);
+  return {
+    toolNames: Object.keys(CAPABILITY_TOOL_META),
+    entityLabel: "capability",
+    actionLabel: "verb",
+    entityReason: "capability_not_granted",
+    actionReason: "verb_not_granted",
+    detailKeys: { entity: "capability", action: "verb" },
+    defaultEnvelopeLabel: "default read envelope",
+    toolSpec(toolName) {
+      const meta = CAPABILITY_TOOL_META[toolName];
+      if (!meta) return null;
+      return {
+        selectorPath: [meta.capabilityArg],
+        actionPath: ["verb"],
+        actionArgsPath: ["args"],
+        class: meta.class,
+        defaultEnvelopeAction: meta.class === "read" ? "read" : null,
+      };
+    },
+    entities() {
+      return entityNames.map((name) => {
+        const verbs = capabilities[name]?.meta?.verbs ?? {};
+        return {
+          name,
+          actions: Object.entries(verbs).map(([verb, meta]) => ({
+            name: verb,
+            schema: meta.args,
+            class: meta.class ?? null,
+          })),
+        };
+      });
+    },
+    admitsAction(spec, _entity, action) {
+      return action.class === spec.class;
+    },
+  };
+}

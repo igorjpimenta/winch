@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { lastGoodPath } from "../../../../src/profiles/common.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
-import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 import {
   ProfilesManager,
   createProfilesManager,

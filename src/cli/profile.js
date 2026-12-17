@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { defaultProfilesPath, loadProfilesForCli } from "../profiles/index.js";
-import { createRuntimeToolSurface } from "../tools/capability-grants.js";
+import { createRuntimeToolSurface } from "../tools/tool-surface.js";
 import { fail, makeLogger } from "./runtime.js";
 
 export async function runProfile({ rest, openStore }) {

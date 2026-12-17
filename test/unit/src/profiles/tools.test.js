@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 import { parseYaml } from "../../../../src/profiles/yaml.js";
 import { compileProfileTools } from "../../../../src/profiles/tools.js";
-import { createRuntimeToolSurface } from "../../../../src/tools/capability-grants.js";
+import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 
 const FILE = "/tmp/profiles.yaml";
 const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
