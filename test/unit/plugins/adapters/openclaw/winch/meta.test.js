@@ -7,8 +7,16 @@ import { isWinchTool, buildWinchMeta } from "../../../../../../plugins/adapters/
 test("isWinchTool matches the mcp__winch__ naming and rejects other tools", () => {
   assert.equal(isWinchTool("mcp__winch__backlog_claim"), true);
   assert.equal(isWinchTool("mcp__winch__backlog_done"), true);
+  assert.equal(isWinchTool("mcp__plugin_winch_winch__backlog_claim"), true);
+  assert.equal(isWinchTool("winch__backlog_claim"), true);
+  assert.equal(isWinchTool("winch_backlog_claim"), true);
   assert.equal(isWinchTool("mcp__gbrain__query"), false);
   assert.equal(isWinchTool("bash"), false);
+  assert.equal(isWinchTool("prefix_winch"), false);
+  assert.equal(isWinchTool("winch"), false);
+  assert.equal(isWinchTool("winch__"), false);
+  assert.equal(isWinchTool("my_winch_tool"), false);
+  assert.equal(isWinchTool("mcp__other__winch__backlog_claim"), false);
   assert.equal(isWinchTool(undefined), false);
 });
 
