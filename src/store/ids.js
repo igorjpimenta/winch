@@ -22,3 +22,5 @@ export function newAdmissionId() { return `ADM-${suffix()}`; }
 export function newWorkspaceId() { return `WS-${suffix()}`; }
 export function newCheckoutId() { return `CHK-${suffix()}`; }
 export function newMcpTokenId() { return `MTK-${suffix()}`; }
+export function newApprovalId() { return `APR-${suffix()}`; }
+export function newRuntimeId() { return `SRV-${suffix()}`; }

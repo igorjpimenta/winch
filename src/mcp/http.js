@@ -12,7 +12,7 @@
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
@@ -32,8 +32,11 @@ import {
   authorizeToolCall,
   fullAccess,
   resolveAccess,
+  shouldAskToolCall,
   visibleTools,
 } from "../profiles/access.js";
+import { createApprovalBroker, processApprovalGate } from "../approvals/runtime.js";
+import { newRuntimeId } from "../store/ids.js";
 import { createRuntimeToolSurface } from "../tools/tool-surface.js";
 import {
   createProfilesManager,
@@ -81,6 +84,19 @@ function localRequest(req, boundHost) {
   } catch {
     return false;
   }
+}
+
+function runtimeBaseUrl(boundHost, port) {
+  let hostPart = String(boundHost ?? "127.0.0.1");
+  if (hostPart === "0.0.0.0") hostPart = "127.0.0.1";
+  else if (hostPart === "::" || hostPart === "[::]") hostPart = "[::1]";
+  else if (hostPart.includes(":") && !hostPart.startsWith("[")) hostPart = `[${hostPart}]`;
+  return `http://${hostPart}:${port}`;
+}
+
+function loopbackRemote(req) {
+  const remote = String(req.socket?.remoteAddress ?? "").toLowerCase();
+  return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
 }
 
 function singleHeader(req, name) {
@@ -198,6 +214,9 @@ export async function startMcpHttpServer({
   const sessions = new Map();
   const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
   const defsByName = new Map(TOOL_DEFS.map((def) => [def.name, def]));
+  const serverId = newRuntimeId();
+  const runtimeToken = randomBytes(32).toString("hex");
+  const approvalBroker = createApprovalBroker();
 
   async function sessionFor() {
     const server = new Server(
@@ -247,6 +266,22 @@ export async function startMcpHttpServer({
         const base = auth.base;
         const identity = resolveIdentity({ meta: extra?._meta, args, base });
         logger?.info?.(`winch: ${name} from ${identitySessionKey(identity)}`);
+        if (shouldAskToolCall(access, def, args)) {
+          const gate = await processApprovalGate({
+            store,
+            broker: approvalBroker,
+            serverId,
+            toolName: name,
+            args,
+            origin: {
+              harness: identity.harness,
+              agent: identity.agent,
+              session: identity.session,
+            },
+            signal: auth.abortSignal ?? extra?.signal ?? null,
+          });
+          if (gate.action === "reject") return gate.result;
+        }
         const res = await handle(name, args, identity, extra?._meta, access);
         return toMcpResult(res);
       } catch (err) {
@@ -273,6 +308,39 @@ export async function startMcpHttpServer({
       const url = new URL(req.url ?? "/", "http://x");
       if (url.pathname === "/health") {
         sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (url.pathname === "/internal/approvals/notify") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { error: "method not allowed" });
+          return;
+        }
+        if (!loopbackRemote(req) || !localRequest(req, host)) {
+          sendJson(res, 403, { error: "forbidden: loopback only" });
+          return;
+        }
+        const runtimeBearer = bearerFromRequest(req, runtimeToken);
+        if (!runtimeBearer) {
+          sendJson(res, 401, { error: "unauthorized: bad or missing runtime bearer" });
+          return;
+        }
+        let notifyBody;
+        try {
+          notifyBody = await readBody(req);
+        } catch {
+          sendJson(res, 400, { error: "invalid json" });
+          return;
+        }
+        const approvalId = notifyBody && typeof notifyBody === "object" && !Array.isArray(notifyBody)
+          && typeof notifyBody.approvalId === "string" && notifyBody.approvalId.trim() !== ""
+          ? notifyBody.approvalId
+          : null;
+        if (!approvalId) {
+          sendJson(res, 400, { error: "approvalId is required" });
+          return;
+        }
+        const outcome = approvalBroker.notify(approvalId);
+        sendJson(res, 200, { ok: true, ...outcome });
         return;
       }
       if (url.pathname !== "/mcp") {
@@ -350,11 +418,16 @@ export async function startMcpHttpServer({
         }
       }
 
+      const abortController = new AbortController();
+      res.on("close", () => {
+        if (!res.writableEnded) abortController.abort("client_disconnected");
+      });
+      req.on("aborted", () => abortController.abort("request_aborted"));
       req.auth = {
         token,
         clientId: access.profileName ?? "full",
         scopes: [],
-        extra: { access, base, profilesPath: fixedProfilesPath },
+        extra: { access, base, profilesPath: fixedProfilesPath, abortSignal: abortController.signal },
       };
       const sid = req.headers["mcp-session-id"];
       const session = typeof sid === "string" && sessions.has(sid)
@@ -376,17 +449,33 @@ export async function startMcpHttpServer({
       reject(err);
     });
     httpServer.listen(listenPort, host, () => {
+      const actualPort = httpServer.address().port;
+      try {
+        store.runtimeEndpoint.upsert({
+          id: serverId,
+          baseUrl: runtimeBaseUrl(host, actualPort),
+          token: runtimeToken,
+          pid: process.pid,
+          startedAt: Date.now(),
+        });
+      } catch (err) {
+        logger?.warn?.(`winch: failed to register MCP runtime endpoint: ${err?.message ?? err}`);
+      }
       const loaded = profiles.current ? `${profiles.current.profileNames.length} profiles loaded` : "unrestricted (no profiles file)";
       logger?.info?.(
-        `winch: mcp-http on http://${host}:${httpServer.address().port}/mcp (Streamable HTTP; WINCH_BEARER auth; ${loaded})`,
+        `winch: mcp-http on http://${host}:${actualPort}/mcp (Streamable HTTP; WINCH_BEARER auth; ${loaded})`,
       );
       resolve({
-        port: httpServer.address().port,
+        port: actualPort,
         host,
         profiles,
+        runtimeId: serverId,
         close: () => new Promise((res) => {
+          try { store.runtimeEndpoint.remove(serverId); } catch {}
+          approvalBroker.close();
           profiles.close();
           httpServer.close(() => res());
+          if (typeof httpServer.closeAllConnections === "function") httpServer.closeAllConnections();
         }),
       });
     });

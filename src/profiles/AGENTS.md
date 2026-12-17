@@ -25,21 +25,27 @@ there. `src/profiles/*` imports no capability registry.
 | `src/profiles/compile.js` | root shape, `extends`, snapshot compilation |
 | `src/profiles/lifecycle.js` | accept/reject, last-good fallback, CLI loader, watcher |
 | `src/profiles/README.md` | profiles and token contract |
-| `src/profiles/access.js` | request scope, visibility, single `authorizeToolCall` gate and constraint evaluation |
+| `src/profiles/access.js` | request scope, visibility, single `authorizeToolCall` gate, constraint evaluation and `shouldAskToolCall` |
 | `src/tools/tool-surface.js` | composition root: builds the runtime tool surface from tool-owner adapters |
 | `src/tools/ownership.js` | shared ownership precondition and profile bypass check |
 | `src/store/mcp-tokens.js` | hashed token store (`mcp_tokens`) |
-| `src/mcp/http.js` | bearer auth, per-request profile token resolution, HTTP 403 denials |
+| `src/store/approvals.js` | approval ledger, canonical fingerprint, create/decide/consume transitions |
+| `src/store/approval-park.js` | exact-state approval park/restore snapshots for any item kind |
+| `src/store/runtime-endpoints.js` | `mcp_runtime_endpoints` rows for loopback approval wake |
+| `src/approvals/runtime.js` | waiter broker, target extraction, ask gate flow and CLI notify retries |
+| `src/mcp/http.js` | bearer auth, per-request profile token resolution, HTTP 403 denials, ask gate and loopback notify |
 | `src/tools/capability.js` | capability verb dispatch, ownership gates and the profile grant adapter |
 | `test/unit/src/profiles/index.test.js` | facade exports |
 | `test/unit/src/profiles/common.test.js` | paths, errors, value guards |
 | `test/unit/src/profiles/yaml.test.js` | strict parsing and line diagnostics |
 | `test/unit/src/profiles/constraints.test.js` | constraint validation and deny warnings |
 | `test/unit/src/profiles/surface.test.js` | tool surface construction and adapter validation |
-| `test/unit/src/profiles/tools.test.js` | tool/verb compilation and wildcards |
+| `test/unit/src/profiles/tools.test.js` | tool/verb compilation, wildcards and ask map compilation |
 | `test/unit/src/profiles/compile.test.js` | root shape, inheritance and snapshots |
-| `test/unit/src/profiles/lifecycle.test.js` | last-good fallback, rejected copies, watcher |
-| `test/unit/src/profiles/access.test.js` | visibility, constraint reasons, ownership bypass |
+| `test/unit/src/profiles/lifecycle.test.js` | last-good fallback, rejected copies, warning comments, watcher |
+| `test/unit/src/profiles/access.test.js` | visibility, constraint reasons, ownership bypass and ask predicate |
+| `test/unit/src/store/approvals.test.js` | approval ledger, fingerprint, park/restore and runtime endpoint rows |
+| `test/unit/src/approvals/runtime.test.js` | waiter broker, gate flow, target extraction and notify semantics |
 | `test/unit/src/tools/tool-surface.test.js` | runtime tool surface composition and extensions |
 | `test/unit/src/tools/ownership.test.js` | shared ownership gate and bypass semantics |
 | `test/unit/src/store/mcp-tokens.test.js` | token hashing, resolve and revocation |
@@ -77,3 +83,10 @@ there. `src/profiles/*` imports no capability registry.
 - Profile authorization runs once through `authorizeToolCall` before tool-side
   class admission, toggle, ownership or schema checks. `bypassOwnership`
   applies through the shared ownership gate to direct and dispatched tools.
+- Ask maps compile against compiled grants and fail closed per entry: invalid,
+  unknown or ungranted entries warn and drop while the profile keeps loading.
+  Precedence is deny > ask > allow; the gate is HTTP-only and creates no MCP
+  approval tools. Approval identity excludes profile and transport keys.
+- Pending approvals have no timeout or polling. The CLI commits decisions and
+  wakes waiters through the loopback runtime endpoint; duplicate pending calls
+  create no task and approval consumes at most once.

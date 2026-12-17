@@ -5,7 +5,7 @@ import {
   deepMerge,
 } from "./common.js";
 import { parseYaml, frameError } from "./yaml.js";
-import { compileProfileTools } from "./tools.js";
+import { compileProfileAsk, compileProfileTools } from "./tools.js";
 
 function validateRootShape(value, doc, lineCounter) {
   if (!isPlainObject(value)) throw frameError(doc, lineCounter, [], "root must be a map with a profiles key");
@@ -30,12 +30,12 @@ function validateRootShape(value, doc, lineCounter) {
       throw frameError(doc, lineCounter, pPath, "profile must be a map");
     }
     for (const key of Object.keys(profile)) {
-      if (!["extends", "bypassOwnership", "tools"].includes(key)) {
+      if (!["extends", "bypassOwnership", "tools", "ask"].includes(key)) {
         throw frameError(
           doc,
           lineCounter,
           [...pPath, key],
-          `unknown profile key "${key}" (allowed: extends, bypassOwnership, tools)`,
+          `unknown profile key "${key}" (allowed: extends, bypassOwnership, tools, ask)`,
         );
       }
     }
@@ -52,6 +52,9 @@ function validateRootShape(value, doc, lineCounter) {
     }
     if (profile.tools !== undefined && !isPlainObject(profile.tools)) {
       throw frameError(doc, lineCounter, [...pPath, "tools"], "tools must be a map of tool name to body");
+    }
+    if (profile.ask !== undefined && !isPlainObject(profile.ask)) {
+      throw frameError(doc, lineCounter, [...pPath, "ask"], "ask must be a map of tool name to ask entry");
     }
     if (profile.extends === undefined && profile.tools === undefined) {
       throw frameError(doc, lineCounter, [...pPath, "tools"], "tools is required when extends is absent");
@@ -93,14 +96,19 @@ function resolveProfiles(rawProfiles, doc, lineCounter) {
         ? raw.bypassOwnership
         : (base?.bypassOwnership ?? false);
     let tools;
+    let ask;
     if (raw.extends !== undefined) {
       const baseTools = base?.tools ?? {};
       const childTools = raw.tools ?? {};
       tools = deepMerge(baseTools, childTools);
+      const baseAsk = base?.ask ?? {};
+      const childAsk = raw.ask ?? {};
+      ask = deepMerge(baseAsk, childAsk);
     } else {
       tools = deepClone(raw.tools ?? {});
+      ask = deepClone(raw.ask ?? {});
     }
-    const effective = { bypassOwnership, tools };
+    const effective = { bypassOwnership, tools, ask };
     memo.set(name, effective);
     return effective;
   }
@@ -122,21 +130,26 @@ export function compileProfilesText(text, { filePath = defaultProfilesPath(), su
   const profiles = new Map();
   for (const [name, profile] of effective) {
     const tools = compileProfileTools(name, profile.tools, doc, lineCounter, warnings, surface);
+    const ask = compileProfileAsk(name, profile.ask, tools, doc, lineCounter, warnings, surface);
     profiles.set(name, {
       name,
       bypassOwnership: Boolean(profile.bypassOwnership),
       tools,
+      ask,
       toolCount: tools.size,
+      askCount: ask.size,
     });
   }
   const names = [...profiles.keys()].sort();
   const toolCount = [...profiles.values()].reduce((sum, p) => sum + p.toolCount, 0);
+  const askCount = [...profiles.values()].reduce((sum, p) => sum + p.askCount, 0);
   return {
     snapshot: {
       filePath,
       profiles,
       profileNames: names,
       toolCount,
+      askCount,
     },
     warnings,
   };

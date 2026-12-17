@@ -71,6 +71,63 @@ profiles:
   filters by the request's access and returns `cacheScope: "private"` with the
   original input schemas unchanged.
 
+### Ask-gated approvals
+
+Profiles may add a top-level `ask` map beside `tools`. It uses the same grammar
+as grants and only marks actions the profile is already granted:
+
+```yaml
+profiles:
+  worker:
+    tools:
+      backlog_done: {}
+      backlog_capability_bind:
+        repo:
+          bind: {}
+    ask:
+      backlog_done: true
+      backlog_capability_bind:
+        repo:
+          bind: true
+```
+
+- Direct tools take `true` or `false`; dispatched tools map
+  `capability → verb → true|false`, and an empty entity body (`workspace: {}`)
+  marks the default read envelope. Wildcards reuse the grant rules; `extends`
+  merges `ask` maps with child entries winning.
+- Precedence is deny > ask > allow. `authorizeToolCall` runs first, so a denied
+  tool/capability/verb/argument never reaches the ask gate. Unknown tools,
+  ungranted entries, invalid booleans or invalid verbs are dropped with a
+  warning and an idempotent YAML comment beside the file; the rest of the
+  profile still loads. An explicit `false` opts a tool out after inheritance.
+- Ask gating applies to HTTP MCP calls only. The gate runs after profile
+  authorization, schema parsing and identity resolution, and before capability
+  class/toggle/ownership checks and handler side effects. A matching call
+  creates a pending `tool_approvals` row plus a human approval task (child of
+  the first existing top-level target in `taskId, itemId, id, storyId, epicId`
+  order, or a root task when none exists), adds a dependency edge and parks the
+  target with an exact prior-state snapshot.
+- Approval identity is `tool + canonical args + origin` (`agent + harness +
+  session`), excluding `winch_*`/`_meta` args and never storing or matching the
+  profile. A duplicate pending call returns structured `approval_pending` with
+  the existing approval id and creates no task. Overlapping asks join the same
+  park; only the last resolving blocker restores the exact prior state.
+- Pending waits have no timeout and rows are retained as an audit ledger. A
+  disconnect leaves the approval pending; an approved-unconsumed task stays
+  `in_progress` until the matching retry consumes it once and closes it `done`.
+  Denial cancels the approval task, restores the target if it was the last
+  blocker, and returns structured `approval_denied` with approval id, decision,
+  decider and note.
+- Decisions are CLI-only: `winch hitl` lists the human queue including approval
+  details and `winch hitl resolve <itemId> --approve|--deny [--note text]`
+  decides. The CLI commits the decision, then briefly retries
+  `POST /internal/approvals/notify` on the loopback MCP runtime endpoint
+  recorded in `mcp_runtime_endpoints`; a missing endpoint, connection refusal or
+  no waiter is a successful no-op, while other notify errors keep the committed
+  decision, log a warning and exit nonzero. The endpoint requires the runtime
+  bearer token and never mutates approval state. No MCP approval tools or
+  top-level `winch resolve` exist.
+
 ### Token lifecycle
 
 `WINCH_BEARER` is mandatory in the environment and as

@@ -72,6 +72,31 @@ test("warning comments are appended once before last-good refresh and watcher se
   assert.equal(logs.filter((line) => line.includes("profiles loaded")).length, reloadsBefore, "self-write does not reload");
 });
 
+test("ask warnings are appended once as YAML comments without rejecting the profile", (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, "profiles.yaml");
+  fs.writeFileSync(file, `profiles:
+  p:
+    tools:
+      backlog_get: {}
+    ask:
+      backlog_plan: true
+      backlog_get: nope
+`);
+  const manager = new ProfilesManager({ filePath: file, logger: null, clock: FIXED, surface: SURFACE });
+  t.after(() => manager.close());
+  const started = manager.start();
+  assert.equal(started.mode, "loaded");
+  const active = fs.readFileSync(file, "utf8");
+  assert.match(active, /# profiles\.p\.ask\.backlog_plan: tool "backlog_plan" is not granted/);
+  assert.match(active, /# profiles\.p\.ask\.backlog_get: direct tool ask for backlog_get must be true or false/);
+  const warningsBefore = (active.match(/# --- winch warning/g) ?? []).length;
+  assert.ok(warningsBefore >= 1);
+  manager.check();
+  assert.equal(fs.readFileSync(file, "utf8"), active);
+  assert.equal(manager.snapshot.profiles.get("p").ask.size, 0);
+});
+
 test("startup invalid without last-good refuses and leaves a rejected copy with line and column", (t) => {
   const dir = tempDir(t);
   const file = path.join(dir, "profiles.yaml");

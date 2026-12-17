@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createStore } from "../../../../src/store/index.js";
-import { runWatch, runResume, runNext, runHitl, runResolve } from "../../../../src/cli/items.js";
+import { runWatch, runResume, runNext, runHitl, runHitlResolve } from "../../../../src/cli/items.js";
 
 function capture(t) {
   const originalLog = console.log;
@@ -173,7 +173,7 @@ test("runHitl lists open HITL children, dedupes parent artifacts and filters sta
   assert.deepEqual(JSON.parse(logs[1]).map((r) => r.taskId), ["TASK-2"]);
 });
 
-test("runResolve closes a HITL child and refuses non-HITL and missing tasks", (t) => {
+test("runHitl resolve closes an artifact HITL child and rejects flags/unknowns", async (t) => {
   const { logs, errors, exits } = capture(t);
   const store = tempStore(t);
   const epic = store.epic.create({ title: "E" });
@@ -197,7 +197,7 @@ test("runResolve closes a HITL child and refuses non-HITL and missing tasks", (t
   store.dep.addRaw({ fromId: parent.id, toId: child.id });
   const close = store.close.bind(store);
   store.close = () => {};
-  runResolve({ rest: [child.id, "--note", "looks good"], openStore: () => store });
+  await runHitlResolve({ rest: [child.id, "--note", "looks good"], openStore: () => store });
   const out = JSON.parse(logs[0]);
   assert.equal(out.ok, true);
   assert.equal(out.task.status, "done");
@@ -210,22 +210,169 @@ test("runResolve closes a HITL child and refuses non-HITL and missing tasks", (t
     task: { get() { return { id: "TASK-9", assignee_agent: "builder" }; } },
     close() { closed = true; },
   };
-  assert.throws(
-    () => runResolve({ rest: ["TASK-9"], openStore: () => nonHitl }),
+  await assert.rejects(
+    () => runHitlResolve({ rest: ["TASK-9"], openStore: () => nonHitl }),
     /exit:2/,
   );
   assert.match(errors.at(-1), /is not a HITL child/);
   assert.equal(closed, true);
 
-  assert.throws(
-    () => runResolve({ rest: ["TASK-404"], openStore: () => ({ task: { get() { return null; } }, close() {} }) }),
+  const artifactFlags = tempStore(t);
+  const artEpic = artifactFlags.epic.create({ title: "E2" });
+  const artStory = artifactFlags.story.create({ epicId: artEpic.id, title: "S2", status: "in_progress" });
+  const artChild = artifactFlags.task.create({
+    storyId: artStory.id, title: "Review2", status: "ready",
+    assigned: "human", assigneeHarness: "human_in_the_loop", executionKind: "gate",
+  });
+  const closeArt = artifactFlags.close.bind(artifactFlags);
+  artifactFlags.close = () => {};
+  await assert.rejects(
+    () => runHitlResolve({ rest: [artChild.id, "--approve"], openStore: () => artifactFlags }),
+    /exit:2/,
+  );
+  assert.match(errors.at(-1), /flags_not_allowed/);
+  assert.equal(artifactFlags.task.get(artChild.id).status, "ready");
+  closeArt();
+
+  await assert.rejects(
+    () => runHitlResolve({ rest: ["TASK-404"], openStore: () => ({ task: { get() { return null; } }, close() {} }) }),
     /exit:2/,
   );
   assert.match(errors.at(-1), /not found: TASK-404/);
-  assert.throws(
-    () => runResolve({ rest: [], openStore: () => { throw new Error("should not open"); } }),
+  await assert.rejects(
+    () => runHitlResolve({ rest: [], openStore: () => { throw new Error("should not open"); } }),
     /exit:2/,
   );
-  assert.match(errors.at(-1), /usage: winch resolve/);
-  assert.deepEqual(exits, [2, 2, 2]);
+  assert.match(errors.at(-1), /usage: winch hitl resolve/);
+  assert.deepEqual(exits, [2, 2, 2, 2]);
+});
+
+test("runHitl resolve lists approval details and decides/denies with strict flags", async (t) => {
+  const { logs, errors, exits } = capture(t);
+  const store = tempStore(t);
+  const epic = store.epic.create({ title: "E" });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const target = store.task.create({
+    storyId: story.id, title: "Target", status: "ready",
+    assigned: "builder", assigneeHarness: "test",
+  });
+  const origin = { harness: "test", agent: "builder", session: "sess-1" };
+  const pending = store.approval.createPending({
+    toolName: "backlog_update",
+    args: { taskId: target.id, comment: "x", winch_agent: "ignored" },
+    origin,
+    targetItemId: target.id,
+    serverId: "SRV-missing",
+  });
+  const close = store.close.bind(store);
+  store.close = () => {};
+
+  runHitl({ rest: [], openStore: () => store });
+  const rows = JSON.parse(logs[0]);
+  const row = rows.find((r) => r.taskId === pending.hitlItemId);
+  assert.ok(row);
+  assert.equal(row.approvalId, pending.id);
+  assert.equal(row.approval.id, pending.id);
+  assert.equal(row.approval.tool, "backlog_update");
+  assert.deepEqual(row.approval.args, { taskId: target.id, comment: "x" });
+  assert.deepEqual(row.approval.origin, origin);
+  assert.equal(row.approval.target, target.id);
+  assert.equal(row.approval.status, "pending");
+
+  await assert.rejects(
+    () => runHitlResolve({ rest: [pending.hitlItemId], openStore: () => store }),
+    /exit:2/,
+  );
+  assert.match(errors.at(-1), /decision_required/);
+  assert.equal(store.approval.get(pending.id).status, "pending");
+
+  await assert.rejects(
+    () => runHitlResolve({ rest: [pending.hitlItemId, "--approve", "--deny"], openStore: () => store }),
+    /exit:2/,
+  );
+  assert.match(errors.at(-1), /flag_conflict/);
+  assert.equal(store.approval.get(pending.id).status, "pending");
+
+  await runHitlResolve({ rest: [pending.hitlItemId, "--approve", "--note", "ship it"], openStore: () => store });
+  const decided = JSON.parse(logs.at(-1));
+  assert.equal(decided.ok, true);
+  assert.equal(decided.approvalId, pending.id);
+  assert.equal(decided.decision, "approved");
+  assert.equal(decided.note, "ship it");
+  assert.equal(decided.notify.ok, true);
+  assert.equal(decided.notify.reason, "no_endpoint");
+  assert.equal(store.approval.get(pending.id).status, "approved");
+  assert.equal(store.task.get(pending.hitlItemId).status, "in_progress");
+
+  await assert.rejects(
+    () => runHitlResolve({ rest: [pending.hitlItemId, "--deny"], openStore: () => store }),
+    /exit:1/,
+  );
+  assert.match(errors.at(-1), /already_decided/);
+  assert.equal(store.approval.get(pending.id).status, "approved");
+  close();
+  assert.deepEqual(exits, [2, 2, 1]);
+});
+
+test("runHitl --status filters approval status as well as task status", (t) => {
+  const { logs } = capture(t);
+  const store = tempStore(t);
+  const origin = { harness: "test", agent: "a", session: "s" };
+  const pending = store.approval.createPending({
+    toolName: "backlog_update",
+    args: { taskId: "TASK-x" },
+    origin,
+    targetItemId: null,
+    serverId: "SRV-1",
+  });
+  runHitl({ rest: ["--status", "pending"], openStore: () => store });
+  const rows = JSON.parse(logs[0]);
+  assert.deepEqual(rows.map((r) => r.taskId), [pending.hitlItemId]);
+});
+
+test("runHitl resolve warns and exits nonzero when notify fails after committing the decision", async (t) => {
+  const { logs, errors } = capture(t);
+  const store = tempStore(t);
+  const epic = store.epic.create({ title: "E" });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const target = store.task.create({
+    storyId: story.id, title: "Target", status: "ready",
+    assigned: "builder", assigneeHarness: "test",
+  });
+  const pending = store.approval.createPending({
+    toolName: "backlog_update",
+    args: { taskId: target.id, comment: "x" },
+    origin: { harness: "test", agent: "builder", session: "sess-1" },
+    targetItemId: target.id,
+    serverId: "SRV-notify",
+  });
+  store.runtimeEndpoint.upsert({
+    id: "SRV-notify", baseUrl: "http://127.0.0.1:59999", token: "tok", pid: 1, startedAt: 1,
+  });
+  const close = store.close.bind(store);
+  store.close = () => {};
+  const originalFetch = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async () => {
+    fetched += 1;
+    return { ok: false, status: 503, json: async () => ({ error: "down" }) };
+  };
+  try {
+    process.exitCode = 0;
+    await runHitlResolve({ rest: [pending.hitlItemId, "--deny", "--note", "no"], openStore: () => store });
+    assert.ok(fetched >= 1);
+    assert.equal(process.exitCode, 1);
+    assert.match(errors.at(-1), /approval notify failed after commit/);
+    const out = JSON.parse(logs.at(-1));
+    assert.equal(out.ok, true);
+    assert.equal(out.decision, "denied");
+    assert.equal(out.notify.ok, false);
+    assert.equal(out.notify.reason, "http_error");
+    assert.equal(store.approval.get(pending.id).status, "denied");
+    assert.equal(store.task.get(pending.hitlItemId).status, "cancelled");
+    assert.equal(store.task.get(target.id).status, "ready");
+  } finally {
+    globalThis.fetch = originalFetch;
+    close();
+  }
 });

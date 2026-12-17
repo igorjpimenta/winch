@@ -8,6 +8,7 @@ import { createStore } from "../../../../src/store/index.js";
 import { startMcpHttpServer } from "../../../../src/mcp/http.js";
 import { lastGoodPath } from "../../../../src/profiles/index.js";
 import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
+import { notifyApprovalDecision } from "../../../../src/approvals/runtime.js";
 
 const BEARER = "test-bearer";
 const INIT = {
@@ -472,4 +473,250 @@ test("startup with invalid profiles refuses without last-good and serves restore
     () => start({ profiles: null }),
     /refused profiles file/,
   );
+});
+
+
+const ASK_PROFILES = `profiles:
+  worker:
+    tools:
+      backlog_claim: {}
+      backlog_get: {}
+      backlog_update: {}
+      backlog_done: {}
+    ask:
+      backlog_update: true
+  limited:
+    tools:
+      backlog_update:
+        denyValues:
+          heartbeat: [true]
+    ask:
+      backlog_update: true
+`;
+
+function seedClaimedTask(store, { agent = "agent-a", session = "s1" } = {}) {
+  const epic = store.epic.create({ title: "E", status: "in_progress" });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const task = store.task.create({
+    storyId: story.id, title: "T", status: "ready",
+    assigned: agent, assigneeHarness: "test",
+  });
+  store.task.claim({ id: task.id, agentId: agent, harness: "test", session });
+  return { epic, story, task };
+}
+
+function requestAbortable(base, { token = BEARER, profileToken, method, params, sessionId = null, id = 1 }) {
+  const url = new URL(`${base}/mcp`);
+  const req = http.request({
+    hostname: url.hostname,
+    port: url.port,
+    path: "/mcp",
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${token}`,
+      "x-winch-harness": "test",
+      ...(profileToken ? { "x-winch-profile-token": profileToken } : {}),
+      ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+    },
+  });
+  req.on("error", () => {});
+  req.end(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+  return req;
+}
+
+test("ask-gated HTTP call blocks, duplicate returns approval_pending, approve notify consumes once", async () => {
+  const base = await start({ profiles: ASK_PROFILES });
+  const worker = store.mcpToken.add({ profile: "worker" }).token;
+  const { task } = seedClaimedTask(store);
+  const sessionId = await openSession(base, worker);
+  const args = { taskId: task.id, heartbeat: true, comment: "gate me", winch_agent: "agent-a", winch_session: "s1" };
+  const firstP = callTool(base, { profileToken: worker, sessionId, name: "backlog_update", args, id: 11 });
+  assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
+  const pending = store.approval.list({ status: "pending" })[0];
+  assert.equal(store.task.get(task.id).status, "blocked");
+  assert.equal(store.task.get(pending.hitlItemId).parent_id, task.id);
+  assert.equal(store.task.get(pending.hitlItemId).execution_kind, "approval");
+  assert.equal(store.runtimeEndpoint.list().some((row) => row.id === srv.runtimeId), true);
+
+  const dup = await callTool(base, { profileToken: worker, sessionId, name: "backlog_update", args, id: 12 });
+  assert.equal(dup.status, 200, dup.text);
+  assert.equal(dup.message.result.isError, true);
+  const dupBody = JSON.parse(dup.message.result.content[0].text);
+  assert.equal(dupBody.status, "approval_pending");
+  assert.equal(dupBody.approvalId, pending.id);
+  assert.equal(store.approval.list().length, 1);
+
+  store.approval.decide({ approvalId: pending.id, decision: "approved", decider: "operator", note: "go" });
+  assert.equal(store.approval.get(pending.id).status, "approved");
+  assert.equal(store.task.get(pending.hitlItemId).status, "in_progress");
+  assert.equal(store.task.get(task.id).status, "blocked");
+  const notify = await notifyApprovalDecision({ store, approvalId: pending.id, serverId: pending.serverId });
+  assert.equal(notify.ok, true);
+  assert.equal(notify.notified, true);
+  assert.equal(notify.waiters, 1);
+  const first = await firstP;
+  assert.equal(first.status, 200, first.text);
+  assert.notEqual(first.message.result.isError, true, first.text);
+  const body = JSON.parse(first.message.result.content[0].text);
+  assert.equal(body.ok, true);
+  assert.equal(body.task.id, task.id);
+  const consumed = store.approval.get(pending.id);
+  assert.ok(consumed.consumedAt > 0);
+  assert.equal(store.task.get(pending.hitlItemId).status, "done");
+  assert.equal(store.task.get(task.id).status, "in_progress");
+});
+
+test("ask-gated HTTP deny returns approval_denied and restores target", async () => {
+  const base = await start({ profiles: ASK_PROFILES });
+  const worker = store.mcpToken.add({ profile: "worker" }).token;
+  const { task } = seedClaimedTask(store, { agent: "agent-b", session: "s2" });
+  const sessionId = await openSession(base, worker);
+  const args = { taskId: task.id, heartbeat: true, winch_agent: "agent-b", winch_session: "s2" };
+  const callP = callTool(base, { profileToken: worker, sessionId, name: "backlog_update", args, id: 21 });
+  assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
+  const pending = store.approval.list({ status: "pending" })[0];
+  store.approval.decide({ approvalId: pending.id, decision: "denied", decider: "operator", note: "too risky" });
+  const notify = await notifyApprovalDecision({ store, approvalId: pending.id, serverId: pending.serverId });
+  assert.equal(notify.ok, true);
+  assert.equal(notify.notified, true);
+  const res = await callP;
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.message.result.isError, true);
+  const body = JSON.parse(res.message.result.content[0].text);
+  assert.equal(body.status, "approval_denied");
+  assert.equal(body.approvalId, pending.id);
+  assert.equal(body.decision, "denied");
+  assert.equal(body.decider, "operator");
+  assert.equal(body.note, "too risky");
+  assert.equal(store.task.get(pending.hitlItemId).status, "cancelled");
+  assert.equal(store.task.get(task.id).status, "in_progress");
+});
+
+test("profile denial and schema validation run before ask; unparkable target rejects without rows", async () => {
+  const base = await start({ profiles: ASK_PROFILES });
+  const worker = store.mcpToken.add({ profile: "worker" }).token;
+  const limited = store.mcpToken.add({ profile: "limited" }).token;
+  const { story, task } = seedClaimedTask(store);
+  const sessionId = await openSession(base, worker);
+
+  const schemaBad = await callTool(base, {
+    profileToken: worker, sessionId, name: "backlog_update",
+    args: { taskId: 123, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" }, id: 31,
+  });
+  assert.equal(schemaBad.status, 200, schemaBad.text);
+  assert.equal(schemaBad.message.result.isError, true);
+  assert.match(schemaBad.message.result.content[0].text, /Invalid arguments/);
+  assert.equal(store.approval.list().length, 0);
+  assert.equal(store.task.get(task.id).status, "in_progress");
+
+  const limitedSession = await openSession(base, limited);
+  const denied = await callTool(base, {
+    profileToken: limited, sessionId: limitedSession, name: "backlog_update",
+    args: { taskId: task.id, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" }, id: 32,
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.message.error.code, -32003);
+  assert.equal(denied.message.error.data.reason, "arg_value_denied");
+  assert.equal(store.approval.list().length, 0);
+
+  const done = store.task.create({ storyId: story.id, title: "done", status: "done" });
+  const unparkable = await callTool(base, {
+    profileToken: worker, sessionId, name: "backlog_update",
+    args: { taskId: done.id, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" }, id: 33,
+  });
+  assert.equal(unparkable.status, 200, unparkable.text);
+  assert.equal(unparkable.message.result.isError, true);
+  const body = JSON.parse(unparkable.message.result.content[0].text);
+  assert.equal(body.code, "approval_target_unparkable");
+  assert.equal(store.approval.list().length, 0);
+});
+
+test("overlapping HTTP asks share one park and restore only after the last decision", async () => {
+  const base = await start({ profiles: ASK_PROFILES });
+  const worker = store.mcpToken.add({ profile: "worker" }).token;
+  const { task } = seedClaimedTask(store, { agent: "agent-a", session: "s1" });
+  const sessionA = await openSession(base, worker);
+  const sessionB = await openSession(base, worker);
+  const argsA = { taskId: task.id, heartbeat: true, comment: "overlap", winch_agent: "agent-a", winch_session: "s1" };
+  const argsB = { ...argsA, winch_session: "s2" };
+  const callA = callTool(base, { profileToken: worker, sessionId: sessionA, name: "backlog_update", args: argsA, id: 41 });
+  assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
+  const callB = callTool(base, { profileToken: worker, sessionId: sessionB, name: "backlog_update", args: argsB, id: 42 });
+  assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 2), true);
+  const [a, b] = store.approval.list({ status: "pending" });
+  assert.deepEqual(store.task.get(task.id).state_json.wait.blockers.sort(), [a.id, b.id].sort());
+
+  store.approval.decide({ approvalId: a.id, decision: "denied", decider: "operator" });
+  await notifyApprovalDecision({ store, approvalId: a.id, serverId: a.serverId });
+  const resA = await callA;
+  assert.equal(JSON.parse(resA.message.result.content[0].text).status, "approval_denied");
+  assert.equal(store.task.get(task.id).status, "blocked");
+  assert.deepEqual(store.task.get(task.id).state_json.wait.blockers, [b.id]);
+
+  store.approval.decide({ approvalId: b.id, decision: "approved", decider: "operator" });
+  await notifyApprovalDecision({ store, approvalId: b.id, serverId: b.serverId });
+  const resB = await callB;
+  assert.notEqual(resB.message.result.isError, true, resB.text);
+  assert.equal(store.task.get(task.id).status, "in_progress");
+  assert.equal(store.approval.get(b.id).consumedAt != null, true);
+});
+
+test("disconnected HTTP call leaves approval pending and a matching retry consumes it", async () => {
+  const base = await start({ profiles: ASK_PROFILES });
+  const worker = store.mcpToken.add({ profile: "worker" }).token;
+  const { task } = seedClaimedTask(store);
+  const sessionId = await openSession(base, worker);
+  const args = { taskId: task.id, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" };
+  const req = requestAbortable(base, {
+    profileToken: worker, method: "tools/call", sessionId, id: 51,
+    params: { name: "backlog_update", arguments: args },
+  });
+  assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
+  const pending = store.approval.list({ status: "pending" })[0];
+  req.destroy();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(store.approval.get(pending.id).status, "pending");
+  assert.equal(store.task.get(task.id).status, "blocked");
+
+  store.approval.decide({ approvalId: pending.id, decision: "approved", decider: "operator" });
+  const retrySession = await openSession(base, worker);
+  const retry = await callTool(base, {
+    profileToken: worker, sessionId: retrySession, name: "backlog_update", args, id: 52,
+  });
+  assert.equal(retry.status, 200, retry.text);
+  assert.notEqual(retry.message.result.isError, true, retry.text);
+  assert.equal(store.approval.get(pending.id).consumedAt != null, true);
+  assert.equal(store.task.get(task.id).status, "in_progress");
+});
+
+test("loopback notify endpoint requires runtime bearer and reports waiter outcomes", async () => {
+  const base = await start({ profiles: ASK_PROFILES });
+  const runtimeRow = store.runtimeEndpoint.list().find((row) => row.id === srv.runtimeId);
+  assert.ok(runtimeRow);
+  const url = new URL(`${base}/internal/approvals/notify`);
+  const post = (headers, body, method = "POST") => new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: url.hostname, port: url.port, path: url.pathname, method,
+      headers: { "content-type": "application/json", ...headers },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({
+        status: res.statusCode,
+        body: Buffer.concat(chunks).toString("utf8") ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : null,
+      }));
+    });
+    req.on("error", reject);
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+  assert.equal((await post({}, { approvalId: "APR-x" })).status, 401);
+  assert.equal((await post({ authorization: `Bearer ${BEARER}` }, { approvalId: "APR-x" })).status, 401);
+  assert.equal((await post({ authorization: `Bearer ${runtimeRow.token}` }, { approvalId: "APR-x" }, "GET")).status, 405);
+  assert.equal((await post({ authorization: `Bearer ${runtimeRow.token}` }, {})).status, 400);
+  const noWaiter = await post({ authorization: `Bearer ${runtimeRow.token}` }, { approvalId: "APR-x" });
+  assert.equal(noWaiter.status, 200);
+  assert.equal(noWaiter.body.notified, false);
+  assert.equal(noWaiter.body.waiters, 0);
 });

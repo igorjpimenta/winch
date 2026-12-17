@@ -4,8 +4,13 @@
 
 import { depsResolved } from "./store/deps/policy.js";
 
+export function isApprovalTask(task) {
+  return !!task && task.execution_kind === "approval";
+}
+
 export function isHitlChild(task) {
-  return !!task && task.assignee_agent === "human" && task.assignee_harness === "human_in_the_loop";
+  return !!task && task.assignee_agent === "human" && task.assignee_harness === "human_in_the_loop"
+    && !isApprovalTask(task);
 }
 
 export function openHitlChildren(store, parentId) {
@@ -23,12 +28,12 @@ export function hitlParents(store, childId) {
 /**
  * Close a HITL child (or any task) and cascade parents parked on it: resume
  * dependency waits, then done any parent whose deps are now resolved and
- * that is not mid-claim. Used by `winch resolve` and plugin outcomes.
+ * that is not mid-claim. Used by `winch hitl resolve` and plugin outcomes.
  */
 export function closeHitlAndFreeParents(store, taskId, { actor = "system", resultSummary, note } = {}) {
   const out = { doneTasks: [], resumed: [] };
   const task = store.task.get(taskId);
-  if (!task) return out;
+  if (!task || isApprovalTask(task)) return out;
   const children = openHitlChildren(store, task.id);
   const parents = isHitlChild(task) ? hitlParents(store, task.id) : [];
 

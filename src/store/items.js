@@ -36,15 +36,18 @@ export function createItemApi({ core, apis }) {
       const visitSeq = input.visitSeq == null ? 0 : Number(input.visitSeq);
       if (!Number.isInteger(visitSeq) || visitSeq < 0) throw new Error(`invalid visit_seq: ${id}`);
       const parentId = kind === "epic" ? null : (input.parentId ?? null);
-      if (kind !== "epic" && !parentId) throw new Error(`${kind} requires a parentId`);
+      if (kind === "story" && !parentId) throw new Error(`${kind} requires a parentId`);
+      if (kind === "task" && !parentId && executionKind !== "approval") throw new Error(`${kind} requires a parentId`);
       if (parentId) {
         const parent = db.prepare("SELECT kind FROM items WHERE id=?").get(parentId);
         if (!parent) throw new Error(`parent not found: ${parentId}`);
         if (kind === "story" && parent.kind !== "epic") throw new Error(`story parent must be an epic: ${parentId}`);
-        if (kind === "task" && parent.kind !== "story" && parent.kind !== "task") throw new Error(`task parent must be a story or task: ${parentId}`);
+        if (kind === "task" && parent.kind !== "story" && parent.kind !== "task" && parent.kind !== "epic") {
+          throw new Error(`task parent must be a story or task, or an epic: ${parentId}`);
+        }
       }
       const t = input.createdAt ?? now();
-      const wantWorkspace = kind === "task" && apis.capability.enabled("workspace");
+      const wantWorkspace = kind === "task" && executionKind !== "approval" && apis.capability.enabled("workspace");
       const hadWorkspace = wantWorkspace ? Boolean(apis.workspace.get(id)) : false;
       // A story declares for the tasks it will fan out into, so what must
       // accept the name is the child kind.

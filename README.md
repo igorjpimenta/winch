@@ -323,8 +323,21 @@ the GitHub plugin records it when opening or syncing the PR. The claim
 handoff's `receiverPrompt` states the protocol (attach while `in_progress`,
 never self-complete while a child is open). Resolution is human-only: merge the PR
 and the GitHub plugin's sync/poll closes the child and frees the parent, or
-run `winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
-queue; `winch next` excludes it.
+run `winch hitl resolve <childId> --note "reviewed"` for non-PR kinds. `winch hitl`
+lists the human queue; `winch next` excludes it.
+
+MCP profiles can also gate tools or dispatched actions with an `ask` map. An
+ask-marked HTTP call creates a pending human approval task (`execution_kind:
+approval`, reserved `human`/`human_in_the_loop` pair), parks its target with an
+exact-state snapshot, and blocks until `winch hitl resolve <itemId> --approve`
+or `--deny` decides. Duplicate pending calls return `approval_pending` without
+creating another task; denial returns `approval_denied` and restores the target;
+approval consumes once, restores the exact prior target state and runs the
+handler. Pending waits have no timeout, approvals stay as an audit ledger, and
+decisions wake the waiting HTTP request through an authenticated loopback notify
+endpoint with no polling. Approvals are CLI-only — no MCP approval tools exist
+and top-level `winch resolve` was removed. See [Profiles and tokens](src/profiles/README.md)
+and [Lifecycle](docs/lifecycle.md#ask-gated-mcp-approvals).
 
 ```mermaid
 flowchart LR
@@ -376,8 +389,8 @@ directory. [Capabilities](src/capabilities/README.md).
 | `watch` | one watcher tick (JSON manifest on stdout) |
 | `resume <taskId> [--actor <name>]` | resolve a human gate: blocked to ready |
 | `next` | list the current ready queue (agent work only — human HITL children are excluded) |
-| `hitl [--status S]` | list the human-in-the-loop queue (review children, with artifacts and parents) |
-| `resolve <taskId> [--note N]` | operator closes a HITL child; frees parents parked on it |
+| `hitl [--status S]` | list the human-in-the-loop queue (review children and approval tasks with approval details) |
+| `hitl resolve <itemId> [--approve\|--deny] [--note N]` | decide an approval task (exactly one flag) or close an artifact HITL child (`--note` only) |
 | `doctor [--fix]` | diagnose plugin manifest pins/installed versions; `--fix` installs exact pinned packages |
 | `plugins <namespace> <subcommand> …` | plugin-provided commands, e.g. `plugins github login\|status\|logout` |
 | `webhook bearer` | generate a dispatch bearer |

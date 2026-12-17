@@ -3,10 +3,16 @@ import assert from "node:assert/strict";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 import { parseYaml } from "../../../../src/profiles/yaml.js";
 import { compileProfileTools } from "../../../../src/profiles/tools.js";
+import { compileProfilesText } from "../../../../src/profiles/index.js";
+import { authorizeToolCall, resolveAccess, shouldAskToolCall } from "../../../../src/profiles/access.js";
 import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 
 const FILE = "/tmp/profiles.yaml";
 const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
+
+function compile(text) {
+  return compileProfilesText(text, { surface: SURFACE });
+}
 
 function compileTools(text) {
   const { doc, lineCounter, value } = parseYaml(text, FILE);
@@ -163,4 +169,134 @@ test("entity wildcard reports skipped capabilities instead of swallowing errors"
   assert.equal(read.entities.has("workspace"), false);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0].message, /capability wildcard skipped workspace for backlog_capability_read/);
+});
+
+test("ask map compiles direct, dispatched, default envelope and wildcard entries", () => {
+  const { snapshot, warnings } = compile(`profiles:
+  base:
+    tools:
+      backlog_get: {}
+      backlog_update: {}
+      backlog_accept_*: {}
+      backlog_capability_read:
+        repo:
+          read: {}
+          list: {}
+        workspace: {}
+      backlog_capability_prepare:
+        repo:
+          '*': {}
+    ask:
+      backlog_update: true
+      backlog_accept_*: true
+      backlog_capability_read:
+        repo:
+          read: true
+        workspace: {}
+      backlog_capability_prepare:
+        repo:
+          '*': true
+  child:
+    extends: base
+    tools:
+      backlog_append: {}
+    ask:
+      backlog_get: true
+      backlog_update: false
+`);
+  assert.deepEqual(warnings, []);
+  const base = resolveAccess(snapshot, "base");
+  assert.equal(shouldAskToolCall(base, "backlog_update", {}), true);
+  assert.equal(shouldAskToolCall(base, "backlog_accept_wake", {}), true);
+  assert.equal(shouldAskToolCall(base, "backlog_get", {}), false);
+  assert.equal(
+    shouldAskToolCall(base, "backlog_capability_read", { name: "repo", verb: "read", itemId: "T" }),
+    true,
+  );
+  assert.equal(
+    shouldAskToolCall(base, "backlog_capability_read", { name: "repo", verb: "list", itemId: "T" }),
+    false,
+  );
+  assert.equal(
+    shouldAskToolCall(base, "backlog_capability_read", { name: "workspace", itemId: "T" }),
+    true,
+  );
+  assert.equal(
+    shouldAskToolCall(base, "backlog_capability_prepare", { capability: "repo", verb: "checkout", itemId: "T" }),
+    true,
+  );
+
+  const child = resolveAccess(snapshot, "child");
+  assert.equal(shouldAskToolCall(child, "backlog_get", {}), true);
+  assert.equal(shouldAskToolCall(child, "backlog_update", {}), false);
+  assert.equal(shouldAskToolCall(child, "backlog_accept_wake", {}), true);
+  assert.equal(snapshot.askCount, 8);
+});
+
+test("invalid, unknown and ungranted ask entries warn and drop while the profile still compiles", () => {
+  const { snapshot, warnings } = compile(`profiles:
+  p:
+    tools:
+      backlog_get: {}
+      backlog_capability_bind:
+        repo:
+          bind: {}
+    ask:
+      backlog_missing: true
+      backlog_plan: true
+      backlog_get: nope
+      backlog_update: true
+      backlog_capability_bind:
+        workspace:
+          provision: true
+        repo:
+          checkout: true
+          bind: nope
+          nope: true
+`);
+  assert.ok(warnings.length >= 7);
+  assert.ok(warnings.some((w) => /unknown tool/.test(w.message)));
+  assert.ok(warnings.some((w) => /not granted to profile p/.test(w.message)));
+  assert.ok(warnings.some((w) => /must be true or false/.test(w.message)));
+  assert.ok(warnings.some((w) => /unknown verb "nope"/.test(w.message)));
+  assert.ok(warnings.some((w) => /is class prepare/.test(w.message)));
+  const access = resolveAccess(snapshot, "p");
+  assert.equal(shouldAskToolCall(access, "backlog_get", {}), false);
+  assert.equal(shouldAskToolCall(access, "backlog_update", {}), false);
+  assert.equal(authorizeToolCall(access, "backlog_update", {}).reason, "tool_not_granted");
+});
+
+test("profile deny wins before ask is ever considered", () => {
+  const { snapshot, warnings } = compile(`profiles:
+  p:
+    tools:
+      backlog_claim:
+        denyValues:
+          dryRun: [true]
+      backlog_get:
+        allow: [id]
+    ask:
+      backlog_claim: true
+      backlog_get: true
+`);
+  assert.deepEqual(warnings, []);
+  const access = resolveAccess(snapshot, "p");
+  const denied = authorizeToolCall(access, "backlog_claim", { dryRun: true });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.reason, "arg_value_denied");
+  assert.equal(authorizeToolCall(access, "backlog_claim", { dryRun: false }).ok, true);
+  assert.equal(shouldAskToolCall(access, "backlog_claim", { dryRun: false }), true);
+  assert.equal(shouldAskToolCall(access, "backlog_get", { id: "x" }), true);
+});
+
+test("full access and missing profiles never ask", () => {
+  const { snapshot } = compile(`profiles:
+  p:
+    tools:
+      backlog_get: {}
+    ask:
+      backlog_get: true
+`);
+  assert.equal(shouldAskToolCall(resolveAccess(null, null), "backlog_get", {}), false);
+  assert.equal(shouldAskToolCall(resolveAccess(snapshot, "missing"), "backlog_get", {}), false);
 });

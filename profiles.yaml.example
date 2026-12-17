@@ -19,9 +19,17 @@
 # - bypassOwnership: true lets a profile act on items assigned to other agents
 #   across direct and capability tools. Reserve it for coordinator and operator
 #   profiles.
-# - extends inherits tools and bypassOwnership from one baseline profile in this
-#   file. Child maps deep-merge; child constraint fields replace inherited
+# - extends inherits tools, bypassOwnership and ask from one baseline profile in
+#   this file. Child maps deep-merge; child constraint fields replace inherited
 #   fields individually. Baselines are themselves usable profiles.
+# - ask is a separate map that marks granted tools/actions for HTTP approval.
+#   It mirrors tools: direct tools use `true`/`false`; dispatched tools map
+#   capability -> verb -> `true`/`false`, and `entity: {}` marks the default
+#   read envelope. Ask entries must reference a granted tool/entity/verb;
+#   invalid or ungranted entries are dropped with a warning comment. Precedence
+#   is deny > ask > allow, so a constraint denial never asks. An ask-marked
+#   HTTP call creates a pending HITL approval task, parks its target and blocks
+#   until an operator runs `winch hitl resolve <itemId> --approve|--deny`.
 # - Save valid YAML: an invalid edit is moved aside as
 #   profiles.yaml.<UTC-timestamp>.rejected and the server keeps serving the
 #   last accepted snapshot (profiles.yaml.last-good).
@@ -90,6 +98,13 @@ profiles:
             allow: [force, timeoutMs]
             allowValues:
               force: [false]
+    # Example: require a blocking operator approval before binding a repo
+    # remote or completing a task over HTTP MCP. Remove or narrow as needed.
+    ask:
+      backlog_done: true
+      backlog_capability_bind:
+        repo:
+          bind: true
 
   reviewer:
     # Inherits the planner profile and narrows repo list queries to one story
@@ -137,3 +152,10 @@ profiles:
 #           itemId: [TASK-123]          # only listed JSON values are accepted
 #         denyValues:
 #           epicId: [EPIC-000]          # listed values are refused; deny wins
+#   ask:
+#     backlog_update: true              # ask before every backlog_update
+#     backlog_accept_*: true            # wildcard ask applies to granted tools
+#     backlog_capability_read:
+#       workspace: {}                   # ask for the default read envelope
+#       repo:
+#         read: true                    # ask only for repo read

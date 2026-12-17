@@ -25,6 +25,7 @@ export const FULL_ACCESS = Object.freeze({
   profileNotFound: false,
   bypassOwnership: true,
   tools: null,
+  ask: null,
 });
 
 export function fullAccess() {
@@ -43,6 +44,7 @@ export function resolveAccess(snapshot, profileName) {
       profileNotFound: true,
       bypassOwnership: false,
       tools: new Map(),
+      ask: new Map(),
     };
   }
   return {
@@ -52,6 +54,7 @@ export function resolveAccess(snapshot, profileName) {
     profileNotFound: false,
     bypassOwnership: Boolean(profile.bypassOwnership),
     tools: profile.tools,
+    ask: profile.ask ?? new Map(),
   };
 }
 
@@ -215,4 +218,21 @@ export function authorizeToolCall(access, defOrName, args) {
 
 export function assertToolDefRegistered(name) {
   return DEFS_BY_NAME.has(name);
+}
+
+
+export function shouldAskToolCall(access, defOrName, args) {
+  if (!access || access.full || access.profileNotFound) return false;
+  const toolName = typeof defOrName === "string" ? defOrName : defOrName?.name;
+  const ask = access.ask?.get?.(toolName);
+  if (!ask) return false;
+  if (ask.kind === "direct") return true;
+  if (ask.kind === "dispatch") {
+    const selector = trimmedPathValue(args, ask.selectorPath);
+    const action = trimmedPathValue(args, ask.actionPath);
+    const entityAsk = ask.entities?.get(selector);
+    if (!entityAsk) return false;
+    return entityAsk.get(action || "") === true;
+  }
+  return false;
 }
