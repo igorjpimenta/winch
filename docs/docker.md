@@ -10,7 +10,11 @@ a SQLite file on a volume, no cloud SDKs or provider APIs.
 
 The default entrypoint runs the shared MCP HTTP daemon on
 `WINCH_MCP_HTTP_PORT` (default 38292). `GET /health` is unauthenticated.
-Terminate TLS in front. Back up the volume like any stateful file.
+Terminate TLS in front. A proxy that forwards the public `Host` header
+unchanged (for example `tailscale serve`) must list that hostname in
+`WINCH_ALLOWED_HOSTS` (comma-separated, exact match), or `/mcp` refuses with
+`403 forbidden: non-local Host/Origin`. Back up the volume like any stateful
+file.
 
 The dispatch server is a separate process and is not started by the default
 entrypoint. Run it against the same volume with an explicit command, publish

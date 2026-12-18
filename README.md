@@ -409,7 +409,10 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
 - Terminate TLS in front (Caddy / Traefik / ingress); point harnesses at
   `https://<host>/mcp` with the bearer + `X-Winch-Harness` headers - the
   same contract as `serve --mcp http` locally. LangGraph needs no local
-  spawn: `streamablehttp_client` straight to the URL.
+  spawn: `streamablehttp_client` straight to the URL. A proxy that forwards
+  the public `Host` header unchanged (for example `tailscale serve`) must
+  list that hostname in `WINCH_ALLOWED_HOSTS` (comma-separated, exact match);
+  otherwise `/mcp` refuses with `403 forbidden: non-local Host/Origin`.
 - The volume holds `WINCH_DB` (`/data/store.sqlite` in the image); back it
   up like any stateful file. Never bake `WINCH_BEARER` into the image.
 - `webhook serve` sweeps expired leases on `WINCH_DISPATCH_SWEEP_MS`; `watch`
@@ -507,6 +510,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | Webhook delivery timeout | `WINCH_WEBHOOK_TIMEOUT_MS` | 3000 ms |
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
+| MCP HTTP proxied Host allowlist (comma-separated hostnames) | `WINCH_ALLOWED_HOSTS` | unset (loopback, IP literals and the bound host only) |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits (tick / candidates / blocked list) | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
