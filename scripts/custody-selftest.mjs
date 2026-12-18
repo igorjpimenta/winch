@@ -1,0 +1,129 @@
+// custody-selftest — exercises the real OS keyring backends behind custody.js
+// on each host OS: create on a true miss, read-back persistence, no-clobber,
+// env precedence and the refusal paths. Used by the ci.yml custody-backends
+// matrix job; also runnable locally:
+//
+//   node scripts/custody-selftest.mjs          (uses the real platform store)
+//   dbus-run-session -- bash -c '…unlock gnome-keyring…; node scripts/custody-selftest.mjs'
+//
+// No credentials involved: the "key" is random local bytes, and cleanup
+// removes the entry it created.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { ensureTokenKey, resolveTokenKey, TOKEN_KEY_ENV } from "../plugins/server/github/winch/custody.js";
+
+const results = [];
+function check(name, fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => { results.push({ name, ok: true }); })
+    .catch((err) => { results.push({ name, ok: false, err }); });
+}
+
+function keyHex(byte) {
+  return Buffer.alloc(32, byte).toString("hex");
+}
+
+function cleanupCreatedEntry() {
+  if (process.platform === "darwin") {
+    execFileSync("security", ["delete-generic-password", "-s", "winch-github", "-a", "token-key"], { stdio: "ignore" });
+  } else if (process.platform === "linux") {
+    execFileSync("secret-tool", ["clear", "service", "winch-github"], { stdio: "ignore" });
+  } else if (process.platform === "win32") {
+    // WINCH_KEYRING_DIR points at the scratch dir; removing the file removes
+    // the DPAPI-protected entry.
+    rmSync(path.join(process.env.WINCH_KEYRING_DIR, "token-key.bin"), { force: true });
+  }
+}
+
+async function main() {
+  // Windows: keep the DPAPI blob out of the operator's real profile; the
+  // other backends are session-local on CI and deleted below regardless.
+  if (process.platform === "win32") {
+    process.env.WINCH_KEYRING_DIR = mkdtempSync(path.join(tmpdir(), "winch-custody-"));
+  }
+
+  // ensureTokenKey injects the resolved key into the env object it is given
+  // (so later calls in a process skip re-resolution) — every check gets a
+  // fresh object.
+  const freshEnv = () => ({});
+
+  // A leftover entry from an earlier run would flip every true-miss
+  // assertion: clear the entry first if one resolves.
+  const pre = await resolveTokenKey({ env: freshEnv(), create: false });
+  if (pre.ok) cleanupCreatedEntry();
+
+  // True miss on the read-only path (status/diagnose never create state).
+  await check("read-only miss refuses token_key_missing", async () => {
+    const miss = await resolveTokenKey({ env: freshEnv(), create: false });
+    assert.equal(miss.ok, false);
+    assert.equal(miss.reason, "token_key_missing");
+    assert.match(miss.message, /no key source/);
+  });
+
+  // Real backend: create on a true miss.
+  let created;
+  await check("create on true miss uses the platform keyring", async () => {
+    created = await ensureTokenKey({ env: freshEnv() });
+    assert.equal(created.ok, true);
+    assert.match(created.source, /^keyring:create:/);
+    assert.match(created.fingerprint, /^[0-9a-f]{16}$/);
+  });
+
+  await check("read-back resolves the persisted key", async () => {
+    const back = await resolveTokenKey({ env: freshEnv(), create: false });
+    assert.equal(back.ok, true);
+    assert.match(back.source, /^keyring:/);
+    assert.equal(back.fingerprint, created.fingerprint);
+  });
+
+  await check("ensure again does not clobber the existing key", async () => {
+    const again = await ensureTokenKey({ env: freshEnv() });
+    assert.equal(again.fingerprint, created.fingerprint);
+    assert.match(again.source, /^keyring:/);
+  });
+
+  await check("a valid env key wins over the keyring", async () => {
+    const envWin = await resolveTokenKey({ env: { [TOKEN_KEY_ENV]: keyHex(0xa1) } });
+    assert.equal(envWin.ok, true);
+    assert.equal(envWin.source, "env");
+  });
+
+  await check("malformed env key refuses without keyring fallback", async () => {
+    const bad = await resolveTokenKey({ env: { [TOKEN_KEY_ENV]: "short" } });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.reason, "token_key_invalid");
+    assert.match(bad.message, /refusing to fall back/);
+  });
+
+  await check("custody off refuses without touching the keyring", async () => {
+    const off = await resolveTokenKey({ env: { WINCH_GITHUB_CUSTODY: "off" } });
+    assert.equal(off.ok, false);
+    assert.equal(off.reason, "token_key_missing");
+    assert.match(off.message, /custody is off/);
+  });
+
+  const failed = results.filter((r) => !r.ok);
+  for (const r of results) {
+    console.log(`${r.ok ? "ok" : "FAIL"} - ${r.name}`);
+    if (!r.ok) console.log(`  ${String(r.err?.message ?? r.err).split("\n").join("\n  ")}`);
+  }
+  console.log(`${results.length - failed.length}/${results.length} custody backend checks passed (${process.platform})`);
+
+  // The keyring write succeeded: remove the entry this run created so the
+  // host is left as it was.
+  if (created?.ok) {
+    try { cleanupCreatedEntry(); } catch {}
+  }
+  if (process.platform === "win32" && process.env.WINCH_KEYRING_DIR?.startsWith(tmpdir())) {
+    rmSync(process.env.WINCH_KEYRING_DIR, { recursive: true, force: true });
+  }
+
+  if (failed.length) process.exit(1);
+}
+
+main();

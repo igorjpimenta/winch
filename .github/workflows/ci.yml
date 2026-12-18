@@ -43,3 +43,41 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+
+  # The custody backends are OS-specific (Keychain, Secret Service, DPAPI) and
+  # cannot be exercised by the linux-only unit suite. scripts/custody-selftest.mjs
+  # drives the real platform store on each runner: create on a true miss,
+  # read-back persistence, no-clobber, env precedence and the refusal paths,
+  # then removes the entry it created. The selftest is dependency-free
+  # (node:crypto + node:child_process only), so no npm install is needed.
+  custody-backends:
+    name: custody backends (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # A runner has no keyring daemon: start gnome-keyring via --unlock so the
+      # login collection exists, inside a private D-Bus session, then run the
+      # journey against it.
+      - name: Secret Service journey (linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gnome-keyring dbus-x11 libsecret-tools
+          dbus-run-session -- bash -c '
+            eval "$(echo -n "ci-ci-ci-ci-ci" | gnome-keyring-daemon --unlock --components=secrets)" >/dev/null 2>&1
+            node scripts/custody-selftest.mjs
+          '
+      - name: Keychain journey (macos)
+        if: runner.os == 'macOS'
+        run: node scripts/custody-selftest.mjs
+      - name: DPAPI journey (windows)
+        if: runner.os == 'Windows'
+        run: node scripts/custody-selftest.mjs
+        shell: bash
