@@ -76,7 +76,19 @@ async function main() {
 
   await check("read-back resolves the persisted key", async () => {
     const back = await resolveTokenKey({ env: freshEnv(), create: false });
-    assert.equal(back.ok, true);
+    if (!back.ok && process.platform === "win32") {
+      // Expose what the backend actually returned: the DPAPI read may hold
+      // bytes the hex parser rejects, and the refusal alone does not show
+      // the raw content shape.
+      const file = path.join(process.env.WINCH_KEYRING_DIR, "token-key.bin");
+      let diag;
+      try {
+        diag = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+          `Add-Type -AssemblyName System.Security; if (-not (Test-Path '${file}')) { 'MISS' } else { $b=[IO.File]::ReadAllBytes('${file}'); 'bytes=' + $b.Length; try { $c=[Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($b,$null,'CurrentUser')); 'len=' + $c.Length + ' head=' + $c.Substring(0,8) } catch { 'UNPROTECT-ERR: ' + $_.Exception.Message } }`], { encoding: "utf8" });
+      } catch (err) { diag = String(err?.stdout ?? err); }
+      console.log("windows read diag:", JSON.stringify(diag).slice(0, 400), "| resolve result:", JSON.stringify({ ok: back.ok, reason: back.reason, message: back.message }));
+    }
+    assert.equal(back.ok, true, `read-back failed: ${back.message}`);
     assert.match(back.source, /^keyring:/);
     assert.equal(back.fingerprint, created.fingerprint);
   });

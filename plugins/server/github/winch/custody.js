@@ -37,9 +37,12 @@ function refusal(reason, detail) {
   };
 }
 
-function validHex(text) {
-  const trimmed = String(text ?? "").trim();
-  return /^[0-9a-fA-F]{64}$/.test(trimmed) ? trimmed.toLowerCase() : null;
+// Keyring entries carry the same contract as the env var: 32 bytes as 64
+// hex characters or canonical base64. Anything else is not parseable by
+// token decryption and must not be overwritten blind.
+function keyFromEntry(raw) {
+  const parsed = parseTokenKey({ [TOKEN_KEY_ENV]: String(raw ?? "").trim() });
+  return parsed.ok ? parsed.key.toString("hex") : null;
 }
 
 // The keyring helpers resolve the operator's keychain through $HOME, so a
@@ -100,7 +103,7 @@ async function keyringReadMacos({ run }) {
     file: "security",
     args: ["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"],
   });
-  if (found.code === 0) return { found: true, keyHex: validHex(found.stdout), backend: "macOS Keychain (security)" };
+  if (found.code === 0) return { found: true, keyHex: keyFromEntry(found.stdout), backend: "macOS Keychain (security)" };
   if (found.code === 44) return { found: false, backend: "macOS Keychain (security)" };
   return {
     found: false,
@@ -133,7 +136,7 @@ async function keyringReadLinux({ run }) {
   }
   const found = await run({ file: "secret-tool", args: ["lookup", "service", SERVICE], input: null });
   if (found.code === 0 && found.stdout.trim()) {
-    return { found: true, keyHex: validHex(found.stdout), backend: "Linux Secret Service (secret-tool)" };
+    return { found: true, keyHex: keyFromEntry(found.stdout), backend: "Linux Secret Service (secret-tool)" };
   }
   if (/autolaunch|D-Bus|No such|not available|cannot open/i.test(found.stderr + found.stdout)) {
     return {
@@ -191,7 +194,7 @@ async function keyringReadWindows({ run }) {
     file: "powershell.exe",
     args: ["-NoProfile", "-NonInteractive", "-Command", windowsScript({ mode: "read" })],
   });
-  if (res.code === 0) return { found: true, keyHex: validHex(res.stdout), backend: "Windows DPAPI (Credential custody)" };
+  if (res.code === 0) return { found: true, keyHex: keyFromEntry(res.stdout), backend: "Windows DPAPI (Credential custody)" };
   if (res.code === 44) return { found: false, backend: "Windows DPAPI (Credential custody)" };
   return {
     found: false,
@@ -254,6 +257,13 @@ export async function resolveTokenKey({
     return refusal("token_key_missing", `the OS keyring lookup failed: ${firstLine(String(err?.message ?? err))}`);
   }
   if (read.found && read.keyHex) return ok(read.keyHex, `keyring:${read.backend}`);
+  if (read.found && !read.keyHex) {
+    // An unparsable entry is somebody's real key (corrupt, truncated or a
+    // different writer's format): creating over it would destroy the only
+    // copy and silently orphan every stored token. Refuse and let the
+    // operator clear it or supply the env key.
+    return refusal("token_key_invalid", `the ${read.backend} holds a key entry that is not a valid 32-byte hex key; refusing to overwrite it — clear the entry or set ${TOKEN_KEY_ENV}.`);
+  }
   if (read.error) {
     return refusal("token_key_missing", `${read.backend} is unavailable — missing dependency or locked store (${read.error}).`);
   }

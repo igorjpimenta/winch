@@ -95,6 +95,27 @@ test("macOS keyring: a stored key is returned on the next lookup", async () => {
   assert.equal(resolved.source, "keyring:macOS Keychain (security)");
 });
 
+test("keyring: an entry that is not a valid 32-byte key is refused, never overwritten", async () => {
+  let wrote = 0;
+  const resolved = await resolveTokenKey({
+    env: {},
+    platform: "darwin",
+    create: true,
+    run: runScript([
+      (invocation) => {
+        if (/find-generic-password/.test(invocation.args.join(" "))) return { code: 0, stdout: "a1a1\n" };
+        wrote++;
+        return { code: 0, stdout: "" };
+      },
+    ]),
+  });
+  assert.equal(resolved.ok, false);
+  assert.equal(resolved.reason, "token_key_invalid");
+  assert.match(resolved.message, /not a valid 32-byte hex key/);
+  assert.match(resolved.message, /refusing to overwrite/);
+  assert.equal(wrote, 0);
+});
+
 test("macOS keyring: a locked keychain names the dependency and the env escape hatch", async () => {
   const resolved = await resolveTokenKey({
     env: {},
@@ -156,7 +177,7 @@ test("Linux: an unlocked-and-empty keyring generates and stores via stdin, not a
   assert.equal(input, `${resolved.keyHex}\n`);
 });
 
-test("Linux: a corrupt stored entry regenerates instead of propagating junk", async () => {
+test("Linux: a corrupt stored entry is refused, never regenerated over", async () => {
   let stored = null;
   const resolved = await resolveTokenKey({
     env: {},
@@ -170,9 +191,26 @@ test("Linux: a corrupt stored entry regenerates instead of propagating junk", as
       },
     ]),
   });
+  assert.equal(resolved.ok, false);
+  assert.equal(resolved.reason, "token_key_invalid");
+  assert.match(resolved.message, /refusing to overwrite/);
+  assert.match(resolved.message, /secret-tool/);
+  assert.equal(stored, null);
+});
+
+test("Linux: a base64 keyring entry resolves like the env contract", async () => {
+  const base64 = Buffer.alloc(32, 0x5a).toString("base64");
+  const resolved = await resolveTokenKey({
+    env: {},
+    platform: "linux",
+    run: runScript([
+      { code: 0, stdout: "/usr/bin/secret-tool" },
+      { code: 0, stdout: `${base64}\n` },
+    ]),
+  });
   assert.equal(resolved.ok, true);
-  assert.notEqual(stored, "not-a-key\n");
-  assert.equal(validKey(stored.trim()), true);
+  assert.equal(resolved.key.toString("base64"), base64);
+  assert.equal(resolved.source, "keyring:Linux Secret Service (secret-tool)");
 });
 
 test("Windows: DPAPI read returns the stored key through powershell", async () => {
