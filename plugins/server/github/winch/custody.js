@@ -7,6 +7,7 @@
 // whose env is fully synthetic (tests, strict operators).
 
 import crypto from "node:crypto";
+import os from "node:os";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { parseTokenKey } from "./tokens.js";
@@ -41,11 +42,22 @@ function validHex(text) {
   return /^[0-9a-fA-F]{64}$/.test(trimmed) ? trimmed.toLowerCase() : null;
 }
 
+// The keyring helpers resolve the operator's keychain through $HOME, so a
+// scratch HOME (test harness, service sandbox) would hang `security` until
+// the call timeout. Keyring children always run with the passwd home.
+function operatorEnv() {
+  let home = process.env.HOME;
+  try {
+    home = os.userInfo().homedir;
+  } catch {}
+  return { ...process.env, HOME: home };
+}
+
 function runProcess({ spawnImpl, file, args, input = null, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawnImpl(file, args, { stdio: ["pipe", "pipe", "pipe"] });
+      child = spawnImpl(file, args, { stdio: ["pipe", "pipe", "pipe"], env: operatorEnv() });
     } catch (err) {
       resolve({ code: 127, stdout: "", stderr: String(err?.message ?? err) });
       return;
