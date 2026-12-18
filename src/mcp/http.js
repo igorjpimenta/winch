@@ -11,6 +11,9 @@
 // must be a usable layer; agent+session still arrive per call via _meta.winch
 // (openclaw) or stamped args (opencode) — identical to stdio resolution.
 // GET /health is unauthenticated for load-balancer / HEALTHCHECK probes.
+// Host/Origin must be loopback, an IP literal, the bound host, or a hostname
+// in WINCH_ALLOWED_HOSTS (comma-separated, exact match) for reverse proxies
+// that forward the public Host.
 
 import http from "node:http";
 import net from "node:net";
@@ -37,18 +40,30 @@ function headerHostname(raw) {
   }
 }
 
-function localHostname(hostname, boundHost, { anyIp = true } = {}) {
+// Exact hostnames from WINCH_ALLOWED_HOSTS; ports and trailing dots normalise
+// away. Empty unless set, so the allowlist only widens the guard on request.
+function allowedHostnames(raw) {
+  const hosts = new Set();
+  for (const entry of String(raw ?? "").split(",")) {
+    const host = headerHostname(entry.trim());
+    if (host) hosts.add(host);
+  }
+  return hosts;
+}
+
+function localHostname(hostname, boundHost, { anyIp = true, allowedHosts } = {}) {
   if (!hostname) return false;
   if (hostname === "localhost" || hostname.endsWith(".localhost")) return true;
   if (hostname === "127.0.0.1" || hostname === "::1") return true;
+  if (allowedHosts?.has(hostname)) return true;
   if (anyIp && net.isIP(hostname)) return true;
   const bound = String(boundHost ?? "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   return bound !== "" && bound !== "0.0.0.0" && bound !== "::" && hostname === bound;
 }
 
-function localRequest(req, boundHost) {
+function localRequest(req, boundHost, allowedHosts) {
   const host = headerHostname(req.headers.host);
-  if (!localHostname(host, boundHost)) return false;
+  if (!localHostname(host, boundHost, { allowedHosts })) return false;
   const origin = req.headers.origin;
   if (origin === undefined || origin === "") return true;
   if (typeof origin !== "string" || origin === "null") return false;
@@ -58,7 +73,7 @@ function localRequest(req, boundHost) {
     return localHostname(
       url.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, ""),
       boundHost,
-      { anyIp: false },
+      { anyIp: false, allowedHosts },
     );
   } catch {
     return false;
@@ -98,6 +113,7 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
   }
   const cfg = store.config ?? {};
   const listenPort = port ?? cfg.mcpHttpPort ?? 38292;
+  const allowedHosts = allowedHostnames(process.env.WINCH_ALLOWED_HOSTS);
   const sessions = new Map();
 
   async function sessionFor(req, base) {
@@ -147,7 +163,7 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
         res.end("winch mcp-http: POST /mcp only\n");
         return;
       }
-      if (!localRequest(req, host)) {
+      if (!localRequest(req, host, allowedHosts)) {
         res.writeHead(403, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: "forbidden: non-local Host/Origin" }));
         return;

@@ -14,13 +14,14 @@ const INIT = JSON.stringify({
   params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } },
 });
 
-let dir, store, srv, bearer;
+let dir, store, srv, bearer, allowed;
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "winch-mcp-http-"));
   store = createStore({ dbPath: path.join(dir, "store.sqlite") });
   bearer = process.env.WINCH_BEARER;
   process.env.WINCH_BEARER = "test-bearer";
+  allowed = process.env.WINCH_ALLOWED_HOSTS;
 });
 
 afterEach(async () => {
@@ -30,6 +31,8 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
   if (bearer === undefined) delete process.env.WINCH_BEARER;
   else process.env.WINCH_BEARER = bearer;
+  if (allowed === undefined) delete process.env.WINCH_ALLOWED_HOSTS;
+  else process.env.WINCH_ALLOWED_HOSTS = allowed;
 });
 
 async function start() {
@@ -79,4 +82,26 @@ test("mcp-http accepts loopback Host and Origin", async () => {
   assert.equal(await post(base, { headers: auth() }), 200);
   assert.equal(await post(base, { headers: { host: `localhost:${port}`, ...auth() } }), 200);
   assert.equal(await post(base, { headers: { origin: `http://127.0.0.1:${port}`, ...auth() } }), 200);
+});
+
+test("mcp-http accepts a proxied Host and Origin listed in WINCH_ALLOWED_HOSTS", async () => {
+  process.env.WINCH_ALLOWED_HOSTS = "winch.example.com, other.example.org";
+  const base = await start();
+  assert.equal(await post(base, { headers: { host: "winch.example.com", ...auth() } }), 200);
+  assert.equal(await post(base, { headers: { host: "winch.example.com:8443", ...auth() } }), 200);
+  assert.equal(await post(base, { headers: { host: "WINCH.example.com.", ...auth() } }), 200);
+  assert.equal(await post(base, { headers: { origin: "https://winch.example.com", ...auth() } }), 200);
+  assert.equal(
+    await post(base, { headers: { host: "other.example.org", origin: "https://other.example.org", ...auth() } }),
+    200
+  );
+});
+
+test("mcp-http allows only exact listed hosts and still checks auth", async () => {
+  process.env.WINCH_ALLOWED_HOSTS = "winch.example.com";
+  const base = await start();
+  assert.equal(await post(base, { headers: { host: "winch.example.com" } }), 401);
+  assert.equal(await post(base, { headers: { host: "sub.winch.example.com", ...auth() } }), 403);
+  assert.equal(await post(base, { headers: { host: "winch.example.com.evil.example", ...auth() } }), 403);
+  assert.equal(await post(base, { headers: { origin: "https://evil.example.com", ...auth() } }), 403);
 });
