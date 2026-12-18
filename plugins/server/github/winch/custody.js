@@ -173,8 +173,9 @@ function windowsScript({ mode, keyHex = null }) {
       `Add-Type -AssemblyName System.Security`,
       `if (-not (Test-Path '${file}')) { exit 44 }`,
       `$enc = [IO.File]::ReadAllBytes('${file}')`,
-      `$clear = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($enc, $null, 'CurrentUser'))`,
-      `[Console]::Out.Write($clear)`,
+      `$clear = [Security.Cryptography.ProtectedData]::Unprotect($enc, $null, 'CurrentUser')`,
+      `$hexOut = -join ($clear | ForEach-Object { $_.ToString('x2') })`,
+      `[Console]::Out.Write($hexOut)`,
     ].join("; ");
   }
   return [
