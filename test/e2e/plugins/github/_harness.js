@@ -41,6 +41,10 @@ function makeEnv(home, dbPath, overrides = {}) {
     WINCH_DB: dbPath,
     WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY,
     WINCH_GITHUB_POLL_MS: "0",
+    // Keyring children run with the passwd home, so a child with no env
+    // key would touch the operator's real keychain: opt out unless a
+    // test is deliberately exercising custody.
+    WINCH_GITHUB_CUSTODY: "off",
     TMPDIR: process.env.TMPDIR ?? tmpdir(),
   };
   for (const [key, value] of Object.entries(overrides)) {
