@@ -67,8 +67,33 @@ flowchart LR
 
 | variable | when | rule |
 |---|---|---|
-| `WINCH_GITHUB_TOKEN_KEY` | whenever the plugin is loaded | 32 random bytes as 64 hex characters or standard base64. Missing/malformed disables only the plugin (`token_key_missing`/`token_key_invalid`); winch keeps running and never invents a fallback key |
+| `WINCH_GITHUB_TOKEN_KEY` | whenever the plugin is loaded | 32 random bytes as 64 hex characters or standard base64 — env custody. When set and valid it wins outright; when set and malformed the plugin disables (`token_key_invalid`) and never falls back to the keyring, so a typo cannot be silently masked |
+| `WINCH_GITHUB_CUSTODY` | optional | `off` disables the keyring path entirely: with no `WINCH_GITHUB_TOKEN_KEY` the plugin disables (`token_key_missing`) instead of reading or creating a keyring entry. Intended for callers whose env is fully synthetic (tests, strict operators) |
 | `WINCH_GITHUB_POLL_MS` | optional | positive integer milliseconds, default `60000`; `0` disables the background poll loop; invalid or negative refuses startup while the plugin is enabled |
+
+## Key custody
+
+The token is AES-256-GCM ciphertext; its encryption key must come from the
+operator's custody, never from winch. Resolution order:
+
+1. **Env custody** — `WINCH_GITHUB_TOKEN_KEY` set and valid: used as-is.
+   Set and malformed: hard refusal (`token_key_invalid`), no keyring fallback.
+2. **OS keyring** — no env key and `WINCH_GITHUB_CUSTODY` is not `off`:
+   read the key from the platform store; on a miss, generate 32 random bytes
+   and store them. Backends: macOS login Keychain (`security`, service
+   `winch-github`, account `token-key`), Linux Secret Service (`secret-tool`,
+   attribute `service=winch-github`), Windows DPAPI (CurrentUser-protected
+   blob under `%APPDATA%\winch\keyring\token-key.bin`).
+3. **Refusal** — no backend available (headless Linux without `secret-tool`,
+   locked keychain, no desktop D-Bus session): the plugin disables with
+   `token_key_missing` and the message names the missing dependency and the
+   `WINCH_GITHUB_TOKEN_KEY` escape hatch. Winch keeps running.
+
+`status` reports the resolved source in its `custody` field (`source: env` or
+the keyring backend name, plus the reason/message when disabled). Every path
+preserves the standing rule: winch never invents a fallback key — with keyring
+custody the platform store does, and disabling custody (`off` or a missing
+dependency) means the plugin stays off until the operator provides a key.
 
 `github.com` is the only supported host in v1. The credential payload — access
 token, refresh token (when issued), expiry timestamps, scope and token type — is
@@ -101,11 +126,11 @@ refresh, and invalidate with `token_expired`, `refresh_token_expired` or
 `refresh_token_rejected` when re-login is required. Transient refresh failures
 leave stored credentials in place for retry.
 `status` prints JSON with plugin versions, connection/disabled state, account
-login, key fingerprint, expiry timestamps, refresh-token presence, poll lease
-and repository cursors; it never prints a token, refresh token, ciphertext or
-key. `logout` deletes the host row and returns `{ host, loggedOut }`; the
-plugin is then disabled with reason `unauthenticated` until a new login.
-Other hosts are refused.
+login, key fingerprint, custody source, expiry timestamps, refresh-token
+presence, poll lease and repository cursors; it never prints a token, refresh
+token, ciphertext or key. `logout` deletes the host row and returns
+`{ host, loggedOut }`; the plugin is then disabled with reason
+`unauthenticated` until a new login. Other hosts are refused.
 
 ```mermaid
 flowchart LR

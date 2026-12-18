@@ -7,12 +7,14 @@ import { VERSION as PLUGIN_VERSION } from "../../../../../../plugins/server/gith
 
 export { PLUGIN_VERSION };
 export const TOKEN_KEY = "1111111111111111111111111111111111111111111111111111111111111111";
+export const CUSTODY_OFF = { WINCH_GITHUB_CUSTODY: "off" };
 export const PLUGIN_DIR = path.resolve(import.meta.dirname, "../../../../../../plugins/server/github/winch");
 export const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../../..");
 
 export function withEnv(t, patch = {}) {
+  const merged = { WINCH_GITHUB_CUSTODY: "off", ...patch };
   const previous = new Map();
-  for (const [key, value] of Object.entries(patch)) {
+  for (const [key, value] of Object.entries(merged)) {
     previous.set(key, process.env[key]);
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;

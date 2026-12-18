@@ -97,6 +97,9 @@ export async function pollOnce({
   try {
     initial = await ensureFreshCredentials({ store, env, host: HOST, fetchImpl, now });
   } catch (err) {
+    if (err?.reason === "token_key_missing" || err?.reason === "token_key_invalid") {
+      return { skipped: "disabled", reason: err.reason, error: err.custodyMessage ?? err.message, repos: [] };
+    }
     const message = String(err?.message ?? err);
     logger?.warn?.(`winch: github token refresh failed: ${message}`);
     return { skipped: "error", reason: "refresh_failed", error: message, repos: [] };

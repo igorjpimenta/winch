@@ -10,6 +10,7 @@ import {
   parseTokenKey,
   readTokenRow,
 } from "./tokens.js";
+import { ensureTokenKey, resolveTokenKey, TOKEN_KEY_ENV } from "./custody.js";
 import {
   redact,
   runDeviceLoginFlow,
@@ -78,10 +79,11 @@ export async function runGithubCommand(argv = [], ctx = {}) {
       return 2;
     }
     try {
+      await ensureTokenKey({ env });
       const keyInfo = parseTokenKey(env);
       if (!keyInfo.ok) throw new Error(`plugin disabled: ${keyInfo.reason}`);
     } catch (err) {
-      stderr.write(`winch: ${redact(String(err?.message ?? err), secretList(env))}\n`);
+      stderr.write(`winch: ${redact(String(err?.message ?? err?.custodyMessage ?? err), secretList(env))}\n`);
       return 1;
     }
     let store = null;
@@ -115,6 +117,14 @@ export async function runGithubCommand(argv = [], ctx = {}) {
     let store = null;
     try {
       store = openStore();
+      let custody = null;
+      try {
+        const resolved = await resolveTokenKey({ env, create: false });
+        if (resolved.ok) env[TOKEN_KEY_ENV] = resolved.keyHex;
+        custody = { source: resolved.source, reason: resolved.reason, message: resolved.message ?? null };
+      } catch (err) {
+        custody = { source: null, reason: "custody_error", message: String(err?.custodyMessage ?? err?.message ?? err) };
+      }
       const state = evaluateCredentials({ store, env, host: HOST });
       const row = readTokenRow(store, HOST);
       let pollMs = null;
@@ -150,6 +160,7 @@ export async function runGithubCommand(argv = [], ctx = {}) {
         accountLogin: row?.account_login ?? null,
         invalidatedAt: row?.invalidated_at ?? null,
         keyFingerprint: state.keyFingerprint ?? null,
+        custody,
         tokenExpiresAt: state.tokenExpiresAt ?? null,
         refreshTokenExpiresAt: state.refreshTokenExpiresAt ?? null,
         hasRefreshToken: Boolean(state.refreshToken),
@@ -199,6 +210,7 @@ export async function runGithubCommand(argv = [], ctx = {}) {
   let store = null;
   try {
     store = openStore();
+    await ensureTokenKey({ env });
     const loggedOut = deleteTokenRow(store, HOST);
     writeJson(stdout, { host: HOST, loggedOut });
     return 0;

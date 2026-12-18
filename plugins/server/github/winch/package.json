@@ -20,6 +20,7 @@
     "index.js",
     "version.js",
     "core.js",
+    "custody.js",
     "migrations.js",
     "schema.js",
     "tokens.js",

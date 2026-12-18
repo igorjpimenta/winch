@@ -45,7 +45,7 @@ test("login validates the token key before opening the store", async () => {
   const open = () => { opened++; throw new Error("should not open"); };
   const stderr = memoryWriter();
   const codeKey = await runGithubCommand(["login"], {
-    env: {}, openStore: open, stdout: memoryWriter(), stderr,
+    env: { WINCH_GITHUB_CUSTODY: "off" }, openStore: open, stdout: memoryWriter(), stderr,
   });
   assert.equal(codeKey, 1);
   assert.match(stderr.toString(), /plugin disabled: token_key_missing/);
@@ -215,7 +215,7 @@ test("status reports disabled and invalid poll settings; redacts openStore error
   const { store } = await makePluginStore(t);
   const stdout = memoryWriter();
   const code = await runGithubCommand(["status"], {
-    env: { WINCH_GITHUB_POLL_MS: "-5" },
+    env: { WINCH_GITHUB_POLL_MS: "-5", WINCH_GITHUB_CUSTODY: "off" },
     openStore: () => openStore(store),
     stdout,
     stderr: memoryWriter(),
