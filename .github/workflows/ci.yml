@@ -9,6 +9,27 @@ permissions:
   contents: read
 
 jobs:
+  commit_subjects:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The convention is conventional commits on the subject line; nothing in
+      # the repo writes it down, so this job is the rule. Merge commits are
+      # GitHub-generated and excluded. Compare from the base ref, not the
+      # merge commit's first parent, so a rebase pushes the same set.
+      - name: Commit subjects follow conventional commits
+        run: |
+          bad=$(git log --format=%s "origin/${{ github.base_ref }}..HEAD" \
+            | grep -v '^Merge ' \
+            | grep -vE '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([A-Za-z0-9._/-]+\))?!?: .' || true)
+          if [ -n "$bad" ]; then
+            printf '%s\n' "$bad" | sed 's/^/::error::off-convention commit subject: /'
+            exit 1
+          fi
+
   migrations:
     runs-on: ubuntu-latest
     steps:
