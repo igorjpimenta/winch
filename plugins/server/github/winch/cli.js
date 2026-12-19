@@ -16,7 +16,7 @@ import {
 } from "./oauth.js";
 import { parsePollMs, readSyncLease } from "./poll.js";
 import { listGitHubRepos } from "./sync.js";
-import { PLUGIN_VERSION } from "./migrations.js";
+import { VERSION } from "./version.js";
 
 const USAGE = "usage: winch plugins github (login [--no-open]|status|logout [--host github.com])";
 
@@ -41,9 +41,9 @@ function safeCursor(store, repo) {
 function loginPluginInfo(pluginInfo = {}) {
   return {
     name: pluginInfo.name ?? "github",
-    version: pluginInfo.version ?? PLUGIN_VERSION,
-    declaredVersion: pluginInfo.declaredVersion ?? PLUGIN_VERSION,
-    installedVersion: pluginInfo.installedVersion ?? PLUGIN_VERSION,
+    version: pluginInfo.version ?? VERSION,
+    declaredVersion: pluginInfo.declaredVersion ?? VERSION,
+    installedVersion: pluginInfo.installedVersion ?? VERSION,
     packageName: pluginInfo.packageName ?? "@igorjpimenta/winch-github",
     coreVersion: pluginInfo.coreVersion ?? null,
   };
@@ -92,7 +92,7 @@ export async function runGithubCommand(argv = [], ctx = {}) {
         env,
         stdout,
         stderr,
-        version: PLUGIN_VERSION,
+        version: VERSION,
         noOpen: Boolean(values["no-open"]),
         logger,
       });

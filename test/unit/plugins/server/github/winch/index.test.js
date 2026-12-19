@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import plugin, { diagnose, version } from "../../../../../../plugins/server/github/winch/index.js";
 import { VERSION } from "../../../../../../src/index.js";
-import { PLUGIN_VERSION, migrations } from "../../../../../../plugins/server/github/winch/migrations.js";
+import { VERSION as PLUGIN_VERSION } from "../../../../../../plugins/server/github/winch/version.js";
+import { migrations } from "../../../../../../plugins/server/github/winch/migrations.js";
 import { acquireLease, readSyncLease } from "../../../../../../plugins/server/github/winch/poll.js";
 import { HOST, parseTokenKey, writeTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
 import {

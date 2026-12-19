@@ -5,7 +5,8 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { VERSION } from "./core.js";
-import { migrations, PLUGIN_VERSION } from "./migrations.js";
+import { VERSION as PLUGIN_VERSION } from "./version.js";
+import { migrations } from "./migrations.js";
 import { HOST, parseTokenKey, evaluateTokenRow } from "./tokens.js";
 import { actions, verbs, githubRepoRead } from "./repo-extension.js";
 import { parsePollMs, startPollTask } from "./poll.js";

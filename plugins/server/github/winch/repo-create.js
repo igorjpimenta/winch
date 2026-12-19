@@ -6,7 +6,7 @@
 import { HOST, assertUsableState, markTokenInvalidated } from "./tokens.js";
 import { pushEnv } from "./git-push.js";
 import { API_BASE, githubRequest, repoKey } from "./pr.js";
-import { PLUGIN_VERSION } from "./migrations.js";
+import { VERSION } from "./version.js";
 
 const REPO_NAME = /^(?!-)[A-Za-z0-9._-]{1,100}$/;
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
@@ -101,7 +101,7 @@ export async function createGitHubRepo({
   fetchImpl = fetch,
   refreshAuth = null,
   now = Date.now,
-  version = PLUGIN_VERSION,
+  version = VERSION,
 } = {}) {
   if (!itemId) throw new Error("create requires itemId");
   const options = validateCreateArgs(args);

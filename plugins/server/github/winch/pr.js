@@ -8,7 +8,7 @@ import path from "node:path";
 import { attachArtifact } from "./core.js";
 import { HOST, assertUsableState, markTokenInvalidated } from "./tokens.js";
 import { redact } from "./oauth.js";
-import { PLUGIN_VERSION } from "./migrations.js";
+import { VERSION } from "./version.js";
 
 export const API_BASE = "https://api.github.com";
 export const RESERVED_MARKER_LINE = /^\s*(?:Backlog(?:-Task)?|Release):/im;
@@ -59,7 +59,7 @@ export async function githubRequest({
   fetchImpl = fetch,
   body = null,
   timeoutMs = 15_000,
-  version = PLUGIN_VERSION,
+  version = VERSION,
 } = {}) {
   const headers = {
     accept: "application/vnd.github+json",
@@ -185,7 +185,7 @@ export async function openPullRequest({
   env = process.env,
   fetchImpl = fetch,
   now = Date.now,
-  version = PLUGIN_VERSION,
+  version = VERSION,
   refreshAuth = null,
 } = {}) {
   if (!itemId) throw new Error("pr_open requires itemId");
