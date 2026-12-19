@@ -970,6 +970,15 @@ test("recover hands over at most the wake window and marks the rows running", as
 });
 
 test("a settle notification on the server frees the running window", async () => {
+  // Own store with a real offer TTL: the shared fixture expires offers after
+  // 50ms, and a slow runner blows past that between tick and the second wake.
+  // Not soakStore(): that helper pins a dead webhook (id "a", port 9) into
+  // the dispatch consumer set.
+  store.close();
+  store = createStore({
+    dbPath: path.join(dir, "settle-sqlite"),
+    config: { dispatchOfferMs: 120000, dispatchDeliveryBackoffMs: 10, dispatchDeliveryMaxBackoffMs: 20, dispatchDeliveryMaxAttempts: 3, dispatchDeliveryFailureThreshold: 4, webhookTimeoutMs: 1000 },
+  });
   receiver = await wakeReceiver();
   store.webhook.upsert({ topic: "dispatch", id: "exec-a", harness: "test", executorId: "exec-a", url: receiver.url, bearer: "tok" });
   srv = await startDispatchServer({ store, port: 0, intervalMs: 60000 });

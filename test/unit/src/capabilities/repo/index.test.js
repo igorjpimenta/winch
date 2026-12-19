@@ -38,8 +38,9 @@ test("a remote is identified by host and path, not by transport", () => {
   assert.equal(canonicalRemote("ssh://git@GitHub.com/Acme/Site"), "github.com/Acme/Site");
   assert.equal(canonicalRemote("ssh://git@host:2222/x"), "host:2222/x", "an explicit port is part of the identity");
   assert.equal(canonicalRemote("git@host:2222/x"), "host/2222/x", "scp syntax has no port: that is a path");
-  assert.equal(canonicalRemote("/tmp/winch/x"), "/tmp/winch/x");
-  assert.equal(canonicalRemote("/tmp/winch/x.git"), "/tmp/winch/x.git", "a local .git suffix may be a real name");
+  // A local path canonicalizes to the resolved path — see remote.test.js.
+  assert.equal(canonicalRemote("/tmp/winch/x"), path.resolve("/tmp/winch/x"));
+  assert.equal(canonicalRemote("/tmp/winch/x.git"), path.resolve("/tmp/winch/x.git"), "a local .git suffix may be a real name");
   assert.throws(() => canonicalRemote("acme/site"), /must be a URL/);
   assert.throws(() => canonicalRemote("--upload-pack=evil"), /invalid remote/);
 });

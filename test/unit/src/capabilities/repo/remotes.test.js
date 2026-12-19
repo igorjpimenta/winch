@@ -19,9 +19,12 @@ function makeRemotes(t, adoptable = () => ({ adoptable: false })) {
 test("resolveRemote accepts a known key or a new URL", (t) => {
   const { remotes } = makeRemotes(t);
 
+  // A local path canonicalizes to the resolved path, so the expected key is
+  // platform-native: on Windows `/tmp/x` resolves against the cwd drive.
+  const localKey = path.resolve("/tmp/winch/remotes-a");
   assert.deepEqual(remotes.resolveRemote("  /tmp/winch/remotes-a  "), {
     url: "/tmp/winch/remotes-a",
-    key: "/tmp/winch/remotes-a",
+    key: localKey,
   });
   assert.deepEqual(remotes.resolveRemote("https://github.com/Acme/Site.git"), {
     url: "https://github.com/Acme/Site.git",
@@ -29,6 +32,7 @@ test("resolveRemote accepts a known key or a new URL", (t) => {
   });
 
   const added = remotes.remoteAdd({ remote: "/tmp/winch/remotes-a" });
+  assert.equal(added.id, localKey);
   assert.deepEqual(remotes.resolveRemote(added.id), { url: added.id, key: added.id });
   assert.throws(() => remotes.resolveRemote(""), /remote is required/);
   assert.throws(() => remotes.resolveRemote(undefined), /remote is required/);
@@ -92,22 +96,23 @@ test("remoteAdd reports whether the clone already has a HEAD marker", (t) => {
 
 test("remoteList reports disk truth, checkout counts, unpushed refs and adoptability", (t) => {
   const a = "/tmp/winch/remotes-a";
+  const aKey = path.resolve(a);
   const b = "/tmp/winch/remotes-b";
   const { store, remotes, settings } = makeRemotes(t, (id) =>
-    id === a ? { adoptable: true, to: "github.com/Acme/Site" } : { adoptable: false, reason: "no-origin" });
+    id === aKey ? { adoptable: true, to: "github.com/Acme/Site" } : { adoptable: false, reason: "no-origin" });
   const { task } = seedHierarchy(store);
 
   remotes.remoteAdd({ remote: a, at: 100 });
   remotes.remoteAdd({ remote: "https://git:secret@github.com/Acme/Site.git", at: 200 });
-  const gitDir = settings.gitDirFor(a);
+  const gitDir = settings.gitDirFor(aKey);
   mkdirSync(gitDir, { recursive: true });
   writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
   store.repo.bind({ itemId: task.id, remote: a });
 
   const listed = remotes.remoteList();
-  assert.deepEqual(listed.map((row) => row.id), [a, "github.com/Acme/Site"]);
+  assert.deepEqual(listed.map((row) => row.id), [aKey, "github.com/Acme/Site"]);
   const [first, second] = listed;
-  assert.equal(first.id, a);
+  assert.equal(first.id, aKey);
   assert.equal(first.exists, true);
   assert.equal(first.state, "bound");
   assert.equal(first.since, 100);

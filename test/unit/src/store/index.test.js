@@ -11,7 +11,6 @@ import { tempDb } from "./_helpers.js";
 
 test("legacy data is copied into the recursive tree without losing ids or event order", (t) => {
   const { dir, dbPath } = tempDb("winch-migration-");
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   {
     const db = new Database(dbPath);
     // Replay the migrations before 0006, then seed one row at each level:
@@ -39,7 +38,13 @@ test("legacy data is copied into the recursive tree without losing ids or event 
     db.close();
   }
   const store = createStore({ dbPath });
-  t.after(() => store.close());
+  // Close before removing: Windows refuses to unlink an open file (EBUSY),
+  // and after() hooks run in registration order — the rm hook registered
+  // at the top would otherwise fire first.
+  t.after(() => {
+    try { store.close(); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   const epic = store.item.get("EPIC-1", { includeDeleted: true });
   const story = store.item.get("STORY-1", { includeDeleted: true });

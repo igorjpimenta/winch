@@ -180,7 +180,9 @@ test("a delivered wake starts the child in the workspace the layer names", { tim
     }
     return new Promise((r) => core.close(r));
   });
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // The detached wake child holds its cwd until it exits; the assert above
+  // fires as soon as cwd.txt lands, so give the rm a grace window.
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
   const runner = createWakeRunner({ logger: null, stateDir: path.join(dir, "state"), dispatchUrl: baseUrl, bearer: "secret" });
   const dispatch = startDispatch({

@@ -34,7 +34,10 @@ export function tempDir(t, prefix = "winch-gh-") {
 }
 
 export async function makePluginStore(t) {
-  const root = tempDir(t, "winch-gh-store-");
+  // Not tempDir(): its rm hook would be registered before the store exists,
+  // and after() hooks run in registration order — on Windows the open
+  // store.sqlite would EBUSY the unlink. One hook here does close-then-rm.
+  const root = mkdtempSync(path.join(tmpdir(), "winch-gh-store-"));
   const home = path.join(root, "home");
   const modules = path.join(home, ".winch", "node_modules", "@igorjpimenta");
   mkdirSync(modules, { recursive: true });
@@ -48,10 +51,10 @@ export async function makePluginStore(t) {
   const dbPath = path.join(root, "store.sqlite");
   const store = createStore({ dbPath, plugins: plan });
   // Close before removing the tree: Windows refuses to unlink an open file
-  // (EBUSY), and this hook runs before the tempDir hook registered above.
+  // (EBUSY), and after() hooks run in registration order.
   t.after(() => {
     try { store.close(); } catch {}
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   return { root, home, plan, store, dbPath };
 }

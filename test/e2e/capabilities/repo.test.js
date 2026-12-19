@@ -260,14 +260,14 @@ test("an unreachable remote is a state with a sentence, not a hang", (t) => {
   ok(dbPath, ["capability", "repo", "bind", "--item", task.id, "--remote", missing]);
   const out = partial(dbPath, ["capability", "repo", "checkout", "--item", task.id]);
   assert.equal(out.results[0].ok, false);
-  assert.match(out.results[0].error, /does not exist|not a git repository|not found/i);
+  assert.match(out.results[0].error, /does not exist|not a git repository|does not appear to be|not found/i);
 
   const row = show(dbPath, task.id);
   assert.equal(row.state, "failed");
   assert.equal(row.exists, false);
   const [remote] = ok(dbPath, ["capability", "repo", "remote", "list"]);
   assert.equal(remote.state, "failed");
-  assert.match(row.error, /does not exist|not a git repository|not found/i, "the read carries the sentence");
+  assert.match(row.error, /does not exist|not a git repository|does not appear to be|not found/i, "the read carries the sentence");
 });
 
 test("a directory that is not a repository is a sentence, and git never waits for a prompt", (t) => {
@@ -279,7 +279,7 @@ test("a directory that is not a repository is a sentence, and git never waits fo
   ok(dbPath, ["capability", "repo", "bind", "--item", task.id, "--remote", notRepo]);
   const out = partial(dbPath, ["capability", "repo", "checkout", "--item", task.id]);
   assert.equal(out.results[0].ok, false);
-  assert.match(out.results[0].error, /not a git repository|does not exist/i);
+  assert.match(out.results[0].error, /not a git repository|does not exist|does not appear to be/i);
   assert.equal(show(dbPath, task.id).state, "failed");
   // The one thing between an agent and a blocked turn is that every git call
   // starts with prompts disabled.

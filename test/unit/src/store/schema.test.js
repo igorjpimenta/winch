@@ -9,8 +9,7 @@ import { createStore } from "../../../../src/store/index.js";
 
 function tempDb(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "winch-schema-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return path.join(dir, "store.sqlite");
+  return { dir, dbPath: path.join(dir, "store.sqlite") };
 }
 
 function tables(db) {
@@ -22,8 +21,15 @@ function ledger(db) {
 }
 
 test("fresh store creates the schema and records the Drizzle migrations", (t) => {
-  const store = createStore({ dbPath: tempDb(t) });
-  t.after(() => store.close());
+  const { dir, dbPath } = tempDb(t);
+  const store = createStore({ dbPath });
+  // Close before removing: Windows refuses to unlink an open file (EBUSY),
+  // and after() hooks run in registration order — the tempDb helper can no
+  // longer register its own rm before the store exists.
+  t.after(() => {
+    try { store.close(); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   for (const name of ["items", "item_state", "item_tags", "item_edges", "attempts", "work_sessions", "artifacts", "item_events", "admission_queue", "admission_attempts", "webhook_deliveries", "webhook_delivery_attempts", "dispatch_events", "webhooks", "usage_events", "tool_events", "capabilities", "workspaces", "repos", "repo_checkouts", "plugin_migrations"]) {
     assert.ok(tables(store.db).includes(name), `${name} exists`);
@@ -35,13 +41,17 @@ test("fresh store creates the schema and records the Drizzle migrations", (t) =>
 });
 
 test("reopen is idempotent and keeps the data", (t) => {
-  const dbPath = tempDb(t);
+  const { dir, dbPath } = tempDb(t);
   const store = createStore({ dbPath });
   const epic = store.epic.create({ title: "E" });
   store.close();
 
   const reopened = createStore({ dbPath });
-  t.after(() => reopened.close());
+  // Close before removing — see the note on the fresh-store test above.
+  t.after(() => {
+    try { reopened.close(); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
   assert.equal(ledger(reopened.db).length, 22);
   assert.equal(reopened.epic.get(epic.id).title, "E");
 });

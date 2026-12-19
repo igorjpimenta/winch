@@ -42,7 +42,6 @@ test("repoRoot uses the default unless a non-empty string is configured", (t) =>
 
   assert.equal(settings.repoRoot(), "/tmp/winch-default-repos");
   store.capability.set("repo", { config: { repoRoot: "/tmp/winch-a/../winch-b" } });
-  assert.equal(settings.repoRoot(), "/tmp/winch-b");
   assert.equal(settings.repoRoot(), path.resolve("/tmp/winch-a/../winch-b"));
 
   db.prepare("UPDATE capabilities SET config_json=? WHERE name='repo'").run(JSON.stringify({ repoRoot: "   " }));
@@ -57,7 +56,7 @@ test("gitDirFor places a slugged .git directory under the configured root", (t) 
   assert.equal(settings.gitDirFor("github.com/Acme/Site"), path.join("/tmp/winch-repos", "github.com__Acme__Site.git"));
 
   store.capability.set("repo", { config: { repoRoot: "/tmp/winch-other" } });
-  assert.equal(settings.gitDirFor("/tmp/winch/source"), path.join("/tmp/winch-other", "tmp__winch__source.git"));
+  assert.equal(settings.gitDirFor("/tmp/winch/source"), path.join(path.resolve("/tmp/winch-other"), "tmp__winch__source.git"));
 });
 
 test("validate accepts only an object with an absolute repoRoot", (t) => {

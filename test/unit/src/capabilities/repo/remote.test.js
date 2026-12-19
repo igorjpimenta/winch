@@ -52,9 +52,12 @@ test("canonicalRemote folds transport, host case, credentials and .git suffix", 
   assert.equal(canonicalRemote("ssh://git@github.com/Acme/Site"), "github.com/Acme/Site");
   assert.equal(canonicalRemote("ssh://git@host:2222/x"), "host:2222/x");
   assert.equal(canonicalRemote("git@host:2222/x"), "host/2222/x");
-  assert.equal(canonicalRemote("/tmp/winch/x"), "/tmp/winch/x");
-  assert.equal(canonicalRemote("/tmp/winch/x.git"), "/tmp/winch/x.git");
-  assert.equal(canonicalRemote("/tmp/winch/x/"), "/tmp/winch/x");
+  // A local path canonicalizes to the resolved path, so the expected key is
+  // platform-native: on Windows `/tmp/x` resolves against the cwd drive.
+  const local = canonicalRemote("/tmp/winch/x");
+  assert.equal(local, path.resolve("/tmp/winch/x"));
+  assert.equal(canonicalRemote("/tmp/winch/x.git"), path.resolve("/tmp/winch/x.git"));
+  assert.equal(canonicalRemote("/tmp/winch/x/"), path.resolve("/tmp/winch/x"));
   assert.throws(() => canonicalRemote("acme/site"), /must be a URL/);
   assert.throws(() => canonicalRemote("--upload-pack=evil"), /invalid remote/);
   assert.throws(() => canonicalRemote("https://github.com/.git"), /has no path/);
