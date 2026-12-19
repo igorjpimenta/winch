@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 export const DEFAULT_BASE = "main";
@@ -81,9 +82,17 @@ export function redactRemote(remote) {
   return String(remote ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]+@/i, "$1");
 }
 
+// A local-path key slugs to the whole absolute path — over 260 characters
+// in total on Windows once the workspace prefix is added, which makes every
+// open under the worktree ENOENT (node never uses \\?\ paths). Cap the slug
+// and disambiguate with a hash; the key itself remains the identity.
+const MAX_SLUG = 80;
+
 export function repoSlug(key) {
-  const slug = String(key).replace(/[^A-Za-z0-9._-]+/g, "__").replace(/^_+|_+$/g, "");
-  return slug || "repo";
+  const slug = String(key).replace(/[^A-Za-z0-9._-]+/g, "__").replace(/^_+|_+$/g, "") || "repo";
+  if (slug.length <= MAX_SLUG) return slug;
+  const hash = createHash("sha1").update(String(key)).digest("hex").slice(0, 8);
+  return `${slug.slice(0, MAX_SLUG - 9)}__${hash}`;
 }
 
 export function worktreePathFor(workspacePath, key) {

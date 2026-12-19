@@ -24,6 +24,14 @@ function pidAlive(pid) {
 
 function processCommand(pid) {
   try {
+    if (process.platform === "win32") {
+      // No ps(1) on Windows; PowerShell answers with the full command line.
+      return execFileSync(
+        "powershell.exe",
+        ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}').CommandLine`],
+        { encoding: "utf8" },
+      ).trim();
+    }
     return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim();
   } catch {
     return "";

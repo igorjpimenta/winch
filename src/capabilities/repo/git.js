@@ -116,8 +116,11 @@ export async function syncClone({ gitDir, url, env, timeoutMs }) {
   await exec("git", ["--git-dir", gitDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], { timeout: timeoutMs, env });
   // Byte-stable working trees: git-for-Windows defaults to autocrlf and would
   // rewrite LF blobs on checkout, so committed content would differ between
-  // platforms. The clone pins the behavior; fetches re-assert it.
+  // platforms. Long paths: a runner's temp tree plus a slugged local remote
+  // can exceed MAX_PATH; git then refuses operations node itself would
+  // tolerate. The clone pins both; fetches re-assert them.
   await exec("git", ["--git-dir", gitDir, "config", "core.autocrlf", "false"], { timeout: timeoutMs, env });
+  await exec("git", ["--git-dir", gitDir, "config", "core.longpaths", "true"], { timeout: timeoutMs, env });
   await exec("git", ["--git-dir", gitDir, "fetch", "--prune", "origin"], { timeout: timeoutMs, env });
 }
 
