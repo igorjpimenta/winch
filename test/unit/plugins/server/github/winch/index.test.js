@@ -21,7 +21,7 @@ function memoryWriter() {
 }
 
 test("plugin metadata pins the literal version to migrations and core", () => {
-  assert.equal(version, "2026.12.17-beta.1");
+  assert.equal(version, "2026.12.18-beta.1");
   assert.equal(version, PLUGIN_VERSION);
   assert.equal(plugin.name, "github");
   assert.equal(plugin.version, version);

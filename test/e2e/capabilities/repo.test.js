@@ -34,8 +34,17 @@ function git(args, { cwd } = {}) {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: GIT_ENV, stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
+// A scratch HOME keeps the loader away from the operator's real manifest:
+// os.homedir() follows $HOME on POSIX, and a real ~/.winch/plugins.json would
+// pin an installed plugin whose version need not match the core under test.
+function testHomeEnv(dbPath) {
+  const home = path.join(path.dirname(dbPath), "home");
+  mkdirSync(home, { recursive: true });
+  return { ...GIT_ENV, HOME: home, WINCH_DB: dbPath };
+}
+
 function run(dbPath, args) {
-  const r = spawnSync(NODE, [BIN, ...args], { encoding: "utf8", env: { ...GIT_ENV, WINCH_DB: dbPath } });
+  const r = spawnSync(NODE, [BIN, ...args], { encoding: "utf8", env: testHomeEnv(dbPath) });
   return { code: r.status ?? 1, stdout: (r.stdout ?? "").trim(), stderr: (r.stderr ?? "").trim() };
 }
 
@@ -66,7 +75,7 @@ function refused(dbPath, args, code = 1) {
 
 function cliAsync(dbPath, args) {
   return new Promise((resolve) => {
-    const child = spawn(NODE, [BIN, ...args], { env: { ...GIT_ENV, WINCH_DB: dbPath } });
+    const child = spawn(NODE, [BIN, ...args], { env: testHomeEnv(dbPath) });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => { stdout += d; });

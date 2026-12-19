@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const PLUGIN_VERSION = "2026.12.17-beta.1";
+export const PLUGIN_VERSION = "2026.12.18-beta.1";
 
 const MIGRATIONS_FOLDER = path.join(import.meta.dirname, ".migrations");
 

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-export const CORE_VERSION = "2026.12.17-beta.1";
+export const CORE_VERSION = "2026.12.18-beta.1";
 
 export function tempHome(t, { manifest = null, rawManifest = null } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "winch-plugins-"));

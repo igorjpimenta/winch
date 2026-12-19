@@ -10,6 +10,7 @@ import {
   parseTokenKey,
   readTokenRow,
 } from "./tokens.js";
+import { ensureTokenKey, resolveTokenKey, TOKEN_KEY_ENV } from "./custody.js";
 import {
   redact,
   runDeviceLoginFlow,
@@ -18,7 +19,7 @@ import { parsePollMs, readSyncLease } from "./poll.js";
 import { listGitHubRepos } from "./sync.js";
 import { PLUGIN_VERSION } from "./migrations.js";
 
-const USAGE = "usage: winch plugins github (login [--no-open]|status|logout [--host github.com])";
+const USAGE = "usage: winch plugins github (login [--no-open] [--yes]|status|logout [--host github.com])";
 
 function writeJson(stdout, value) {
   stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -49,6 +50,40 @@ function loginPluginInfo(pluginInfo = {}) {
   };
 }
 
+// Issue-consent for login. Nothing to recover means the operator is about to
+// mint a fresh credential, so the terminal asks before any GitHub request.
+// Returns true (proceed), false (declined), null (stdin cannot answer).
+function readAnswer(stdin) {
+  return new Promise((resolve) => {
+    let buffer = "";
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      stdin.removeListener("data", onData);
+      stdin.removeListener("end", onEnd);
+      stdin.pause();
+      resolve(value);
+    };
+    const onData = (chunk) => {
+      buffer += chunk;
+      if (buffer.includes("\n")) finish(buffer.trim());
+    };
+    const onEnd = () => finish(buffer.trim());
+    stdin.resume();
+    stdin.on("data", onData);
+    stdin.on("end", onEnd);
+  });
+}
+
+const ACCEPT_RE = /^(y|yes)$/i;
+
+async function confirmIssueToken({ stdout }) {
+  if (!process.stdin.isTTY) return null;
+  stdout.write(`No stored ${HOST} token to recover — issue a new one now? [y/N] `);
+  return ACCEPT_RE.test(await readAnswer(process.stdin));
+}
+
 export async function runGithubCommand(argv = [], ctx = {}) {
   const {
     env = process.env,
@@ -56,6 +91,7 @@ export async function runGithubCommand(argv = [], ctx = {}) {
     openStore,
     stdout = process.stdout,
     stderr = process.stderr,
+    confirm = null,
     pluginInfo = null,
   } = ctx;
   const [sub, ...args] = argv;
@@ -70,23 +106,41 @@ export async function runGithubCommand(argv = [], ctx = {}) {
     try {
       ({ values } = parseArgs({
         args,
-        options: { "no-open": { type: "boolean" } },
+        options: { "no-open": { type: "boolean" }, yes: { type: "boolean" } },
         allowPositionals: false,
       }));
     } catch {
-      stderr.write("usage: winch plugins github login [--no-open]\n");
+      stderr.write("usage: winch plugins github login [--no-open] [--yes]\n");
       return 2;
     }
     try {
+      await ensureTokenKey({ env });
       const keyInfo = parseTokenKey(env);
       if (!keyInfo.ok) throw new Error(`plugin disabled: ${keyInfo.reason}`);
     } catch (err) {
-      stderr.write(`winch: ${redact(String(err?.message ?? err), secretList(env))}\n`);
+      stderr.write(`winch: ${redact(String(err?.message ?? err?.custodyMessage ?? err), secretList(env))}\n`);
       return 1;
     }
     let store = null;
     try {
       store = openStore();
+      const state = evaluateCredentials({ store, env, host: HOST });
+      if (state.connected) {
+        const row = readTokenRow(store, HOST);
+        stderr.write(`winch: already connected to ${HOST}${row?.account_login ? ` as ${row.account_login}` : ""} — nothing to recover; run 'winch plugins github logout' before authenticating again\n`);
+        return 1;
+      }
+      const confirmed = values.yes
+        ? true
+        : ctx.confirm
+          ? Boolean(await ctx.confirm())
+          : await confirmIssueToken({ stdout });
+      if (confirmed !== true) {
+        stderr.write(confirmed === null
+          ? `winch: stdin cannot answer the confirmation — run interactively or pass --yes\n`
+          : `winch: declined — no token issued\n`);
+        return 1;
+      }
       await runDeviceLoginFlow({
         store,
         env,
@@ -115,6 +169,14 @@ export async function runGithubCommand(argv = [], ctx = {}) {
     let store = null;
     try {
       store = openStore();
+      let custody = null;
+      try {
+        const resolved = await resolveTokenKey({ env, create: false });
+        if (resolved.ok) env[TOKEN_KEY_ENV] = resolved.keyHex;
+        custody = { source: resolved.source, reason: resolved.reason, message: resolved.message ?? null };
+      } catch (err) {
+        custody = { source: null, reason: "custody_error", message: String(err?.custodyMessage ?? err?.message ?? err) };
+      }
       const state = evaluateCredentials({ store, env, host: HOST });
       const row = readTokenRow(store, HOST);
       let pollMs = null;
@@ -150,6 +212,7 @@ export async function runGithubCommand(argv = [], ctx = {}) {
         accountLogin: row?.account_login ?? null,
         invalidatedAt: row?.invalidated_at ?? null,
         keyFingerprint: state.keyFingerprint ?? null,
+        custody,
         tokenExpiresAt: state.tokenExpiresAt ?? null,
         refreshTokenExpiresAt: state.refreshTokenExpiresAt ?? null,
         hasRefreshToken: Boolean(state.refreshToken),
@@ -199,6 +262,7 @@ export async function runGithubCommand(argv = [], ctx = {}) {
   let store = null;
   try {
     store = openStore();
+    await ensureTokenKey({ env });
     const loggedOut = deleteTokenRow(store, HOST);
     writeJson(stdout, { host: HOST, loggedOut });
     return 0;

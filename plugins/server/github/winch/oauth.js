@@ -15,6 +15,7 @@ import {
   writeRefreshedTokenRow,
   writeTokenRow,
 } from "./tokens.js";
+import { ensureTokenKey } from "./custody.js";
 
 export const TOKEN_URL = "https://github.com/login/oauth/access_token";
 export const DEVICE_CODE_URL = "https://github.com/login/device/code";
@@ -313,6 +314,7 @@ async function refreshCredentials({
   waitStepMs = 200,
   force = false,
 } = {}) {
+  await ensureTokenKey({ env });
   const immediate = evaluateCredentials({ store, env, host });
   if (immediate.disabled || !immediate.connected) return immediate;
   const initialToken = immediate.token;
