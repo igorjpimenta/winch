@@ -30,7 +30,7 @@ version winch must load:
 ```json
 {
   "plugins": {
-    "@igorjpimenta/winch-github": "2026.12.16-beta.1"
+    "@igorjpimenta/winch-github": "<installed-calver>"
   }
 }
 ```

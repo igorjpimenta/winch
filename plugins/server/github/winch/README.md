@@ -14,13 +14,13 @@ Each entry maps a package name or absolute path to the exact CalVer version
 winch must load; ranges and dist-tags are refused.
 
 ```sh
-npm install --prefix ~/.winch @igorjpimenta/winch-github@2026.12.16-beta.1
+npm install --prefix ~/.winch @igorjpimenta/winch-github@<installed-calver>
 ```
 
 ```json
 {
   "plugins": {
-    "@igorjpimenta/winch-github": "2026.12.16-beta.1"
+    "@igorjpimenta/winch-github": "<installed-calver>"
   }
 }
 ```
