@@ -107,10 +107,18 @@ winch startup.
 ## Login, status, logout
 
 ```sh
-winch plugins github login [--no-open]
+winch plugins github login [--no-open] [--yes]
 winch plugins github status
 winch plugins github logout [--host github.com]
 ```
+
+`login` asks a terminal y/n before issuing a fresh token when there is
+nothing to recover — no stored row, or a row that is invalidated or expired
+and unrefreshable. A connected host refuses with a pointer to `logout`
+instead of re-authenticating. Non-interactive stdin (scripts, CI) refuses
+unless `--yes` is passed. Answering yes (or passing `--yes`) continues into
+the device flow described below; declining exits 1 with no token issued and
+no GitHub request.
 
 `login` uses the GitHub OAuth device flow only, with the winch-owned OAuth App
 client id (`Ov23lib5oh6nQrYI2HhJ`): it requests a device code, prints
@@ -136,7 +144,11 @@ token, ciphertext or key. `logout` deletes the host row and returns
 flowchart LR
   A["winch plugins github login [--no-open]"] --> B{"Token key valid?"}
   B -->|no| X["Exit 1: plugin disabled: token_key_missing or token_key_invalid"]
-  B -->|yes| C["POST /login/device/code<br/>client_id + scope repo read:user"]
+  B -->|yes| C0{"Connected row to recover?"}
+  C0 -->|yes| X0["Exit 1: already connected — run logout"]
+  C0 -->|no| C1{"--yes, or terminal answers y?"}
+  C1 -->|no or non-interactive| X1["Exit 1: no token issued"]
+  C1 -->|yes| C["POST /login/device/code<br/>client_id + scope repo read:user"]
   C --> D["Print verification URL and one-time code"]
   D --> E["Poll POST /login/oauth/access_token<br/>grant_type device code"]
   E --> F{"Poll reply"}

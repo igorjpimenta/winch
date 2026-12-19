@@ -92,7 +92,7 @@ test("login CLI uses GitHub device flow and stores encrypted credentials", async
   };
   const stdout = memoryWriter();
   const stderr = memoryWriter();
-  const code = await runGithubCommand(["login", "--no-open"], {
+  const code = await runGithubCommand(["login", "--no-open", "--yes"], {
     env: {
       WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY,
       WINCH_GITHUB_CLIENT_ID: "ignored-client-id",
@@ -120,6 +120,101 @@ test("login CLI uses GitHub device flow and stores encrypted credentials", async
   assert.equal(typeof state.tokenExpiresAt, "number");
   assert.equal(typeof state.refreshTokenExpiresAt, "number");
   assert.ok(state.refreshTokenExpiresAt > state.tokenExpiresAt);
+});
+
+test("login refuses when a recoverable token is already connected", async (t) => {
+  const { store } = await makePluginStore(t);
+  const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
+  writeTokenRow(store, { token: "gho_connected_token", accountLogin: "octocat", keyInfo });
+  const stdout = memoryWriter();
+  const stderr = memoryWriter();
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url) => { throw new Error(`unexpected fetch ${url}`); };
+  const code = await runGithubCommand(["login", "--no-open", "--yes"], {
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    openStore: () => openStore(store),
+    stdout,
+    stderr,
+  });
+  assert.equal(code, 1, stderr.toString());
+  assert.match(stderr.toString(), /already connected to github\.com as octocat/);
+  assert.match(stderr.toString(), /logout/);
+  assert.equal(stdout.toString().includes("login/device"), false);
+});
+
+test("login asks for consent on a terminal and proceeds on yes", async (t) => {
+  const { store } = await makePluginStore(t);
+  const accessToken = "gho_consent_yes_token";
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  let asked = 0;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url) === "https://github.com/login/device/code") {
+      return response(200, {
+        device_code: "device-consent-code",
+        user_code: "CONSENT1",
+        verification_uri: "https://github.com/login/device",
+        expires_in: 60,
+        interval: 1,
+      });
+    }
+    if (String(url) === "https://github.com/login/oauth/access_token") {
+      return response(200, { access_token: accessToken, token_type: "bearer", scope: "repo,read:user" });
+    }
+    if (String(url) === "https://api.github.com/user") return response(200, { login: "octocat" });
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const stdout = memoryWriter();
+  const stderr = memoryWriter();
+  const code = await runGithubCommand(["login", "--no-open"], {
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    openStore: () => openStore(store),
+    stdout,
+    stderr,
+    confirm: () => { asked++; return true; },
+  });
+  assert.equal(code, 0, stderr.toString());
+  assert.equal(asked, 1);
+  assert.match(stdout.toString(), /Logged in to GitHub as octocat/);
+});
+
+test("login consent decline aborts before any GitHub request", async (t) => {
+  const { store } = await makePluginStore(t);
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url) => { throw new Error(`unexpected fetch ${url}`); };
+  const stdout = memoryWriter();
+  const stderr = memoryWriter();
+  const code = await runGithubCommand(["login", "--no-open"], {
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    openStore: () => openStore(store),
+    stdout,
+    stderr,
+    confirm: () => false,
+  });
+  assert.equal(code, 1, stderr.toString());
+  assert.match(stderr.toString(), /declined — no token issued/);
+  assert.equal(stdout.toString().includes("login/device"), false);
+});
+
+test("login on a non-interactive stdin refuses without --yes", async (t) => {
+  const { store } = await makePluginStore(t);
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url) => { throw new Error(`unexpected fetch ${url}`); };
+  const stdout = memoryWriter();
+  const stderr = memoryWriter();
+  const code = await runGithubCommand(["login", "--no-open"], {
+    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    openStore: () => openStore(store),
+    stdout,
+    stderr,
+  });
+  assert.equal(code, 1, stderr.toString());
+  assert.match(stderr.toString(), /stdin cannot answer the confirmation/);
+  assert.match(stderr.toString(), /--yes/);
+  assert.equal(stdout.toString().includes("login/device"), false);
 });
 
 test("status reports local credentials, poll config, cursor and lease without secrets", async (t) => {

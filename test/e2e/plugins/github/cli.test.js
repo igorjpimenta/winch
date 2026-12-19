@@ -22,7 +22,7 @@ test("login refuses a missing token key before opening the store or network", (t
   const { dir, home, dbPath } = setup(t);
   const stub = writeScript(dir, []);
   const env = makeEnv(home, dbPath, { WINCH_GITHUB_TOKEN_KEY: undefined });
-  const r = runCli(env, ["plugins", "github", "login", "--no-open"], { stub });
+  const r = runCli(env, ["plugins", "github", "login", "--no-open", "--yes"], { stub });
   assert.equal(r.code, 1);
   assert.match(r.stderr, /plugin disabled: token_key_missing/);
   assert.equal(existsSync(stub.log), false, "no network call before token-key validation");
@@ -66,7 +66,7 @@ test("device login uses the winch app without a secret and stores encrypted refr
     },
   ]);
   const env = makeEnv(home, dbPath);
-  const r = runCli(env, ["plugins", "github", "login", "--no-open"], { stub, timeout: 30_000 });
+  const r = runCli(env, ["plugins", "github", "login", "--no-open", "--yes"], { stub, timeout: 30_000 });
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /https:\/\/github\.com\/login\/device/);
   assert.match(r.stdout, /code: ABCD-1234/);
@@ -128,7 +128,7 @@ test("device login denial stores no token and reports access_denied", async (t) 
     },
   ]);
   const env = makeEnv(home, dbPath);
-  const r = runCli(env, ["plugins", "github", "login", "--no-open"], { stub, timeout: 30_000 });
+  const r = runCli(env, ["plugins", "github", "login", "--no-open", "--yes"], { stub, timeout: 30_000 });
   assert.equal(r.code, 1);
   assert.match(r.stderr, /GitHub authorization failed: access_denied/);
   const status = okCli(env, ["plugins", "github", "status"]);
