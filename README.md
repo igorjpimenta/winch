@@ -47,9 +47,12 @@ The optional GitHub plugin publishes on its own beta line as
 `create`, `push`, `pr_open`, and `sync` for `github.com` repositories. It is loaded from
 `~/.winch/plugins.json` with an exact version pin:
 
-    npm install --prefix ~/.winch @igorjpimenta/winch-github@2026.12.16-beta.1
+    npm install --prefix ~/.winch @igorjpimenta/winch-github@<installed-calver>
 
-    { "plugins": { "@igorjpimenta/winch-github": "2026.12.16-beta.1" } }
+    { "plugins": { "@igorjpimenta/winch-github": "<installed-calver>" } }
+
+`<installed-calver>` is the exact version you installed — the pin must be the
+same CalVer on both lines, and it is what `winch doctor` verifies.
 
 `winch doctor` checks manifest pins, installed/exported versions and core
 compatibility; `winch doctor --fix` installs missing or mismatched npm entries

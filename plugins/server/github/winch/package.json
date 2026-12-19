@@ -1,6 +1,6 @@
 {
   "name": "@igorjpimenta/winch-github",
-  "version": "2026.12.17-beta.1",
+  "version": "2026.12.19-beta.1",
   "description": "GitHub plugin for winch: REST repo create, token-authenticated push, idempotent PR open with HITL review, and background PR sync for github.com repositories.",
   "license": "MIT",
   "type": "module",
@@ -18,6 +18,7 @@
   },
   "files": [
     "index.js",
+    "version.js",
     "core.js",
     "migrations.js",
     "schema.js",
@@ -35,6 +36,6 @@
   ],
   "main": "index.js",
   "dependencies": {
-    "@igorjpimenta/winch": "2026.12.17-beta.1"
+    "@igorjpimenta/winch": "2026.12.19-beta.1"
   }
 }

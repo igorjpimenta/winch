@@ -12,7 +12,7 @@ import {
   parseGitHubRepo,
   upsertPullRequestRow,
 } from "./pr.js";
-import { PLUGIN_VERSION } from "./migrations.js";
+import { VERSION } from "./version.js";
 
 export const OVERLAP_MS = 60_000;
 export const DEFAULT_MAX_PAGES = 10;
@@ -230,7 +230,7 @@ export async function syncRepo({
   now = Date.now,
   maxPages = null,
   logger,
-  version = PLUGIN_VERSION,
+  version = VERSION,
   refreshAuth = null,
 } = {}) {
   const key = { host, owner, repo };
