@@ -52,7 +52,13 @@ test("openDatabase enforces foreign keys after opening", (t) => {
 
 test("openDatabase tolerates a logger without info and reopens without duplicating migrations", (t) => {
   const { dir, dbPath } = tempDb("winch-db-reopen-");
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Close before removing: Windows refuses to unlink an open file (EBUSY),
+  // and after() hooks run in registration order — the rm hook registered
+  // below would otherwise fire first.
+  t.after(() => {
+    try { second.sqlite.close(); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   const first = openDatabase({ dbPath, logger: {} });
   first.sqlite.prepare("INSERT INTO items(id, kind, title, created_at) VALUES ('ITM-1', 'epic', 'E', 1)").run();
@@ -63,14 +69,17 @@ test("openDatabase tolerates a logger without info and reopens without duplicati
   first.sqlite.close();
 
   const second = openDatabase({ dbPath });
-  t.after(() => second.sqlite.close());
   assert.equal(second.sqlite.prepare("SELECT COUNT(*) AS n FROM __drizzle_migrations").get().n, migrations);
   assert.equal(second.sqlite.prepare("SELECT title FROM items WHERE id='ITM-1'").get().title, "E");
 });
 
 test("openDatabase maps retired execution kinds to manual when migrating", (t) => {
   const { dir, dbPath } = tempDb("winch-db-execution-kinds-");
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Close before removing — see the note on the reopen test above.
+  t.after(() => {
+    try { sqlite.close(); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
   const migrationsDir = path.join(dir, "migrations");
   cpSync(path.resolve(import.meta.dirname, "../../../../.migrations"), migrationsDir, { recursive: true });
   const journalPath = path.join(migrationsDir, "meta", "_journal.json");
@@ -87,7 +96,6 @@ test("openDatabase maps retired execution kinds to manual when migrating", (t) =
   legacy.close();
 
   const { sqlite } = openDatabase({ dbPath });
-  t.after(() => sqlite.close());
   assert.deepEqual(
     sqlite.prepare("SELECT id, execution_kind FROM items ORDER BY id").all(),
     [

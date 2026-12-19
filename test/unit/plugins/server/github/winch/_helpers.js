@@ -47,8 +47,11 @@ export async function makePluginStore(t) {
   const plan = await loadPlugins({ home });
   const dbPath = path.join(root, "store.sqlite");
   const store = createStore({ dbPath, plugins: plan });
+  // Close before removing the tree: Windows refuses to unlink an open file
+  // (EBUSY), and this hook runs before the tempDir hook registered above.
   t.after(() => {
     try { store.close(); } catch {}
+    rmSync(root, { recursive: true, force: true });
   });
   return { root, home, plan, store, dbPath };
 }

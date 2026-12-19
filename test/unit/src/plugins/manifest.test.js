@@ -2,6 +2,7 @@
 // metadata resolution shared by loader and doctor.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 import {
   MANIFEST_VERSION_RE,
   parseJsonStrict,
@@ -22,7 +23,10 @@ test("manifest accepts exact CalVer pins and rejects ranges, tags and padded ver
     },
   }, "/x/plugins.json", { home: "/home/u" });
   assert.equal(entries.length, 2);
-  assert.equal(entries[0].packageDir, "/home/u/.winch/node_modules/@igorjpimenta/winch-github");
+  assert.equal(
+    entries[0].packageDir.split(path.sep).join("/"),
+    "/home/u/.winch/node_modules/@igorjpimenta/winch-github",
+  );
   assert.equal(entries[1].absolute, true);
 });
 

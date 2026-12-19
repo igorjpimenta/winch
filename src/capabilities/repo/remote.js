@@ -3,8 +3,9 @@ import path from "node:path";
 export const DEFAULT_BASE = "main";
 
 // Remotes and branches reach `git` as argv, so anything that could read as an
-// option is refused at the edge rather than escaped later.
-const REMOTE = /^[A-Za-z0-9._~:/@+-]+$/;
+// option is refused at the edge rather than escaped later. The backslash
+// belongs here: on Windows a local remote is a drive path like C:\repos\x.
+const REMOTE = /^[A-Za-z0-9._~:\\/@+-]+$/;
 const BRANCH = /^[A-Za-z0-9._/-]+$/;
 
 export function normalizeRemote(remote) {
