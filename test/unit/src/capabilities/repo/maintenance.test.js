@@ -71,10 +71,10 @@ test("drop removes the worktree, its registration, the row and logs the removal"
   assert.equal(store.repo.get(task.id), null);
   assert.equal(existsSync(row.path), false);
   const others = git(["--git-dir", clone, "worktree", "list", "--porcelain"])
-    .split("\n")
+    .split("\n\n").slice(1)
+    .map((block) => block.split("\n")[0])
     .filter((line) => line.startsWith("worktree "))
-    .map((line) => realpathSync(line.slice("worktree ".length)))
-    .filter((entry) => entry !== realpathSync(clone));
+    .map((line) => realpathSync(line.slice("worktree ".length)));
   assert.deepEqual(others, []);
 
   assert.ok(store.repo.getRepo(origin.bare), "the shared clone row survives a task drop");

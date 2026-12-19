@@ -123,14 +123,18 @@ function seedOrigin(t, { branch = "main", commits = 1, label = "origin" } = {}) 
   return { dir, work, bare };
 }
 
-// `git worktree list` includes the bare clone itself, and macOS resolves the
-// temp path through /private, so both sides go through realpath.
+// `git worktree list --porcelain` includes the bare clone itself, and macOS
+// resolves the temp path through /private, so linked paths go through
+// realpath. The bare entry is skipped structurally (the main worktree is
+// always the first block), not by path comparison: on Windows CI git records
+// the long form of the runner's temp dir while node keeps its 8.3 short form
+// (RUNNER~1), so the two strings can never be equal.
 function worktreePaths(gitDir) {
-  const bare = realpathSync(gitDir);
   return git(["--git-dir", gitDir, "worktree", "list", "--porcelain"])
-    .split("\n").filter((line) => line.startsWith("worktree "))
-    .map((line) => realpathSync(line.slice("worktree ".length)))
-    .filter((dir) => dir !== bare);
+    .split("\n\n").slice(1)
+    .map((block) => block.split("\n")[0])
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => realpathSync(line.slice("worktree ".length)));
 }
 
 function cloneDirFor(dbPath, key) {
@@ -182,7 +186,8 @@ test("two tasks on one remote share one clone and get separate worktrees", (t) =
   const [remote] = ok(dbPath, ["capability", "repo", "remote", "list"]);
   assert.equal(remote.checkouts, 2);
   assert.equal(existsSync(cloneDirFor(dbPath, remote.id)), true);
-  assert.equal(worktreePaths(cloneDirFor(dbPath, remote.id)).length, 2);
+  const registered = worktreePaths(cloneDirFor(dbPath, remote.id));
+  assert.equal(registered.length, 2, `worktrees: ${JSON.stringify(registered)}`);
 });
 
 test("a story binds and checks out every task under it", (t) => {
@@ -381,7 +386,8 @@ test("a worktree deleted out of band is rebuilt from the clone", (t) => {
   const out = ok(dbPath, ["capability", "repo", "checkout", "--item", task.id]);
   assert.equal(out.failed, 0);
   assert.equal(readFileSync(path.join(tree, "file-0.txt"), "utf8"), "content 0\n");
-  assert.deepEqual(worktreePaths(clone), [realpathSync(tree)], "no stale registration");
+  const afterRebuild = worktreePaths(clone);
+  assert.deepEqual(afterRebuild, [realpathSync(tree)], `no stale registration: ${JSON.stringify(afterRebuild)}`);
 });
 
 test("a shared clone deleted out of band is re-cloned before the tree is rebuilt", (t) => {
@@ -603,7 +609,8 @@ test("two checkouts against one warm clone both succeed", async (t) => {
   assert.deepEqual(rows.map((row) => row.state).sort(), ["ready", "ready"]);
   const [remote] = ok(dbPath, ["capability", "repo", "remote", "list"]);
   assert.equal(remote.checkouts, 2);
-  assert.equal(worktreePaths(cloneDirFor(dbPath, remote.id)).length, 2);
+  const registered = worktreePaths(cloneDirFor(dbPath, remote.id));
+  assert.equal(registered.length, 2, `worktrees: ${JSON.stringify(registered)}`);
 });
 
 test("the read surface reports disk truth and never echoes a credential", (t) => {
