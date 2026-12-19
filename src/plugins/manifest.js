@@ -3,12 +3,13 @@
 
 import fs from "node:fs";
 import os from "node:os";
+import { currentHome } from "../home.js";
 import path from "node:path";
 
 export const MANIFEST_VERSION_RE = /^(?:19|20)\d{2}\.(?:[1-9]|1[0-2])\.(?:[1-9]|[12]\d|3[01])(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
 
-export function defaultManifestPath(home = os.homedir()) {
+export function defaultManifestPath(home = currentHome()) {
   return path.join(home, ".winch", "plugins.json");
 }
 
@@ -109,7 +110,7 @@ export function parseJsonStrict(text, label = "manifest") {
   return value;
 }
 
-export function validateManifest(value, manifestPath = "plugins.json", { home = os.homedir() } = {}) {
+export function validateManifest(value, manifestPath = "plugins.json", { home = currentHome() } = {}) {
   if (!isPlainObject(value)) {
     throw new Error(`${manifestPath}: manifest must be a JSON object`);
   }
@@ -139,7 +140,7 @@ export function validateManifest(value, manifestPath = "plugins.json", { home = 
 }
 
 export function readManifestFile({
-  home = os.homedir(),
+  home = currentHome(),
   manifestPath = defaultManifestPath(home),
   fsImpl = fs,
 } = {}) {

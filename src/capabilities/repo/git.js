@@ -114,6 +114,10 @@ export async function syncClone({ gitDir, url, env, timeoutMs }) {
   // every other task on this remote. Tracking refs are the only ones the
   // network owns.
   await exec("git", ["--git-dir", gitDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], { timeout: timeoutMs, env });
+  // Byte-stable working trees: git-for-Windows defaults to autocrlf and would
+  // rewrite LF blobs on checkout, so committed content would differ between
+  // platforms. The clone pins the behavior; fetches re-assert it.
+  await exec("git", ["--git-dir", gitDir, "config", "core.autocrlf", "false"], { timeout: timeoutMs, env });
   await exec("git", ["--git-dir", gitDir, "fetch", "--prune", "origin"], { timeout: timeoutMs, env });
 }
 
