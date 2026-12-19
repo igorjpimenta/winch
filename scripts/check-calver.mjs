@@ -1,68 +1,89 @@
 // check-calver.mjs — the CalVer contract as CI, mirroring
-// scripts/check-release-tag.sh: the version is a real UTC calendar date,
-// never in the future, never moved backward, same-day rebuilds start at
-// beta.1, and the core and github-plugin packages move as one train.
-// Usage: node scripts/check-calver.mjs [--base origin/main]
+// scripts/check-release-tag.sh, scanned across every package.json in the
+// repo: valid CalVer pin, real UTC date never in the future, same-day
+// rebuilds start at beta.1, no package moves backward against the base, and
+// any dependency on the core (@igorjpimenta/winch) is pinned to the core's
+// exact version. A package whose package.json changed in the PR must carry
+// UTC today as its date; untouched packages keep their base version.
+// Usage: node scripts/check-calver.mjs --base origin/main
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { MANIFEST_VERSION_RE } from "../src/plugins/manifest.js";
 
-export function checkCalver({
-  version,
-  pluginVersion,
-  coreDepVersion = null,
-  baseVersion = null,
-  today = new Date().toISOString().slice(0, 10),
-}) {
+const SKIP_DIRS = new Set(["node_modules", ".git", ".migrations"]);
+
+export function discoverPackages(root = process.cwd()) {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir)) {
+      if (SKIP_DIRS.has(entry)) continue;
+      const full = path.join(dir, entry);
+      let stat;
+      try { stat = statSync(full); } catch { continue; }
+      if (stat.isDirectory()) walk(full);
+      else if (entry === "package.json") found.push(path.relative(root, full).replaceAll("\\", "/"));
+    }
+  };
+  walk(root);
+  return found.sort();
+}
+
+// Ranks a CalVer version chronologically; the beta number breaks same-day ties.
+function rank(version) {
+  const [y, m, d] = version.split("-")[0].split(".").map(Number);
+  const beta = version.match(/-beta\.(\d+)$/);
+  return y * 1_000_000_00 + m * 10_000 + d * 100 + (beta ? Number(beta[1]) : 0);
+}
+
+export function checkCalver({ packages, base = {}, touched = [], today }) {
   const failures = [];
-
-  for (const [label, v] of [["package.json", version], ["plugin package.json", pluginVersion]]) {
-    if (!MANIFEST_VERSION_RE.test(v)) {
-      failures.push(`${label} version "${v}" is not a valid CalVer pin (YYYY.M.D or YYYY.M.D-beta.N)`);
-    }
-    if (/-beta\.0$/.test(v)) {
-      failures.push(`${label} version "${v}" uses beta.0 — same-day rebuilds start at beta.1`);
-    }
+  const root = packages.find((p) => p.file === "package.json");
+  if (!root) {
+    failures.push("no root package.json found");
+    return failures;
   }
+  const coreVersion = root.version;
 
-  for (const [label, v] of [["package.json", version], ["plugin package.json", pluginVersion]]) {
-    const date = v.split("-")[0];
+  for (const pkg of packages) {
+    const where = `package.json ${pkg.file}`;
+    if (!MANIFEST_VERSION_RE.test(pkg.version)) {
+      failures.push(`${where} version "${pkg.version}" is not a valid CalVer pin (YYYY.M.D or YYYY.M.D-beta.N)`);
+    }
+    if (/-beta\.0$/.test(pkg.version)) {
+      failures.push(`${where} version "${pkg.version}" uses beta.0 — same-day rebuilds start at beta.1`);
+    }
+    const date = pkg.version.split("-")[0];
     const [y, m, d] = date.split(".").map(Number);
     const parsed = new Date(Date.UTC(y, m - 1, d));
-    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`) {
-      failures.push(`${label} date "${date}" is not a real calendar date`);
+    const roundTrips = !Number.isNaN(parsed.getTime())
+      && parsed.toISOString().slice(0, 10) === `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    if (!roundTrips) {
+      failures.push(`${where} date "${date}" is not a real calendar date`);
     } else if (date > today.replaceAll("-", ".")) {
-      failures.push(`${label} date "${date}" is in the future (UTC today is ${today})`);
+      failures.push(`${where} date "${date}" is in the future (UTC today is ${today})`);
     }
-  }
 
-  if (version !== pluginVersion) {
-    failures.push(`version drift: package.json ${version} != plugin package.json ${pluginVersion}`);
-  }
+    const baseVersion = base[pkg.file];
+    if (baseVersion && rank(pkg.version) < rank(baseVersion)) {
+      failures.push(`${where} version moved backward: ${pkg.version} < base ${baseVersion}`);
+    }
+    const touchedThis = touched.includes(pkg.file);
+    if (baseVersion && pkg.version !== baseVersion) {
+      if (touchedThis) {
+        const todayDate = today.replaceAll("-", ".");
+        if (pkg.version.split("-")[0] !== todayDate) {
+          failures.push(`${where} changed to ${pkg.version} but its date is not UTC today (${todayDate}) — re-cut with today's date`);
+        }
+      } else {
+        failures.push(`${where} is untouched by the PR but its version moved ${baseVersion} -> ${pkg.version}`);
+      }
+    }
 
-  if (coreDepVersion && coreDepVersion !== version) {
-    failures.push(
-      `plugin dependency drift: @igorjpimenta/winch pinned to ${coreDepVersion}, core is ${version} — align the pin`
-    );
-  }
-
-  const rank = (v) => {
-    const [y, m, d] = v.split("-")[0].split(".").map(Number);
-    return y * 10000 + m * 100 + d;
-  };
-  const betaRank = (v) => {
-    const b = v.match(/-beta\.(\d+)$/);
-    return b ? Number(b[1]) : 0;
-  };
-
-  if (baseVersion && baseVersion !== version) {
-    if (rank(version) < rank(baseVersion) || (rank(version) === rank(baseVersion) && betaRank(version) <= betaRank(baseVersion))) {
-      failures.push(`version moved backward: ${version} < base ${baseVersion}`);
-    } else if (version.split("-")[0] !== today.replaceAll("-", ".")) {
+    if (pkg.coreDep && pkg.coreDep !== coreVersion) {
       failures.push(
-        `version changed to ${version} but its date is not UTC today (${today.replaceAll("-", ".")}) — re-cut with today's date`
+        `${where} drift: @igorjpimenta/winch pinned to ${pkg.coreDep}, core is ${coreVersion} — align the pin`
       );
     }
   }
@@ -70,30 +91,44 @@ export function checkCalver({
   return failures;
 }
 
-function readVersion(file) {
-  return JSON.parse(readFileSync(path.resolve(file), "utf8")).version;
+function gitDiffChanged(baseRef) {
+  return execFileSync("git", ["diff", "--name-only", `${baseRef}...HEAD`], { encoding: "utf8" })
+    .split("\n").map((l) => l.trim()).filter(Boolean);
+}
+
+function baseVersionFor(baseRef, file) {
+  try {
+    return JSON.parse(execFileSync("git", ["show", `${baseRef}:${file}`], { encoding: "utf8" })).version;
+  } catch {
+    return null; // package added in this PR
+  }
 }
 
 const baseArgIndex = process.argv.indexOf("--base");
-let baseVersion = null;
-if (baseArgIndex !== -1) {
-  const ref = process.argv[baseArgIndex + 1];
-  baseVersion = JSON.parse(
-    execFileSync("git", ["show", `${ref}:package.json`], { encoding: "utf8" })
-  ).version;
-}
+const baseRef = baseArgIndex !== -1 ? process.argv[baseArgIndex + 1] : null;
+
+const files = discoverPackages();
+const touched = baseRef ? gitDiffChanged(baseRef).filter((f) => files.includes(f)) : [];
+const packages = files.map((file) => {
+  const manifest = JSON.parse(readFileSync(path.resolve(file), "utf8"));
+  return {
+    file,
+    version: manifest.version,
+    coreDep: manifest.dependencies?.["@igorjpimenta/winch"] ?? null,
+  };
+});
+const base = {};
+for (const file of files) base[file] = baseRef ? baseVersionFor(baseRef, file) : null;
 
 const failures = checkCalver({
-  version: readVersion("package.json"),
-  pluginVersion: readVersion("plugins/server/github/winch/package.json"),
-  coreDepVersion: JSON.parse(
-    readFileSync(path.resolve("plugins/server/github/winch/package.json"), "utf8")
-  ).dependencies?.["@igorjpimenta/winch"] ?? null,
-  baseVersion,
+  packages,
+  base,
+  touched,
+  today: new Date().toISOString().slice(0, 10),
 });
 
 if (failures.length > 0) {
   for (const f of failures) console.error(`FAIL: ${f}`);
   process.exit(1);
 }
-console.log(`calver contract holds: ${readVersion("package.json")}`);
+console.log(`calver contract holds across ${files.length} package.json files: ${packages.find((p) => p.file === "package.json").version}`);
