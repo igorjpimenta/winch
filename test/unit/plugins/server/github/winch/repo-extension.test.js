@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -237,28 +237,28 @@ test("push action runs git with token only in child env and marks PR row", async
   `).run(HOST, "acme", "site", 7, "https://github.com/acme/site/pull/7", "OPEN",
     "Task", row.branch, "main", task.epic_id, task.id, 1, null, null, 1, 1);
 
-  const bin = tempDir(t, "winch-gh-bin-");
-  const logPath = path.join(bin, "git.log");
+  // A recording execFile stub instead of a PATH shim: the shim is a POSIX
+  // shell script, which Windows cannot exec, and the PATH separator differs.
+  const calls = [];
   const sha = "abcdef0123456789abcdef0123456789abcdef01";
-  const script = `#!/bin/sh
-printf '%s\\n' "$*" >> "${logPath}"
-if [ "$3" = "rev-parse" ]; then printf '%s\\n' "${sha}"; fi
-exit 0
-`;
-  const gitPath = path.join(bin, "git");
-  writeFileSync(gitPath, script);
-  chmodSync(gitPath, 0o755);
-  const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
-  t.after(() => { process.env.PATH = oldPath; });
+  const execFileImpl = async (file, args, opts) => {
+    calls.push({ file, args: [...args], env: opts?.env });
+    if (args.includes("rev-parse")) return { stdout: `${sha}\n`, stderr: "" };
+    return { stdout: "", stderr: "" };
+  };
 
-  const result = await actions.push({ store, itemId: task.id });
+  const result = await actions.push({ store, itemId: task.id, execFileImpl });
   assert.equal(result.pushed, true);
   assert.equal(result.headSha, sha);
   assert.equal(result.branch, row.branch);
-  const log = readFileSync(logPath, "utf8");
-  assert.match(log, /push https:\/\/github\.com\/acme\/site\.git HEAD:refs\/heads\/winch\//);
-  assert.equal(log.includes("gho_connected_token"), false);
+  const pushCall = calls.find((c) => c.args[2] === "push");
+  assert.ok(pushCall, "a push ran");
+  assert.match(pushCall.args.slice(pushCall.args.indexOf("push")).join(" "), /push https:\/\/github\.com\/acme\/site\.git HEAD:refs\/heads\/winch\//);
+  assert.equal(JSON.stringify(pushCall.env).includes("gho_connected_token"), false, "the token never leaks outside the child env config");
+  // The token reaches git only as the child env's ephemeral http extraHeader,
+  // and only base64-encoded (never plaintext, never argv, never a URL).
+  const header = Buffer.from((pushCall.env.GIT_CONFIG_VALUE_0 ?? "").split(" ").pop() ?? "", "base64").toString("utf8");
+  assert.equal(header.includes("x-access-token:gho_connected_token"), true, "the token reaches only the child env config");
   const pr = store.db.prepare("SELECT * FROM github_pull_requests WHERE number=7").get();
   assert.ok(pr.updated_at > 1);
   assert.equal(pr.head, row.branch);

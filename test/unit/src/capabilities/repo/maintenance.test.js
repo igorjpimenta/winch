@@ -157,20 +157,24 @@ test("prune removes only idle repos and respects dryRun", (t) => {
   assert.deepEqual(actual.pruned.map((row) => row.id), [idle.id]);
   assert.equal(existsSync(gitDir), false);
   assert.equal(store.repo.getRepo(idle.id), null);
-  assert.ok(store.repo.getRepo("/tmp/winch-maint-active"));
+  assert.ok(store.repo.getRepo(path.resolve("/tmp/winch-maint-active")));
 });
 
 test("prune honours the olderThanMs cutoff and deletes everything idle at zero", (t) => {
   const store = makeStore(t);
+  // Repo keys are canonical remotes — resolved paths — so expectations use
+  // the resolved form; on Windows `/tmp/x` resolves against the cwd drive.
+  const oldKey = path.resolve("/tmp/winch-maint-old");
+  const newKey = path.resolve("/tmp/winch-maint-new");
   store.repo.remoteAdd({ remote: "/tmp/winch-maint-old", at: 1000 });
   store.repo.remoteAdd({ remote: "/tmp/winch-maint-new", at: 5001 });
 
   const partial = store.repo.prune({ at: 6000, olderThanMs: 1000 });
-  assert.deepEqual(partial.pruned.map((row) => row.id), ["/tmp/winch-maint-old"]);
-  assert.ok(store.repo.getRepo("/tmp/winch-maint-new"));
+  assert.deepEqual(partial.pruned.map((row) => row.id), [oldKey]);
+  assert.ok(store.repo.getRepo(newKey));
 
   const rest = store.repo.prune({ at: 9000, olderThanMs: 0 });
-  assert.deepEqual(rest.pruned.map((row) => row.id), ["/tmp/winch-maint-new"]);
+  assert.deepEqual(rest.pruned.map((row) => row.id), [newKey]);
 });
 
 test("prune keeps clones holding unpushed winch branches unless forced", (t) => {

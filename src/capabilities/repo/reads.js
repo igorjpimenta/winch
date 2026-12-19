@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { redactRemote } from "./remote.js";
+import { canonicalRemote, redactRemote } from "./remote.js";
 import { treeDirty, treeState, unpushedBranches } from "./git.js";
 
 export function createRepoReads({ db, scope, adoptable }) {
@@ -32,13 +32,20 @@ export function createRepoReads({ db, scope, adoptable }) {
   // per item. Git runs per row, so this is a command, never a wake.
   function list({ itemId, storyId, epicId, remote } = {}) {
     const scoped = (itemId || storyId || epicId) ? new Set(scope.taskIds({ itemId, storyId, epicId })) : null;
+    // The operator filters by whatever they can paste — a URL, a path, a key.
+    // Bind canonicalized the row id, so the filter gets the same treatment;
+    // a string that is not a remote (a typo) falls back to the raw match.
+    let remoteKey = remote ?? null;
+    if (remoteKey && typeof remoteKey === "string") {
+      try { remoteKey = canonicalRemote(remoteKey); } catch {}
+    }
     const rows = db.prepare(`
       SELECT c.*, w.item_id AS item_id, r.url AS remote_url, r.git_dir AS git_dir
         FROM repo_checkouts c
         JOIN workspaces w ON w.id = c.workspace_id
         JOIN repos r ON r.id = c.repo_id
        ORDER BY w.item_id
-    `).all().filter((row) => (!scoped || scoped.has(row.item_id)) && (!remote || row.repo_id === remote));
+    `).all().filter((row) => (!scoped || scoped.has(row.item_id)) && (!remoteKey || row.repo_id === remoteKey));
     const unpushed = new Map();
     const adoptions = new Map();
     return rows.map((row) => {

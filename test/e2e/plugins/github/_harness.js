@@ -175,7 +175,9 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
   let exitCode = null;
   child.once("exit", (code) => { exited = true; exitCode = code; });
   const base = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 5000;
+  // A cold Windows start (node boot, better-sqlite3 load, plugin import)
+  // can take well over 5s on a runner; the deadline only guards a hang.
+  const deadline = Date.now() + 30_000;
   for (;;) {
     if (exited) throw new Error(`mcp server exited ${exitCode}\n${stderr}`);
     try {
@@ -186,7 +188,7 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
       child.kill("SIGKILL");
       throw new Error(`mcp server did not become healthy\n${stderr}`);
     }
-    await sleep(25);
+    await sleep(50);
   }
   const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
     requestInit: {

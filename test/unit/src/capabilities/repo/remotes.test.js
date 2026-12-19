@@ -33,7 +33,9 @@ test("resolveRemote accepts a known key or a new URL", (t) => {
 
   const added = remotes.remoteAdd({ remote: "/tmp/winch/remotes-a" });
   assert.equal(added.id, localKey);
-  assert.deepEqual(remotes.resolveRemote(added.id), { url: added.id, key: added.id });
+  // Resolving a known key returns the row's stored URL (the pasted text),
+  // which on Windows need not equal the resolved key.
+  assert.deepEqual(remotes.resolveRemote(added.id), { url: "/tmp/winch/remotes-a", key: localKey });
   assert.throws(() => remotes.resolveRemote(""), /remote is required/);
   assert.throws(() => remotes.resolveRemote(undefined), /remote is required/);
   assert.throws(() => remotes.resolveRemote("--evil"), /invalid remote/);

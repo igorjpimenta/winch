@@ -316,6 +316,13 @@ test("recover withholds queued admissions after reassignment", () => {
 });
 
 test("register and recover endpoints are available on the server", async () => {
+  // Own store with a real offer TTL: the fixture expires offers after 50ms,
+  // and a slow runner blows past the 80ms wait before the pump delivers.
+  store.close();
+  store = createStore({
+    dbPath: path.join(dir, "register-sqlite"),
+    config: { dispatchOfferMs: 120000, dispatchDeliveryBackoffMs: 10, dispatchDeliveryMaxBackoffMs: 20, dispatchDeliveryMaxAttempts: 3, dispatchDeliveryFailureThreshold: 4, webhookTimeoutMs: 1000 },
+  });
   receiver = await wakeReceiver();
   srv = await startDispatchServer({ store, port: 0, intervalMs: 20 });
   const base = `http://127.0.0.1:${srv.port}`;
@@ -328,7 +335,7 @@ test("register and recover endpoints are available on the server", async () => {
 
   const { row } = seedAssigned();
   observeEvent(row);
-  await new Promise((r) => setTimeout(r, 80));
+  for (let i = 0; i < 250 && receiver.rows.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
   assert.ok(receiver.rows.length >= 1);
   assert.equal(receiver.rows[0].body.itemId, row.item_id);
 
