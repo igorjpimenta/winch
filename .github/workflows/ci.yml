@@ -9,6 +9,23 @@ permissions:
   contents: read
 
 jobs:
+  # The release contract from scripts/check-release-tag.sh, enforced on every
+  # PR: CalVer format, real UTC dates never in the future, same-day rebuilds
+  # start at beta.1, versions never move backward, and the core + github
+  # plugin packages move as one train.
+  calver:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: CalVer contract holds
+        run: node scripts/check-calver.mjs --base "origin/${{ github.base_ref }}"
+
   commit_subjects:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
