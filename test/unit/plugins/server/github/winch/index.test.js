@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import plugin, { diagnose, version } from "../../../../../../plugins/server/github/winch/index.js";
 import { VERSION } from "../../../../../../src/index.js";
@@ -20,8 +20,11 @@ function memoryWriter() {
   return { write(t) { chunks.push(String(t)); }, toString() { return chunks.join(""); } };
 }
 
-test("plugin metadata pins the literal version to migrations and core", () => {
-  assert.equal(version, "2026.12.17-beta.1");
+test("plugin metadata pins the package.json version to migrations and core", () => {
+  const packageVersion = JSON.parse(
+    readFileSync(path.join(import.meta.dirname, "../../../../../../plugins/server/github/winch/package.json"), "utf8"),
+  ).version;
+  assert.equal(version, packageVersion);
   assert.equal(version, PLUGIN_VERSION);
   assert.equal(plugin.name, "github");
   assert.equal(plugin.version, version);

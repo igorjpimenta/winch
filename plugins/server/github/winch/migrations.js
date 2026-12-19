@@ -4,7 +4,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const PLUGIN_VERSION = "2026.12.17-beta.1";
+export const PLUGIN_VERSION = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, "package.json"), "utf8")
+).version;
 
 const MIGRATIONS_FOLDER = path.join(import.meta.dirname, ".migrations");
 

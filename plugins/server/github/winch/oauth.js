@@ -3,6 +3,7 @@
 // printed.
 
 import crypto from "node:crypto";
+import { VERSION } from "./version.js";
 import { execFile } from "node:child_process";
 import {
   HOST,
@@ -45,7 +46,7 @@ export async function requestDeviceCode({
   fetchImpl = fetch,
   clientId,
   scope = OAUTH_SCOPE,
-  version = "0.0.0",
+  version = VERSION,
   timeoutMs = 15_000,
 } = {}) {
   let res;
@@ -120,7 +121,7 @@ export async function pollDeviceToken({
   deviceCode,
   interval = 5,
   expiresIn = 900,
-  version = "0.0.0",
+  version = VERSION,
   timeoutMs = 15_000,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = Date.now,
@@ -184,7 +185,7 @@ export async function pollDeviceToken({
 export async function fetchAccountLogin({
   fetchImpl = fetch,
   token,
-  version = "0.0.0",
+  version = VERSION,
   timeoutMs = 10_000,
 } = {}) {
   let res;
@@ -219,7 +220,7 @@ export async function refreshAccessToken({
   fetchImpl = fetch,
   clientId = DEFAULT_DEVICE_CLIENT_ID,
   refreshToken,
-  version = "0.0.0",
+  version = VERSION,
   timeoutMs = 15_000,
   now = Date.now,
 } = {}) {
@@ -305,7 +306,7 @@ async function refreshCredentials({
   host = HOST,
   fetchImpl = fetch,
   now = Date.now,
-  version = "0.0.0",
+  version = VERSION,
   skewMs = REFRESH_SKEW_MS,
   leaseTtlMs = REFRESH_LEASE_TTL_MS,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -411,7 +412,7 @@ export async function runDeviceLoginFlow({
   env = process.env,
   stdout = process.stdout,
   stderr = process.stderr,
-  version = "0.0.0",
+  version = VERSION,
   fetchImpl = fetch,
   openBrowser = defaultOpenBrowser,
   noOpen = false,
