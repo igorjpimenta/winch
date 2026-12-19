@@ -97,6 +97,7 @@ jobs:
             exit 1
           fi
       - name: Full suite
+        if: runner.os != 'Windows'
         run: npm test
       # First-class Windows debugging: a leg that hangs never completes, so
       # each test gets a generous ceiling and the offender names itself.
