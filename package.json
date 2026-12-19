@@ -1,6 +1,10 @@
 {
   "name": "@igorjpimenta/winch",
-  "version": "2026.12.17-beta.1",
+<<<<<<< HEAD
+  "version": "2026.12.19-beta.1",
+=======
+  "version": "2026.12.19-beta.1",
+>>>>>>> f7c0102 (chore(release): bump calver to 2026.12.19-beta.1)
   "type": "module",
   "exports": {
     ".": "./src/index.js"
