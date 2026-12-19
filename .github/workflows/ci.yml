@@ -98,6 +98,11 @@ jobs:
           fi
       - name: Full suite
         run: npm test
+      # First-class Windows debugging: a leg that hangs never completes, so
+      # each test gets a generous ceiling and the offender names itself.
+      - name: Full suite (windows)
+        if: runner.os == 'Windows'
+        run: npm test -- --test-timeout=600000
       # A runner has no keyring daemon: start gnome-keyring via --unlock so the
       # login collection exists, inside a private D-Bus session, then run the
       # journey against it.
