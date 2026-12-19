@@ -47,8 +47,6 @@ jobs:
             exit 1
           fi
 
-  migrations:
-    runs-on: ubuntu-latest
   # One job, three OS legs: every runner runs the full suite AND its real
   # platform custody backend (Keychain, Secret Service, DPAPI), which the
   # linux-only unit suite cannot exercise. scripts/custody-selftest.mjs drives
