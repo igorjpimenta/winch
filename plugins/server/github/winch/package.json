@@ -1,10 +1,6 @@
 {
   "name": "@igorjpimenta/winch-github",
-<<<<<<< HEAD
   "version": "2026.12.19-beta.1",
-=======
-  "version": "2026.12.19-beta.1",
->>>>>>> f7c0102 (chore(release): bump calver to 2026.12.19-beta.1)
   "description": "GitHub plugin for winch: REST repo create, token-authenticated push, idempotent PR open with HITL review, and background PR sync for github.com repositories.",
   "license": "MIT",
   "type": "module",
@@ -39,10 +35,6 @@
   ],
   "main": "index.js",
   "dependencies": {
-<<<<<<< HEAD
     "@igorjpimenta/winch": "2026.12.19-beta.1"
-=======
-    "@igorjpimenta/winch": "2026.12.19-beta.1"
->>>>>>> f7c0102 (chore(release): bump calver to 2026.12.19-beta.1)
   }
 }
