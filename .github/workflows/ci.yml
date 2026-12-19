@@ -69,16 +69,18 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # windows-latest carries Visual Studio 2026 (18.x); node-gyp 11, bundled
-      # with Node 22's npm, cannot detect it ("unknown version"), so native
-      # builds (better-sqlite3) fail. npm_config_node_gyp makes npm ci use the
-      # current node-gyp, which tracks new VS releases.
-      - name: Install current node-gyp
+      # windows-latest now ships Visual Studio 2026, which the node-gyp bundled
+      # with Node 22 cannot detect, and npm then runs node-gyp for every
+      # binding.gyp package. Nothing on Windows needs that compile:
+      # better-sqlite3 v13 ships prebuilds/win32-*.node in the package and
+      # loads them directly (lib/binding.js), and esbuild's binary comes from
+      # its platform-specific optional deps. The other legs keep scripts.
+      - name: Install without native rebuilds
         if: runner.os == 'Windows'
-        run: |
-          npm install --global node-gyp@latest
-          "npm_config_node_gyp=$(Join-Path (npm root -g) 'node-gyp\bin\node-gyp.js')" >> $env:GITHUB_ENV
-      - run: npm ci
+        run: npm ci --ignore-scripts
+      - name: Install
+        if: runner.os != 'Windows'
+        run: npm ci
       # drizzle-kit walks the snapshot lineage in .migrations/meta. A snapshot
       # whose id is duplicated or whose prevId does not link to the previous
       # snapshot makes `generate` error, and a schema/snapshot mismatch makes it
