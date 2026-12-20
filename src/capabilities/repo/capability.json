@@ -2,11 +2,6 @@
   "kinds": [
     "task"
   ],
-  "layer": "repo_checkouts",
-  "itemKey": {
-    "column": "workspace_id",
-    "via": "workspaces"
-  },
   "requires": [
     "workspace"
   ],

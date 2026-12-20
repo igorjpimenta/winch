@@ -7,6 +7,12 @@ import { createRepoCheckout } from "./checkout.js";
 import { createRepoReads } from "./reads.js";
 import { createRepoMaintenance } from "./maintenance.js";
 
+// The per-item table this capability owns, and how a row is reached from an
+// item: the worktree hangs off the workspace row, so the lookup goes through
+// the directory that contains it.
+export const layer = "repo_checkouts";
+export const itemKey = { column: "workspace_id", via: "workspaces" };
+
 // Facts live in capability.json beside this file (loaded and validated by
 // the registry); this module contributes behavior and the verb schemas.
 // `state` is what the last checkout winch ran did, not what the disk says:

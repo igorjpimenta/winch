@@ -2,10 +2,6 @@
   "kinds": [
     "task"
   ],
-  "layer": "workspaces",
-  "itemKey": {
-    "column": "item_id"
-  },
   "liveStates": [
     "active",
     "draining"

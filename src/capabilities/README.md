@@ -55,19 +55,18 @@ declares that dependency rather than duplicating the resource.
 
 Each capability is a folder under `src/capabilities/` — `capability.json`
 holding its declarative facts, `index.js` as the entry point (its `verbs`,
-and the layer split into concern modules when one layer stops reading as
-one), and `README.md` for its mechanics. The manifest declares, and the
-registry refuses a typo or an unknown field at load:
+the layer table it owns, and the layer split into concern modules when one
+layer stops reading as one), and `README.md` for its mechanics. The manifest
+declares, and the registry refuses a typo or an unknown field at load:
 
-- `name`, `kinds` (the item kinds it applies to), `layer` (the table, if the
-  capability has one) and `itemKey` (how that row is reached from an item);
+- `kinds` (the item kinds it applies to), `requires` (the capability names
+  that must be on for it to mean anything), and `engines` (the external
+  binaries it shells out to, engines-style as `{ bin: spec }` — a version
+  floor like `">=2.20.0"`; `"*"` is presence-only — probed by the enable
+  preflight);
 - `liveStates` (the layer rows still worth announcing), `satisfiedStates`
   when a row can be announced without being usable, and `lazy` when the
   layer is created by the capability's own verb rather than with the item;
-- `requires` — the capability names that must be on for it to mean anything;
-- `engines` — the external binaries it shells out to, declared engines-style
-  as `{ bin: spec }` (a version floor like `">=2.20.0"`; `"*"` is
-  presence-only) and probed by the enable preflight;
 - `summary` and `satisfiedBy` — the one-line promise a planner reads and the
   tool+verb that keeps it.
 
@@ -75,6 +74,10 @@ registry refuses a typo or an unknown field at load:
 
 - `verbs` (the capability's declared verb table: `class`, `network`,
   `summary`, and the JSON Schema for `args`);
+- `layer` and `itemKey` — the per-item table it owns and how a row is
+  reached from an item; the migrations and the layer's own queries state the
+  same table, so the name lives beside the code that owns it, not in the
+  manifest;
 - `actions` — one handler per declared verb; the capability owns what its
   verbs mean, while the tool layer owns class/toggle/ownership gates, argument
   validation and the result envelope;

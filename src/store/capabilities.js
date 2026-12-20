@@ -75,7 +75,7 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
         if (!enabled(other)) continue;
         // Refuse only when a layer would actually be orphaned: an enabled
         // dependent with no rows has nothing to lose.
-        const layer = module.meta?.layer;
+        const layer = module.layer;
         const bound = layer ? db.prepare(`SELECT 1 FROM ${layer} LIMIT 1`).get() : null;
         if (bound) throw new Error(`${other} requires ${name}: ${layer} still has rows`);
       }

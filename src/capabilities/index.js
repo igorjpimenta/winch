@@ -12,8 +12,8 @@ const DEFAULT_LIVE_STATES = ["active", "draining"];
 const DEFAULT_SATISFIED_STATES = DEFAULT_LIVE_STATES;
 
 const FACT_KEYS = new Set([
-  "kinds", "layer", "itemKey", "requires", "engines",
-  "liveStates", "satisfiedStates", "lazy", "summary", "satisfiedBy",
+  "kinds", "requires", "engines", "liveStates", "satisfiedStates",
+  "lazy", "summary", "satisfiedBy",
 ]);
 
 // The declarative facts of a capability live in capability.json beside its
@@ -29,9 +29,6 @@ export function loadCapabilityFacts(dir, name) {
   if (!Array.isArray(facts.kinds)) throw new Error(`winch: capability.json (${name}) kinds must be a list of item kinds`);
   for (const key of ["liveStates", "requires"]) {
     if (facts[key] !== undefined && !Array.isArray(facts[key])) throw new Error(`winch: capability.json (${name}) ${key} must be a list`);
-  }
-  if (facts.itemKey !== undefined && (facts.itemKey === null || typeof facts.itemKey !== "object" || Array.isArray(facts.itemKey))) {
-    throw new Error(`winch: capability.json (${name}) itemKey must be { column, via? }`);
   }
   if (facts.lazy !== undefined && typeof facts.lazy !== "boolean") throw new Error(`winch: capability.json (${name}) lazy must be a boolean`);
   validateEnginesSpec(facts.engines, name);
@@ -63,7 +60,6 @@ function cloneMeta(meta) {
     kinds: [...meta.kinds],
     requires: meta.requires ? [...meta.requires] : meta.requires,
     engines: meta.engines ? { ...meta.engines } : meta.engines,
-    itemKey: meta.itemKey ? { ...meta.itemKey } : meta.itemKey,
     liveStates: [...meta.liveStates],
     satisfiedStates: meta.satisfiedStates ? [...meta.satisfiedStates] : meta.satisfiedStates,
     verbs: { ...meta.verbs },
@@ -76,12 +72,16 @@ export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRe
   const runtime = {
     workspace: {
       ...workspaces,
+      layer: CAPABILITIES.workspace.layer,
+      itemKey: CAPABILITIES.workspace.itemKey,
       meta: cloneMeta(CAPABILITIES.workspace.meta),
       actions: { ...workspace.actions },
       reads: [],
     },
     repo: {
       ...repos,
+      layer: CAPABILITIES.repo.layer,
+      itemKey: CAPABILITIES.repo.itemKey,
       meta: cloneMeta(CAPABILITIES.repo.meta),
       actions: { ...repo.actions },
       reads: [],
@@ -125,7 +125,7 @@ export function requiresMet(db, capability) {
 // How a layer row is found from an item: a column on the layer, or a join
 // through the table that owns the row. Layers default to the item's own key.
 function layerPredicate(capability) {
-  const key = capability.meta.itemKey ?? { column: "item_id" };
+  const key = capability.itemKey ?? { column: "item_id" };
   return key.via
     ? `${key.column} IN (SELECT id FROM ${key.via} WHERE item_id = ?)`
     : `${key.column} = ?`;
@@ -146,12 +146,12 @@ export function capabilityNamesFor(db, item) {
       return requiresMet(db, capability);
     });
   for (const [name, capability] of Object.entries(CAPABILITIES)) {
-    if (names.includes(name) || !capability.meta.layer) continue;
+    if (names.includes(name) || !capability.layer) continue;
     if (!requiresMet(db, capability)) continue;
     const states = capability.meta.liveStates ?? DEFAULT_LIVE_STATES;
     const placeholders = states.map(() => "?").join(",");
     const live = db.prepare(
-      `SELECT 1 FROM ${capability.meta.layer} WHERE ${layerPredicate(capability)} AND state IN (${placeholders})`,
+      `SELECT 1 FROM ${capability.layer} WHERE ${layerPredicate(capability)} AND state IN (${placeholders})`,
     ).get(item.id, ...states);
     if (live) names.push(name);
   }
@@ -169,11 +169,11 @@ export function declaredCapabilities(db, itemId) {
 // announced", a weaker promise: a row can be announced and unusable.
 export function isSatisfied(db, name, itemId) {
   const capability = CAPABILITIES[name];
-  if (!capability?.meta.layer) return false;
+  if (!capability?.layer) return false;
   const states = capability.meta.satisfiedStates ?? capability.meta.liveStates ?? DEFAULT_SATISFIED_STATES;
   const placeholders = states.map(() => "?").join(",");
   return Boolean(db.prepare(
-    `SELECT 1 FROM ${capability.meta.layer} WHERE ${layerPredicate(capability)} AND state IN (${placeholders})`,
+    `SELECT 1 FROM ${capability.layer} WHERE ${layerPredicate(capability)} AND state IN (${placeholders})`,
   ).get(itemId, ...states));
 }
 
