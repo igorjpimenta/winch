@@ -11,6 +11,7 @@ import { createRepoMaintenance } from "./maintenance.js";
 // item: the worktree hangs off the workspace row, so the lookup goes through
 // the directory that contains it.
 export const layer = "repo_checkouts";
+export const states = ["bound", "ready", "failed"];
 export const itemKey = { column: "workspace_id", via: "workspaces" };
 
 // Facts live in capability.json beside this file (loaded and validated by

@@ -12,7 +12,7 @@ const DEFAULT_LIVE_STATES = ["active", "draining"];
 const DEFAULT_SATISFIED_STATES = DEFAULT_LIVE_STATES;
 
 const FACT_KEYS = new Set([
-  "kinds", "requires", "engines", "liveStates", "satisfiedStates",
+  "kinds", "requires", "engines", "satisfiedStates",
   "lazy", "summary", "satisfiedBy",
 ]);
 
@@ -27,7 +27,7 @@ export function loadCapabilityFacts(dir, name) {
     if (!FACT_KEYS.has(key)) throw new Error(`winch: capability.json (${name}) has an unknown field ${JSON.stringify(key)} (known: ${[...FACT_KEYS].join(", ")})`);
   }
   if (!Array.isArray(facts.kinds)) throw new Error(`winch: capability.json (${name}) kinds must be a list of item kinds`);
-  for (const key of ["liveStates", "requires"]) {
+  for (const key of ["requires"]) {
     if (facts[key] !== undefined && !Array.isArray(facts[key])) throw new Error(`winch: capability.json (${name}) ${key} must be a list`);
   }
   if (facts.lazy !== undefined && typeof facts.lazy !== "boolean") throw new Error(`winch: capability.json (${name}) lazy must be a boolean`);
@@ -35,14 +35,18 @@ export function loadCapabilityFacts(dir, name) {
   return facts;
 }
 
-// One meta object: the manifest's facts plus the module's verb schemas.
+// One meta object: the manifest's facts plus the module's schema facts. The
+// layer owns its state vocabulary; live means every state it can hold, and
+// the manifest narrows only the subset that counts as satisfied.
 function capabilityMeta(dir, name, module) {
   const facts = loadCapabilityFacts(dir, name);
-  if (!facts.liveStates) {
-    facts.liveStates = [...DEFAULT_LIVE_STATES];
-    facts.satisfiedStates = [...DEFAULT_SATISFIED_STATES];
-  }
-  return { ...facts, verbs: { ...(module.verbs ?? {}) } };
+  const liveStates = [...module.states];
+  return {
+    ...facts,
+    liveStates,
+    satisfiedStates: facts.satisfiedStates ? [...facts.satisfiedStates] : liveStates,
+    verbs: { ...(module.verbs ?? {}) },
+  };
 }
 
 // The merged declaration, built once at load: consumers outside the registry
@@ -148,7 +152,7 @@ export function capabilityNamesFor(db, item) {
   for (const [name, capability] of Object.entries(CAPABILITIES)) {
     if (names.includes(name) || !capability.layer) continue;
     if (!requiresMet(db, capability)) continue;
-    const states = capability.meta.liveStates ?? DEFAULT_LIVE_STATES;
+    const states = capability.meta.liveStates;
     const placeholders = states.map(() => "?").join(",");
     const live = db.prepare(
       `SELECT 1 FROM ${capability.layer} WHERE ${layerPredicate(capability)} AND state IN (${placeholders})`,
@@ -170,7 +174,7 @@ export function declaredCapabilities(db, itemId) {
 export function isSatisfied(db, name, itemId) {
   const capability = CAPABILITIES[name];
   if (!capability?.layer) return false;
-  const states = capability.meta.satisfiedStates ?? capability.meta.liveStates ?? DEFAULT_SATISFIED_STATES;
+  const states = capability.meta.satisfiedStates;
   const placeholders = states.map(() => "?").join(",");
   return Boolean(db.prepare(
     `SELECT 1 FROM ${capability.layer} WHERE ${layerPredicate(capability)} AND state IN (${placeholders})`,

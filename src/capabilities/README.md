@@ -64,9 +64,11 @@ declares, and the registry refuses a typo or an unknown field at load:
   binaries it shells out to, engines-style as `{ bin: spec }` — a version
   floor like `">=2.20.0"`; `"*"` is presence-only — probed by the enable
   preflight);
-- `liveStates` (the layer rows still worth announcing), `satisfiedStates`
-  when a row can be announced without being usable, and `lazy` when the
-  layer is created by the capability's own verb rather than with the item;
+- `satisfiedStates` when a subset of the layer's states can be announced
+  without being usable — the layer exports its whole state vocabulary, live
+  means every state it can hold, and this key narrows only the usable subset;
+- `lazy` when the layer is created by the capability's own verb rather than
+  with the item;
 - `summary` and `satisfiedBy` — the one-line promise a planner reads and the
   tool+verb that keeps it.
 

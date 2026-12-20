@@ -8,11 +8,6 @@
   "engines": {
     "git": ">=2.20.0"
   },
-  "liveStates": [
-    "bound",
-    "ready",
-    "failed"
-  ],
   "satisfiedStates": [
     "ready"
   ],

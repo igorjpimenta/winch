@@ -5,6 +5,7 @@ import { createWorkspaceLifecycle } from "./lifecycle.js";
 // The per-item table this capability owns, and how a row is reached from an
 // item. Code facts: the migrations and every layer query state the same name.
 export const layer = "workspaces";
+export const states = ["active", "draining"];
 export const itemKey = { column: "item_id" };
 
 
