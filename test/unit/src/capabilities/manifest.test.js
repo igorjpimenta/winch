@@ -19,9 +19,9 @@ test("the loader refuses an unknown field, a name mismatch, a bad shape and a ba
     writeFileSync(path.join(dir, "capability.json"), json);
     return loadCapabilityFacts(new URL(`file://${dir}/`), "probe");
   };
-  assert.throws(() => load('{ "name": "probe", "kinds": [], "verb": {} }'), /unknown field "verb"/);
-  assert.throws(() => load('{ "name": "other", "kinds": [] }'), /declares name "other"/);
-  assert.throws(() => load('{ "name": "probe", "kinds": "task" }'), /kinds must be a list/);
-  assert.throws(() => load('{ "name": "probe", "kinds": [], "engines": { "git": ">=2.20" } }'), /malformed engine "git"/);
+  assert.throws(() => load('{ "name": "probe", "kinds": [] }'), /unknown field "name"/);
+  assert.throws(() => load('{ "kinds": [], "verb": {} }'), /unknown field "verb"/);
+  assert.throws(() => load('{ "kinds": "task" }'), /kinds must be a list/);
+  assert.throws(() => load('{ "kinds": [], "engines": { "git": ">=2.20" } }'), /malformed engine "git"/);
   assert.throws(() => load(''), /unexpected token/);
 });

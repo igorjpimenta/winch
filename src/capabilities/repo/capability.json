@@ -1,12 +1,26 @@
 {
-  "name": "repo",
-  "kinds": ["task"],
+  "kinds": [
+    "task"
+  ],
   "layer": "repo_checkouts",
-  "itemKey": { "column": "workspace_id", "via": "workspaces" },
-  "requires": ["workspace"],
-  "engines": { "git": ">=2.20.0" },
-  "liveStates": ["bound", "ready", "failed"],
-  "satisfiedStates": ["ready"],
+  "itemKey": {
+    "column": "workspace_id",
+    "via": "workspaces"
+  },
+  "requires": [
+    "workspace"
+  ],
+  "engines": {
+    "git": ">=2.20.0"
+  },
+  "liveStates": [
+    "bound",
+    "ready",
+    "failed"
+  ],
+  "satisfiedStates": [
+    "ready"
+  ],
   "lazy": true,
   "summary": "a git worktree of a shared remote, on a branch of its own",
   "satisfiedBy": "backlog_capability_bind bind, then backlog_capability_prepare checkout"

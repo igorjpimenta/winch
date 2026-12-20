@@ -1,9 +1,15 @@
 {
-  "name": "workspace",
-  "kinds": ["task"],
+  "kinds": [
+    "task"
+  ],
   "layer": "workspaces",
-  "itemKey": { "column": "item_id" },
-  "liveStates": ["active", "draining"],
+  "itemKey": {
+    "column": "item_id"
+  },
+  "liveStates": [
+    "active",
+    "draining"
+  ],
   "summary": "a directory of its own, created with the task and kept until it closes",
   "satisfiedBy": "created with the task"
 }

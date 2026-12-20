@@ -14,10 +14,13 @@ plugin host contract, manifest and `winch doctor` live in
 
 ## Available capabilities
 
-| capability | applies to | adds | layer table | config | mechanics |
-|---|---|---|---|---|---|
-| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](workspace/README.md) |
-| `repo` | tasks | a worktree of a bound repository, inside that directory; one shared clone per repository | `repo_checkouts` (+ `repos`) | `repoRoot` | [repo](repo/README.md) |
+The manifest in each folder is the source of truth for kinds, layer table,
+requires and engines; the folders' own READMEs carry what each adds and how:
+
+| capability | mechanics |
+|---|---|
+| `workspace` | [workspace](workspace/README.md) |
+| `repo` | [repo](repo/README.md) |
 
 Each capability's mechanics live beside its module, in
 `src/capabilities/<name>/README.md`. This page covers only what is common to

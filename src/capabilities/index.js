@@ -12,20 +12,20 @@ const DEFAULT_LIVE_STATES = ["active", "draining"];
 const DEFAULT_SATISFIED_STATES = DEFAULT_LIVE_STATES;
 
 const FACT_KEYS = new Set([
-  "name", "kinds", "layer", "itemKey", "requires", "engines",
+  "kinds", "layer", "itemKey", "requires", "engines",
   "liveStates", "satisfiedStates", "lazy", "summary", "satisfiedBy",
 ]);
 
 // The declarative facts of a capability live in capability.json beside its
-// module; index.js contributes behavior (verbs, actions, the layer). A typo
-// or an unknown key must refuse at load, not surface as a half-working
-// capability.
+// module; index.js contributes behavior (verbs, actions, the layer). The
+// folder name is the capability name, so a manifest states no name of its
+// own — a stray "name" key refuses as unknown. A typo must refuse at load,
+// not surface as a half-working capability.
 export function loadCapabilityFacts(dir, name) {
   const facts = parseJsonStrict(readFileSync(path.join(fileURLToPath(dir), "capability.json"), "utf8"), `capability.json (${name})`);
   for (const key of Object.keys(facts)) {
     if (!FACT_KEYS.has(key)) throw new Error(`winch: capability.json (${name}) has an unknown field ${JSON.stringify(key)} (known: ${[...FACT_KEYS].join(", ")})`);
   }
-  if (facts.name !== name) throw new Error(`winch: capability.json (${name}) declares name ${JSON.stringify(facts.name)}`);
   if (!Array.isArray(facts.kinds)) throw new Error(`winch: capability.json (${name}) kinds must be a list of item kinds`);
   for (const key of ["liveStates", "requires"]) {
     if (facts[key] !== undefined && !Array.isArray(facts[key])) throw new Error(`winch: capability.json (${name}) ${key} must be a list`);
