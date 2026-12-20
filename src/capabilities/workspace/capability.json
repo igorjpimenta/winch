@@ -1,0 +1,7 @@
+{
+  "kinds": [
+    "task"
+  ],
+  "summary": "a directory of its own, created with the task and kept until it closes",
+  "satisfiedBy": "created with the task"
+}

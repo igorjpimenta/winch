@@ -202,6 +202,7 @@ read. See [plugins/server/github/winch/README.md](../../../plugins/server/github
 | `prune` keeps a clone | a `winch/*` branch exists on no remote | push it, or `--force` to accept the loss |
 | `unmet: "unbound"` | declared, but `bind`/`checkout` has not run | the normal state between plan and operator |
 | `unmet: "requires"` | `workspace` is off while `repo` is on | enable `workspace`; the directory owns the tree |
+| `repo needs git >=2.20.0 on PATH` | the enable preflight found no usable git | install git 2.20+; the floor is anchored on `worktree list --porcelain` (git 2.7) with headroom for modern credential and config handling |
 | `… is ambiguous` on adoption | the source has more than one remote | bind the network remote by hand |
 | `checkout` fails with a lock error | another task is adding a worktree | retried twice; run it again if it still fails |
 | a credential prompt replaced by a failure | `GIT_TERMINAL_PROMPT=0` | fix the credential for the host and retry |

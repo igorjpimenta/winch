@@ -14,10 +14,13 @@ plugin host contract, manifest and `winch doctor` live in
 
 ## Available capabilities
 
-| capability | applies to | adds | layer table | config | mechanics |
-|---|---|---|---|---|---|
-| `workspace` | tasks | a directory winch owns per task; a receiver runs the session in it | `workspaces` | `root`, `retentionMs` | [workspace](workspace/README.md) |
-| `repo` | tasks | a worktree of a bound repository, inside that directory; one shared clone per repository | `repo_checkouts` (+ `repos`) | `repoRoot` | [repo](repo/README.md) |
+The manifest in each folder is the source of truth for kinds, layer table,
+requires and engines; the folders' own READMEs carry what each adds and how:
+
+| capability | mechanics |
+|---|---|
+| `workspace` | [workspace](workspace/README.md) |
+| `repo` | [repo](repo/README.md) |
 
 Each capability's mechanics live beside its module, in
 `src/capabilities/<name>/README.md`. This page covers only what is common to
@@ -50,17 +53,34 @@ declares that dependency rather than duplicating the resource.
 
 ## Capabilities are code
 
-Each capability is a folder under `src/capabilities/` — `index.js` as the
-entry point (its `meta`, and the layer split into concern modules when one
-layer stops reading as one), `README.md` for its mechanics — and declares:
+Each capability is a folder under `src/capabilities/` — `capability.json`
+holding its declarative facts, `index.js` as the entry point (its `verbs`,
+the layer table it owns, and the layer split into concern modules when one
+layer stops reading as one), and `README.md` for its mechanics. The manifest
+declares, and the registry refuses a typo or an unknown field at load:
 
-- `meta` — its name, the item kinds it applies to, the layer table if it has
-  one and how that row is reached from an item (`itemKey`), its `liveStates`
-  (the layer rows still worth announcing), its `requires`, plus `summary` and
-  `satisfiedBy` — the one-line promise a planner reads and the tool+verb that
-  keeps it — `verbs` (the capability's declared verb table: `class`, `network`,
-  `summary`, and the JSON Schema for `args`), and `satisfiedStates` when a row
-  can be announced without being usable;
+- `kinds` (the item kinds it applies to), `requires` (the capability names
+  that must be on for it to mean anything), and `engines` (the external
+  binaries it shells out to, engines-style as `{ bin: spec }` — a version
+  floor like `">=2.20.0"`; `"*"` is presence-only — probed by the enable
+  preflight);
+- `lazy` when the layer is created by the capability's own verb rather than
+  with the item;
+- `summary` and `satisfiedBy` — the one-line promise a planner reads and the
+  tool+verb that keeps it.
+
+`index.js` declares:
+
+- `verbs` (the capability's declared verb table: `class`, `network`,
+  `summary`, and the JSON Schema for `args`);
+- `layer` and `itemKey` — the per-item table it owns and how a row is
+  reached from an item; the migrations and the layer's own queries state the
+  same table, so the name lives beside the code that owns it, not in the
+  manifest;
+- `states` and `satisfied` — the vocabulary the layer's rows can hold and
+  the subset a satisfied declaration requires: live means every state the
+  layer can hold, and the subset is the layer's own call (a worktree is
+  satisfied by `ready`; a task directory stays satisfied through `draining`).
 - `actions` — one handler per declared verb; the capability owns what its
   verbs mean, while the tool layer owns class/toggle/ownership gates, argument
   validation and the result envelope;
@@ -178,8 +198,9 @@ capability this deployment cannot serve still lands, with
 is written.
 
 `backlog_capability_list` is the list to declare from: each row carries
-`summary` (what the capability adds), `appliesTo` (which kinds accept it) and
-`satisfiedBy` (how a declaration is met).
+`summary` (what the capability adds), `appliesTo` (which kinds accept it),
+`satisfiedBy` (how a declaration is met) and `engines` (each declared binary
+with its live state, so a vanished tool is visible before a verb runs).
 
 ## Reading a capability
 

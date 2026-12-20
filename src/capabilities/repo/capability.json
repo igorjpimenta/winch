@@ -1,0 +1,14 @@
+{
+  "kinds": [
+    "task"
+  ],
+  "requires": [
+    "workspace"
+  ],
+  "engines": {
+    "git": ">=2.20.0"
+  },
+  "lazy": true,
+  "summary": "a git worktree of a shared remote, on a branch of its own",
+  "satisfiedBy": "backlog_capability_bind bind, then backlog_capability_prepare checkout"
+}

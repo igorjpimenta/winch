@@ -600,8 +600,8 @@ test("two checkouts against one warm clone both succeed", async (t) => {
   assert.equal(ok(dbPath, ["capability", "repo", "checkout", "--item", tasks[0].id]).failed, 0);
 
   const [a, b] = await Promise.all(tasks.map((task) => cliAsync(dbPath, ["capability", "repo", "checkout", "--item", task.id])));
-  assert.equal(a.code, 0, a.stderr);
-  assert.equal(b.code, 0, b.stderr);
+  assert.equal(a.code, 0, `STDERR:${a.stderr}\nSTDOUT:${a.stdout}`);
+  assert.equal(b.code, 0, `STDERR:${b.stderr}\nSTDOUT:${b.stdout}`);
   const rows = ok(dbPath, ["capability", "repo", "list"]);
   assert.deepEqual(rows.map((row) => row.state).sort(), ["ready", "ready"]);
   const [remote] = ok(dbPath, ["capability", "repo", "remote", "list"]);

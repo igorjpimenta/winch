@@ -2,6 +2,7 @@
 // known capability's missing row reading as on.
 
 import { jsonIn, jsonOut } from "./core.js";
+import { engineProblems, describeEngines } from "../capabilities/engines.js";
 import {
   requiresMet, isSatisfied, declaredCapabilities, unmetCapabilities,
 } from "../capabilities/index.js";
@@ -13,7 +14,7 @@ function plainObject(value, label) {
   return value;
 }
 
-export function createCapabilityApi({ core, capabilities = {}, getStore = () => null }) {
+export function createCapabilityApi({ core, capabilities = {}, getStore = () => null, engineProbe = undefined }) {
   const { db, now } = core;
 
   function decorate(r) {
@@ -56,11 +57,16 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
       enabled: patch.enabled !== undefined ? !!patch.enabled : (existing?.enabled ?? true),
       config: patch.config !== undefined ? patch.config : (existing?.config ?? {}),
     };
-    // Dependencies are checked here, not at the call site: a half-on pair is a
-    // row pointing at a directory nothing owns.
+    // Dependencies are checked here, not at the call site: a half-on pair is
+    // a row pointing at a directory nothing owns. Engines: same gate.
     if (next.enabled) {
       for (const dep of capability.meta?.requires ?? []) {
         if (!enabled(dep)) throw new Error(`${name} requires ${dep}: enable it first`);
+      }
+      const engines = capability.meta?.engines;
+      if (engines) {
+        const problems = engineProblems(engines, engineProbe !== undefined ? { probe: engineProbe } : {});
+        if (problems.length) throw new Error(describeEngines(name, problems));
       }
     } else {
       for (const [other, module] of Object.entries(capabilities)) {
@@ -69,7 +75,7 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
         if (!enabled(other)) continue;
         // Refuse only when a layer would actually be orphaned: an enabled
         // dependent with no rows has nothing to lose.
-        const layer = module.meta?.layer;
+        const layer = module.layer;
         const bound = layer ? db.prepare(`SELECT 1 FROM ${layer} LIMIT 1`).get() : null;
         if (bound) throw new Error(`${other} requires ${name}: ${layer} still has rows`);
       }
@@ -96,9 +102,22 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
 
   // The stored row plus the effective state: a dependent whose dependency is
   // off shows off, because that is what every read and every wake will see.
+  // Engine state rides along: a capability whose binary vanished shows what
+  // enable would refuse.
+  function engineState(name) {
+    const spec = capabilities[name]?.meta?.engines;
+    if (!spec) return [];
+    const probeArg = engineProbe !== undefined ? { probe: engineProbe } : {};
+    return Object.entries(spec).map(([bin, floor]) => {
+      const [problem] = engineProblems({ [bin]: floor }, probeArg);
+      if (!problem) return { bin, since: floor, ok: true };
+      return { bin, since: floor, ok: false, reason: problem.reason, have: problem.have };
+    });
+  }
+
   function list() {
     return db.prepare("SELECT * FROM capabilities ORDER BY name ASC").all()
-      .map((row) => ({ ...decorate(row), enabled: enabled(row.name) }));
+      .map((row) => ({ ...decorate(row), enabled: enabled(row.name), engines: engineState(row.name) }));
   }
 
   // Null when the capability or the item is unknown; callers answer not_found.

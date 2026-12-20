@@ -49,7 +49,7 @@ import { runPluginMigrations } from "../plugins/migrations.js";
 export { MAX_ATTEMPTS };
 export { EPIC_STATUSES, STORY_STATUSES, TASK_STATUSES, EXECUTION_KINDS, ITEM_KINDS };
 
-export function createStore({ dbPath, logger, config: explicitConfig, notifyDispatch = false, notifyUrl = null, plugins = null } = {}) {
+export function createStore({ dbPath, logger, config: explicitConfig, notifyDispatch = false, notifyUrl = null, plugins = null, engineProbe = undefined } = {}) {
   const finalPath = dbPath || resolveDbPath();
   const { sqlite: db, orm } = openDatabase({ dbPath: finalPath, logger });
   try {
@@ -67,7 +67,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   const capabilities = createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot, plugins });
   apis.workspace = capabilities.workspace;
   apis.repo = capabilities.repo;
-  apis.capability = createCapabilityApi({ core, capabilities, getStore: () => store });
+  apis.capability = createCapabilityApi({ core, capabilities, getStore: () => store, engineProbe });
   apis.item = createItemApi({ core, apis });
   apis.attempt = createAttemptApi({ core });
   apis.artifact = createArtifactApi({ core });

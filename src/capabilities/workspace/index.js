@@ -2,21 +2,22 @@ import { workspacePathFor, createWorkspaceSettings } from "./settings.js";
 import { createWorkspaceReads } from "./reads.js";
 import { createWorkspaceLifecycle } from "./lifecycle.js";
 
-export const meta = {
-  name: "workspace",
-  kinds: ["task"],
-  layer: "workspaces",
-  itemKey: { column: "item_id" },
-  liveStates: ["active", "draining"],
-  summary: "a directory of its own, created with the task and kept until it closes",
-  satisfiedBy: "created with the task",
-  verbs: {
-    provision: {
-      class: "prepare",
-      network: false,
-      summary: "create the task directory if it is missing",
-      args: { type: "object", additionalProperties: false, properties: {} },
-    },
+// The per-item table this capability owns, and how a row is reached from an
+// item. Code facts: the migrations and every layer query state the same name.
+export const layer = "workspaces";
+// Draining still counts: the row exists until the teardown finishes, so a
+// resumed session mid-close keeps its declaration.
+export const states = ["active", "draining"];
+export const satisfied = ["active", "draining"];
+export const itemKey = { column: "item_id" };
+
+
+export const verbs = {
+  provision: {
+    class: "prepare",
+    network: false,
+    summary: "create the task directory if it is missing",
+    args: { type: "object", additionalProperties: false, properties: {} },
   },
 };
 
