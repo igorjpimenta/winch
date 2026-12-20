@@ -41,7 +41,7 @@ test("repo create, push, pr_open, and merged sync work through MCP without gh", 
   mkdirSync(fakeBin, { recursive: true });
   const ghLog = path.join(dir, "gh.log");
   writeFileSync(path.join(fakeBin, "gh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${ghLog}"\nexit 1\n`, { mode: 0o755 });
-  const pathWithFakeGh = `${fakeBin}:${process.env.PATH ?? ""}`;
+  const pathWithFakeGh = `${fakeBin}${path.delimiter}${process.env.PATH ?? ""}`;
 
   let taskId;
   let epicId;
