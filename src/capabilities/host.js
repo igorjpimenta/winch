@@ -1,6 +1,6 @@
-// External binaries a capability shells out to, checked at enable time so a
-// missing dependency is refused with an actionable message instead of a
-// mid-verb ENOENT.
+// External binaries a capability shells out to, declared per capability and
+// checked by the enable preflight: the obvious implementation (discover the
+// gap at verb time) turns a missing dependency into a bare mid-verb ENOENT.
 
 import { execFileSync } from "node:child_process";
 
@@ -20,9 +20,9 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-// git itself: the spawn layer resolves ".exe" on Windows, and a missing
-// binary, an unresolvable one and a "--version" failure all read the same:
-// the host does not have a usable dependency.
+// The spawn layer resolves ".exe" on Windows, so a missing binary, an
+// unresolvable one and a "--version" failure all read the same: the host
+// does not have a usable dependency.
 function probeBinary(bin) {
   try {
     return execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
