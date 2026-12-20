@@ -20,7 +20,7 @@ export const meta = {
   requires: ["workspace"],
   // Floor anchored on worktree list --porcelain (git 2.7), 2.20 for
   // headroom. Enable-only: a mid-session uninstall fails ENOENT there.
-  host: [{ bin: "git", since: "2.20.0" }],
+  host: { git: ">=2.20.0" },
   liveStates: ["bound", "ready", "failed"],
   // A worktree exists only after checkout succeeded; `bound` is a registered
   // remote and branch with no directory yet, and `failed` is the attempt that

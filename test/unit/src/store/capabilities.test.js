@@ -143,7 +143,7 @@ test("enabling repo refuses a host without git and writes nothing", (t) => {
 test("enabling repo refuses a git below the declared floor", (t) => {
   const store = createStore({ dbPath: tempDb().dbPath, hostProbe: () => "git version 2.15.1" });
 
-  assert.throws(() => store.capability.set("repo", { enabled: true }), /repo needs git >= 2\.20\.0 on PATH \(found 2\.15\.1\)/);
+  assert.throws(() => store.capability.set("repo", { enabled: true }), /repo needs git >=2\.20\.0 on PATH \(found 2\.15\.1\)/);
   store.close();
 });
 
@@ -151,7 +151,7 @@ test("list reports each declared host dependency and its state", (t) => {
   const store = createStore({ dbPath: tempDb().dbPath, hostProbe: () => "git version 2.51.0.windows.1" });
 
   const repoRow = store.capability.list().find((r) => r.name === "repo");
-  assert.deepEqual(repoRow.host, [{ bin: "git", since: "2.20.0", ok: true }]);
+  assert.deepEqual(repoRow.host, [{ bin: "git", since: ">=2.20.0", ok: true }]);
   assert.deepEqual(store.capability.list().find((r) => r.name === "workspace").host, [],
     "capabilities without a host spec show an empty list");
   store.close();
@@ -164,7 +164,7 @@ test("list surfaces a capability whose binary vanished after enabling", (t) => {
   const vanished = createStore({ dbPath: store.dbPath, hostProbe: () => null });
   const repoRow = vanished.capability.list().find((r) => r.name === "repo");
   assert.equal(repoRow.enabled, true, "the toggle is still on");
-  assert.deepEqual(repoRow.host, [{ bin: "git", since: "2.20.0", ok: false, reason: "missing", have: null }]);
+  assert.deepEqual(repoRow.host, [{ bin: "git", since: ">=2.20.0", ok: false, reason: "missing", have: null }]);
   store.close();
   vanished.close();
 });

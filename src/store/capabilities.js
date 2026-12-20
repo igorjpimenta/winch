@@ -64,7 +64,7 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
         if (!enabled(dep)) throw new Error(`${name} requires ${dep}: enable it first`);
       }
       const host = capability.meta?.host;
-      if (host?.length) {
+      if (host) {
         const problems = hostProblems(host, hostProbe !== undefined ? { probe: hostProbe } : {});
         if (problems.length) throw new Error(describeHost(name, problems));
       }
@@ -106,12 +106,12 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
   // enable would refuse.
   function hostState(name) {
     const spec = capabilities[name]?.meta?.host;
-    if (!spec?.length) return [];
+    if (!spec) return [];
     const probeArg = hostProbe !== undefined ? { probe: hostProbe } : {};
-    return spec.map(({ bin, since }) => {
-      const [problem] = hostProblems([{ bin, since }], probeArg);
-      if (!problem) return { bin, since: since ?? null, ok: true };
-      return { bin, since: since ?? null, ok: false, reason: problem.reason, have: problem.have };
+    return Object.entries(spec).map(([bin, floor]) => {
+      const [problem] = hostProblems({ [bin]: floor }, probeArg);
+      if (!problem) return { bin, since: floor, ok: true };
+      return { bin, since: floor, ok: false, reason: problem.reason, have: problem.have };
     });
   }
 

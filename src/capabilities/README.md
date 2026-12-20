@@ -57,8 +57,9 @@ layer stops reading as one), `README.md` for its mechanics — and declares:
 - `meta` — its name, the item kinds it applies to, the layer table if it has
   one and how that row is reached from an item (`itemKey`), its `liveStates`
   (the layer rows still worth announcing), its `requires`, its optional
-  `host` — the external binaries it shells out to, declared as `{ bin, since? }`
-  entries and probed by the enable preflight —, plus `summary` and
+  `host` — the external binaries it shells out to, declared engines-style as
+  `{ bin: spec }` (a version floor like `">=2.20.0"`; `"*"` is presence-only)
+  and probed by the enable preflight —, plus `summary` and
   `satisfiedBy` — the one-line promise a planner reads and the
   tool+verb that keeps it — `verbs` (the capability's declared verb table:
   `class`, `network`, `summary`, and the JSON Schema for `args`), and

@@ -18,7 +18,7 @@ test("compareVersions orders numerically, not lexically", () => {
 });
 
 test("hostProblems separates missing from too old, and passes hosts through", () => {
-  const spec = [{ bin: "git", since: "2.20.0" }, { bin: "gh" }];
+  const spec = { git: ">=2.20.0", gh: "*" };
   assert.deepEqual(hostProblems(spec, { probe: () => "git version 2.51.0" }), []);
   assert.deepEqual(
     hostProblems(spec, { probe: (bin) => (bin === "git" ? null : "present") }).map((p) => p.reason),
@@ -27,15 +27,15 @@ test("hostProblems separates missing from too old, and passes hosts through", ()
   );
   assert.deepEqual(
     hostProblems(spec, { probe: (bin) => (bin === "git" ? "git version 2.15.1" : "present") }),
-    [{ bin: "git", since: "2.20.0", have: "2.15.1", reason: "old" }],
+    [{ bin: "git", since: ">=2.20.0", have: "2.15.1", reason: "old" }],
   );
   assert.deepEqual(
     hostProblems(spec, { probe: (bin) => (bin === "git" ? "git version 2.19.9" : "present") }),
-    [{ bin: "git", since: "2.20.0", have: "2.19.9", reason: "old" }],
+    [{ bin: "git", since: ">=2.20.0", have: "2.19.9", reason: "old" }],
   );
   assert.deepEqual(
-    hostProblems(spec, { probe: (bin) => (bin === "git" ? "no version here" : "present") }),
-    [{ bin: "git", since: "2.20.0", have: null, reason: "missing" }],
+    hostProblems({ git: ">=2.20.0" }, { probe: (bin) => (bin === "git" ? "no version here" : "present") }),
+    [{ bin: "git", since: ">=2.20.0", have: null, reason: "missing" }],
     "present but unparsable reads as missing: reinstall is the fix",
   );
   assert.deepEqual(hostProblems(spec, { probe: () => "git version 2.20.0" }), [], "the floor itself passes");
@@ -43,22 +43,22 @@ test("hostProblems separates missing from too old, and passes hosts through", ()
 
 test("describeHost names the fix, not the internals", () => {
   assert.equal(
-    describeHost("repo", [{ bin: "git", since: "2.20.0", have: null, reason: "missing" }]),
+    describeHost("repo", [{ bin: "git", since: null, have: null, reason: "missing" }]),
     "repo needs git on PATH — install it and run the command again",
   );
   assert.equal(
-    describeHost("repo", [{ bin: "git", since: "2.20.0", have: "2.15.1", reason: "old" }]),
-    "repo needs git >= 2.20.0 on PATH (found 2.15.1)",
+    describeHost("repo", [{ bin: "git", since: ">=2.20.0", have: "2.15.1", reason: "old" }]),
+    "repo needs git >=2.20.0 on PATH (found 2.15.1)",
   );
 });
 
-test("validateHostSpec accepts absence and well-formed entries", () => {
+test("validateHostSpec accepts absence and engines-style entries", () => {
   assert.doesNotThrow(() => validateHostSpec(undefined, "workspace"));
-  assert.doesNotThrow(() => validateHostSpec([{ bin: "git", since: "2.20.0" }, { bin: "docker" }], "repo"));
+  assert.doesNotThrow(() => validateHostSpec({ git: ">=2.20.0", gh: "*" }, "repo"));
 });
 
 test("validateHostSpec refuses a malformed declaration by name", () => {
-  for (const bad of [42, [{ since: "2.20.0" }], [{ bin: "" }], [{ bin: 7 }], [{ bin: "git", since: "2.20" }]]) {
+  for (const bad of [42, null, ["git"], { git: 7 }, { git: ">=2.20" }, { "": "*" }]) {
     assert.throws(() => validateHostSpec(bad, "repo"), /capability "repo"/);
   }
 });
