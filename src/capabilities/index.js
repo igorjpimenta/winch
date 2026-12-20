@@ -6,10 +6,6 @@ import { validateEnginesSpec } from "./engines.js";
 import * as workspace from "./workspace/index.js";
 import * as repo from "./repo/index.js";
 
-// `liveStates` is the rows a capability still wants announced; the default is
-// the layer vocabulary that predates the field, so a module without it works.
-const DEFAULT_LIVE_STATES = ["active", "draining"];
-const DEFAULT_SATISFIED_STATES = DEFAULT_LIVE_STATES;
 
 const FACT_KEYS = new Set([
   "kinds", "requires", "engines", "lazy", "summary", "satisfiedBy",
@@ -34,9 +30,9 @@ export function loadCapabilityFacts(dir, name) {
   return facts;
 }
 
-// One meta object: the manifest's facts plus the module's schema facts. The
-// layer owns its state vocabulary; live means every state it can hold, and
-// the manifest narrows only the subset that counts as satisfied.
+// One meta object: the manifest's facts plus the module's schema facts —
+// verbs, the layer table, the state vocabulary and which states count as
+// satisfied are all the layer module's exports.
 function capabilityMeta(dir, name, module) {
   const facts = loadCapabilityFacts(dir, name);
   const liveStates = [...module.states];

@@ -58,7 +58,7 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
       config: patch.config !== undefined ? patch.config : (existing?.config ?? {}),
     };
     // Dependencies are checked here, not at the call site: a half-on pair is
-    // a row pointing at a directory nothing owns. Host binaries: same gate.
+    // a row pointing at a directory nothing owns. Engines: same gate.
     if (next.enabled) {
       for (const dep of capability.meta?.requires ?? []) {
         if (!enabled(dep)) throw new Error(`${name} requires ${dep}: enable it first`);
