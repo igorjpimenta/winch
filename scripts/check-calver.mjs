@@ -1,10 +1,11 @@
 // check-calver.mjs — the CalVer contract as CI, mirroring
 // scripts/check-release-tag.sh, scanned across every package.json in the
 // repo: valid CalVer pin, real UTC date never in the future, same-day
-// rebuilds start at beta.1, no package moves backward against the base, and
-// any dependency on the core (@igorjpimenta/winch) is pinned to the core's
-// exact version. A package whose package.json changed in the PR must carry
-// UTC today as its date; untouched packages keep their base version.
+// rebuilds start at beta.1 with contiguous numbering, no package moves
+// backward against the base, and any dependency on the core
+// (@igorjpimenta/winch) is pinned to the core's exact version. A package
+// whose package.json changed in the PR must carry UTC today as its date;
+// untouched packages keep their base version.
 // Usage: node scripts/check-calver.mjs --base origin/main
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -35,6 +36,12 @@ function rank(version) {
   const [y, m, d] = version.split("-")[0].split(".").map(Number);
   const beta = version.match(/-beta\.(\d+)$/);
   return y * 1_000_000_00 + m * 10_000 + d * 100 + (beta ? Number(beta[1]) : 0);
+}
+
+// A stable cut reads as beta 0: it ends the day's beta train.
+function betaOf(version) {
+  const m = version.match(/-beta\.(\d+)$/);
+  return m ? Number(m[1]) : 0;
 }
 
 export function checkCalver({ packages, base = {}, touched = [], today }) {
@@ -78,6 +85,15 @@ export function checkCalver({ packages, base = {}, touched = [], today }) {
         const todayDate = today.replaceAll("-", ".");
         if (pkg.version.split("-")[0] !== todayDate) {
           failures.push(`${where} changed to ${pkg.version} but its date is not UTC today (${todayDate}) — re-cut with today's date`);
+        }
+        const baseBeta = betaOf(baseVersion);
+        const nextBeta = betaOf(pkg.version);
+        if (pkg.version.split("-")[0] === baseVersion.split("-")[0]) {
+          if (baseBeta + 1 !== nextBeta) {
+            failures.push(`${where} skipped a beta number: ${baseVersion} -> ${pkg.version} (same-day rebuilds increment the beta by one)`);
+          }
+        } else if (nextBeta > 1) {
+          failures.push(`${where} starts a new day at -beta.${nextBeta} — a fresh day's train starts at beta.1`);
         }
       } else {
         failures.push(`${where} is untouched by the PR but its version moved ${baseVersion} -> ${pkg.version}`);
