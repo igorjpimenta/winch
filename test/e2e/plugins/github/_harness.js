@@ -210,16 +210,32 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
       await Promise.race([new Promise((resolve) => child.once("exit", resolve)), sleep(2000)]);
     }
     if (child.exitCode === null) child.kill("SIGKILL");
+    // A server that dies mid-test only surfaces as "fetch failed" at the
+    // client; persist its stderr so the log can show why.
+    if (child.exitCode !== null && child.exitCode !== 0 && stderr) {
+      try { writeFileSync(`${dbPath}.mcp-stderr.log`, stderr); } catch {}
+    }
   }
   t.after(stop);
   return { base, client, stop, stderr: () => stderr };
 }
 
 async function callTool(client, name, args, { agent = "build", session = "ses-e2e" } = {}) {
-  const res = await client.callTool({
-    name,
-    arguments: { ...args, winch_agent: agent, winch_session: session },
-  });
+  let res;
+  try {
+    res = await client.callTool({
+      name,
+      arguments: { ...args, winch_agent: agent, winch_session: session },
+    });
+  } catch (err) {
+    // undici's "fetch failed" hides the real reason in err.cause; the SDK
+    // rethrows it bare, so walk the chain back out.
+    const chain = [];
+    for (let cause = err; cause && chain.length < 6; cause = cause.cause) {
+      chain.push(`${cause.name ?? "Error"}: ${cause.message ?? cause.code ?? String(cause)}`);
+    }
+    throw new Error(`${name} transport failed: ${chain.join(" <- ")}`, { cause: err });
+  }
   const text = (res.content ?? [])
     .filter((part) => part?.type === "text")
     .map((part) => part.text)

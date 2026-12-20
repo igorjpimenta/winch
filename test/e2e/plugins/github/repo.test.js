@@ -143,7 +143,7 @@ test("repo create, push, pr_open, and merged sync work through MCP without gh", 
   assert.equal(created.private, true);
   assert.equal(created.branch, branch);
   assert.equal(created.base, "main");
-  assert.equal(created.state, "ready");
+  assert.equal(created.state, "ready", `create failed: ${created.error}`);
   assert.equal(created.checkedOut, true);
   assert.equal(created.error, null);
   assert.ok(existsSync(created.path), "create checks out a real worktree");
