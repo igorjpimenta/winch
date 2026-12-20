@@ -51,10 +51,8 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
   const spawnWake = ({ agent, message, cwd = null }) =>
     new Promise((resolve, reject) => {
       const bin = process.env.OPENCODE_BIN || "opencode";
-      // Windows cannot exec a shebang script or an npm JS shim directly
-      // (CreateProcess rejects it), but it can exec node with the script as
-      // argv — and node strips a shebang line, so one script serves both
-      // platforms. Anything else (an .exe) spawns directly as before.
+      // CreateProcess rejects shebang scripts; node strips them, so the
+      // script runs as argv on both platforms.
       const isWindows = process.platform === "win32";
       const isJsBin = /\.(?:mjs|cjs|js)$/i.test(bin);
       const launchFile = isWindows && isJsBin ? process.execPath : bin;

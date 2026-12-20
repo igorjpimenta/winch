@@ -123,13 +123,9 @@ function seedOrigin(t, { branch = "main", commits = 1, label = "origin" } = {}) 
   return { dir, work, bare };
 }
 
-// `git worktree list --porcelain` includes the bare clone itself, and macOS
-// resolves the temp path through /private, so linked paths go through
-// realpath. The bare entry is skipped structurally (the main worktree is
-// always the first block), not by path comparison. Every path goes through
-// realpathSync.native, not the default: on Windows the default keeps the
-// 8.3 form of the input (RUNNER~1) while git records the long form
-// (runneradmin), so the same directory would never compare equal.
+// Skip the bare clone structurally (porcelain lists the main worktree
+// first) — path comparison cannot match git's long form (runneradmin) to
+// node's 8.3 form (RUNNER~1). realpathSync.native canonicalizes both.
 function worktreePaths(gitDir) {
   return git(["--git-dir", gitDir, "worktree", "list", "--porcelain"])
     .split("\n\n").slice(1)

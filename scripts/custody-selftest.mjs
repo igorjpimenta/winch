@@ -1,13 +1,11 @@
-// custody-selftest — exercises the real OS keyring backends behind custody.js
-// on each host OS: create on a true miss, read-back persistence, no-clobber,
-// env precedence and the refusal paths. Used by the ci.yml custody-backends
-// matrix job; also runnable locally:
+// Exercises the real OS keyring backends behind custody.js: true-miss create,
+// read-back persistence, no-clobber, env precedence, refusal paths. Run by
+// the ci.yml custody-backends leg; locally:
 //
 //   node scripts/custody-selftest.mjs          (uses the real platform store)
 //   dbus-run-session -- bash -c '…unlock gnome-keyring…; node scripts/custody-selftest.mjs'
 //
-// No credentials involved: the "key" is random local bytes, and cleanup
-// removes the entry it created.
+// No credentials involved: the key is random bytes; cleanup removes it.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

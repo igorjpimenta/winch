@@ -180,8 +180,8 @@ test("a delivered wake starts the child in the workspace the layer names", { tim
     }
     return new Promise((r) => core.close(r));
   });
-  // The detached wake child holds its cwd until it exits; the assert above
-  // fires as soon as cwd.txt lands, so give the rm a grace window.
+  // The detached child holds its cwd until it exits; the assert fires as
+  // soon as cwd.txt lands, so give the rm a grace window.
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
   const runner = createWakeRunner({ logger: null, stateDir: path.join(dir, "state"), dispatchUrl: baseUrl, bearer: "secret" });
@@ -208,8 +208,7 @@ test("a delivered wake starts the child in the workspace the layer names", { tim
 
   for (let i = 0; i < 100 && !existsSync(out); i++) await sleep(20);
   assert.equal(realpathSync(readFileSync(out, "utf8")), realpathSync(ws));
-  // The detached child holds its cwd, so the rm below must wait for it:
-  // spawnWake unlinks the wake record when the child exits.
+  // The child holds its cwd; spawnWake unlinks the wake record on exit.
   const stateDir = path.join(dir, "state");
   for (let i = 0; i < 250 && readdirSync(stateDir).some((f) => f.startsWith("wake-")); i++) await sleep(20);
 });

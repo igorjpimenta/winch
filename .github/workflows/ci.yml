@@ -47,13 +47,9 @@ jobs:
             exit 1
           fi
 
-  # One job, three OS legs: every runner runs the full suite AND its real
-  # platform custody backend (Keychain, Secret Service, DPAPI), which the
-  # linux-only unit suite cannot exercise. scripts/custody-selftest.mjs drives
-  # the real platform store: create on a true miss, read-back persistence,
-  # no-clobber, env precedence and the refusal paths, then removes the entry
-  # it created. The selftest is dependency-free (node:crypto +
-  # node:child_process only), so it needs no npm install beyond the suite's.
+  # Every leg runs the full suite AND its real custody backend (Keychain,
+  # Secret Service, DPAPI) via scripts/custody-selftest.mjs — dependency-free,
+  # so no npm install beyond the suite's.
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -67,12 +63,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # windows-latest now ships Visual Studio 2026, which the node-gyp bundled
-      # with Node 22 cannot detect, and npm then runs node-gyp for every
-      # binding.gyp package. Nothing on Windows needs that compile:
-      # better-sqlite3 v13 ships prebuilds/win32-*.node in the package and
-      # loads them directly (lib/binding.js), and esbuild's binary comes from
-      # its platform-specific optional deps. The other legs keep scripts.
+      # windows-latest ships VS 2026, undetectable by Node 22's bundled
+      # node-gyp; nothing needs compiling (better-sqlite3 ships prebuilds,
+      # esbuild ships its binary).
       - name: Install without native rebuilds
         if: runner.os == 'Windows'
         run: npm ci --ignore-scripts
@@ -97,14 +90,12 @@ jobs:
       - name: Full suite
         if: runner.os != 'Windows'
         run: npm test
-      # First-class Windows debugging: a leg that hangs never completes, so
-      # each test gets a generous ceiling and the offender names itself.
+      # --test-timeout: a hang fails and names itself.
       - name: Full suite (windows)
         if: runner.os == 'Windows'
         run: npm test -- --test-timeout=600000
-      # A runner has no keyring daemon: start gnome-keyring via --unlock so the
-      # login collection exists, inside a private D-Bus session, then run the
-      # journey against it.
+      # No keyring daemon on runners: unlock gnome-keyring inside a private
+      # D-Bus session first.
       - name: Secret Service journey (linux)
         if: runner.os == 'Linux'
         run: |
@@ -122,9 +113,8 @@ jobs:
         run: node scripts/custody-selftest.mjs
         shell: bash
 
-  # Fan-in for the matrix: one check that is green only when every platform
-  # leg passed, so branch protection can require "verify" instead of naming
-  # each leg. always() keeps the verdict reported even when a leg fails.
+  # One green check for branch protection; always() reports the verdict
+  # even when a leg fails.
   verify:
     name: verify (all platforms)
     needs: test

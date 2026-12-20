@@ -316,8 +316,7 @@ test("recover withholds queued admissions after reassignment", () => {
 });
 
 test("register and recover endpoints are available on the server", async () => {
-  // Own store with a real offer TTL: a shared fixture's short offer window
-  // races a slow runner between delivery and the pump.
+  // Own store: the shared fixture's short offer TTL races a slow runner.
   store.close();
   store = createStore({
     dbPath: path.join(dir, "register-sqlite"),
@@ -977,10 +976,8 @@ test("recover hands over at most the wake window and marks the rows running", as
 });
 
 test("a settle notification on the server frees the running window", async () => {
-  // Own store with a real offer TTL: a shared fixture's short offer window
-  // races a slow runner between tick and the second wake.
-  // Not soakStore(): that helper pins a dead webhook (id "a", port 9) into
-  // the dispatch consumer set.
+  // Own store: the shared fixture's short offer TTL races a slow runner.
+  // Not soakStore(): it pins a dead webhook into the consumer set.
   store.close();
   store = createStore({
     dbPath: path.join(dir, "settle-sqlite"),

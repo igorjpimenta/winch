@@ -1,6 +1,5 @@
-// cli.js — `winch plugins github login|status|logout`. The command never
-// prints a token, ciphertext or key; diagnostics are redacted before
-// reaching stderr.
+// `winch plugins github login|status|logout`; never prints a token,
+// ciphertext or key.
 
 import { parseArgs } from "node:util";
 import {
@@ -50,9 +49,8 @@ function loginPluginInfo(pluginInfo = {}) {
   };
 }
 
-// Issue-consent for login. Nothing to recover means the operator is about to
-// mint a fresh credential, so the terminal asks before any GitHub request.
-// Returns true (proceed), false (declined), null (stdin cannot answer).
+// Login consent: true (proceed), false (declined), null (stdin cannot
+// answer).
 function readAnswer(stdin) {
   return new Promise((resolve) => {
     let buffer = "";

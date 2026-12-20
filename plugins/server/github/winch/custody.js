@@ -1,10 +1,6 @@
-// Where the credential encryption key comes from: operator-env first, OS
-// keyring second. The env var stays the universal contract for headless
-// hosts; on desktop OSes the keyring can generate and hold the key so no
-// manual step remains. Refusals name the missing dependency and the env-var
-// escape hatch; the key material never appears in a message.
-// WINCH_GITHUB_CUSTODY=off turns the keyring path off entirely for callers
-// whose env is fully synthetic (tests, strict operators).
+// The credential encryption key: env first, OS keyring second. The key
+// material never appears in a message. WINCH_GITHUB_CUSTODY=off disables
+// the keyring path entirely (tests, strict operators).
 
 import crypto from "node:crypto";
 import os from "node:os";
@@ -37,17 +33,15 @@ function refusal(reason, detail) {
   };
 }
 
-// Keyring entries carry the same contract as the env var: 32 bytes as 64
-// hex characters or canonical base64. Anything else is not parseable by
-// token decryption and must not be overwritten blind.
+// Same contract as the env var: 32 bytes as 64 hex chars or canonical
+// base64. Unparsable is never overwritten blind.
 function keyFromEntry(raw) {
   const parsed = parseTokenKey({ [TOKEN_KEY_ENV]: String(raw ?? "").trim() });
   return parsed.ok ? parsed.key.toString("hex") : null;
 }
 
-// The keyring helpers resolve the operator's keychain through $HOME, so a
-// scratch HOME (test harness, service sandbox) would hang `security` until
-// the call timeout. Keyring children always run with the passwd home.
+// A scratch HOME hangs `security` until timeout: keyring children run
+// with the passwd home.
 function operatorEnv() {
   let home = process.env.HOME;
   try {
@@ -223,10 +217,9 @@ function backendFor(platform) {
   return null;
 }
 
-// Env custody first: a malformed env value is a refusal, because a silent
-// keyring fallback would mask the operator's mistake. `create: false` keeps
-// lookup read-only (diagnose/status never invent state); generation happens
-// only on a create-mode miss.
+// Malformed env is a refusal — silent keyring fallback would mask the
+// operator's mistake. create:false is read-only; generation only on a
+// create-mode miss.
 export async function resolveTokenKey({
   env = process.env,
   platform = process.platform,
@@ -259,10 +252,8 @@ export async function resolveTokenKey({
   }
   if (read.found && read.keyHex) return ok(read.keyHex, `keyring:${read.backend}`);
   if (read.found && !read.keyHex) {
-    // An unparsable entry is somebody's real key (corrupt, truncated or a
-    // different writer's format): creating over it would destroy the only
-    // copy and silently orphan every stored token. Refuse and let the
-    // operator clear it or supply the env key.
+    // Unparsable may be somebody's real key: overwriting destroys it and
+    // orphans every stored token.
     return refusal("token_key_invalid", `the ${read.backend} holds a key entry that is not a valid 32-byte hex key; refusing to overwrite it — clear the entry or set ${TOKEN_KEY_ENV}.`);
   }
   if (read.error) {
@@ -282,10 +273,9 @@ export async function resolveTokenKey({
   return ok(keyHex, `keyring:create:${read.backend}`);
 }
 
-// Injects the resolved key into the env object every sync parseTokenKey
-// caller reads, so a keyring-backed key costs one subprocess round per
-// process, not per call. Throw shape matches the plugin's other refusals:
-// `plugin disabled: <reason>` plus the custody message.
+// Injects into the caller's env object so the key resolves once per
+// process. Throws `plugin disabled: <reason>` like the plugin's other
+// refusals.
 export async function ensureTokenKey(options = {}) {
   const env = options.env ?? process.env;
   const resolved = await resolveTokenKey({ ...options, env });

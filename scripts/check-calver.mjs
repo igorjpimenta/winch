@@ -46,8 +46,7 @@ export function checkCalver({ packages, base = {}, touched = [], today }) {
   }
   const coreVersion = root.version;
 
-  // Every dependency on a package from this repo is an exact pin to that
-  // package's current version — no ranges, no drifting literals.
+  // In-repo dependencies pin the current version exactly.
   const byName = new Map(packages.filter((p) => p.name).map((p) => [p.name, p.version]));
 
   for (const pkg of packages) {
