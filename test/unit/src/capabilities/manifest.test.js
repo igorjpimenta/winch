@@ -11,6 +11,7 @@ test("each capability's facts come from its capability.json", () => {
   assert.equal(CAPABILITIES.repo.meta.lazy, true);
   assert.equal(CAPABILITIES.workspace.meta.summary.startsWith("a directory of its own"), true);
   assert.equal(CAPABILITIES.workspace.meta.engines, undefined, "a capability without engines declares none");
+  assert.deepEqual(CAPABILITIES.repo.meta.satisfiedStates, ["ready"], "satisfaction is the layer's call, not the manifest's");
 });
 
 test("the loader refuses an unknown field, a name mismatch, a bad shape and a bad engine spec", () => {

@@ -64,9 +64,6 @@ declares, and the registry refuses a typo or an unknown field at load:
   binaries it shells out to, engines-style as `{ bin: spec }` — a version
   floor like `">=2.20.0"`; `"*"` is presence-only — probed by the enable
   preflight);
-- `satisfiedStates` when a subset of the layer's states can be announced
-  without being usable — the layer exports its whole state vocabulary, live
-  means every state it can hold, and this key narrows only the usable subset;
 - `lazy` when the layer is created by the capability's own verb rather than
   with the item;
 - `summary` and `satisfiedBy` — the one-line promise a planner reads and the
@@ -80,6 +77,10 @@ declares, and the registry refuses a typo or an unknown field at load:
   reached from an item; the migrations and the layer's own queries state the
   same table, so the name lives beside the code that owns it, not in the
   manifest;
+- `states` and `satisfied` — the vocabulary the layer's rows can hold and
+  the subset a satisfied declaration requires: live means every state the
+  layer can hold, and the subset is the layer's own call (a worktree is
+  satisfied by `ready`; a task directory stays satisfied through `draining`).
 - `actions` — one handler per declared verb; the capability owns what its
   verbs mean, while the tool layer owns class/toggle/ownership gates, argument
   validation and the result envelope;

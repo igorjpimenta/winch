@@ -12,6 +12,9 @@ import { createRepoMaintenance } from "./maintenance.js";
 // the directory that contains it.
 export const layer = "repo_checkouts";
 export const states = ["bound", "ready", "failed"];
+// A worktree exists only after checkout succeeded: bound is a registered
+// remote with no tree yet, failed is the attempt that did not finish.
+export const satisfied = ["ready"];
 export const itemKey = { column: "workspace_id", via: "workspaces" };
 
 // Facts live in capability.json beside this file (loaded and validated by

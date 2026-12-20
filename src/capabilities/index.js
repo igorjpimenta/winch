@@ -12,8 +12,7 @@ const DEFAULT_LIVE_STATES = ["active", "draining"];
 const DEFAULT_SATISFIED_STATES = DEFAULT_LIVE_STATES;
 
 const FACT_KEYS = new Set([
-  "kinds", "requires", "engines", "satisfiedStates",
-  "lazy", "summary", "satisfiedBy",
+  "kinds", "requires", "engines", "lazy", "summary", "satisfiedBy",
 ]);
 
 // The declarative facts of a capability live in capability.json beside its
@@ -44,7 +43,7 @@ function capabilityMeta(dir, name, module) {
   return {
     ...facts,
     liveStates,
-    satisfiedStates: facts.satisfiedStates ? [...facts.satisfiedStates] : liveStates,
+    satisfiedStates: [...module.satisfied],
     verbs: { ...(module.verbs ?? {}) },
   };
 }

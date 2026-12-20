@@ -8,9 +8,6 @@
   "engines": {
     "git": ">=2.20.0"
   },
-  "satisfiedStates": [
-    "ready"
-  ],
   "lazy": true,
   "summary": "a git worktree of a shared remote, on a branch of its own",
   "satisfiedBy": "backlog_capability_bind bind, then backlog_capability_prepare checkout"
