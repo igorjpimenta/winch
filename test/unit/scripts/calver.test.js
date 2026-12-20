@@ -117,3 +117,41 @@ test("cross-package pins are checked in every direction, not just toward the cor
     /@igorjpimenta\/winch-github pinned to 2026\.12\.17-beta\.1, @igorjpimenta\/winch-github is 2026\.12\.19-beta\.1/,
   );
 });
+
+test("a same-day rebuild must increment the beta by exactly one", () => {
+  const plugin = { ...PLUGIN, version: "2026.12.19-beta.1", localDeps: [{ name: "@igorjpimenta/winch", specified: "2026.12.19-beta.2" }] };
+  const state = {
+    today: "2026-12-19",
+    base: { "package.json": "2026.12.19-beta.1", "plugins/server/github/winch/package.json": "2026.12.19-beta.1" },
+    packages: [{ ...CORE, version: "2026.12.19-beta.2" }, plugin],
+  };
+  assert.deepEqual(check(state), []);
+  assert.match(
+    check({ ...state, packages: [{ ...CORE, version: "2026.12.19-beta.3" }, plugin] }).join("\n"),
+    /skipped a beta number: 2026\.12\.19-beta\.1 -> 2026\.12\.19-beta\.3/,
+  );
+});
+
+test("a new day's train restarts at beta.1", () => {
+  const state = {
+    today: "2026-12-20",
+    base: { "package.json": "2026.12.19-beta.3", "plugins/server/github/winch/package.json": "2026.12.19-beta.1" },
+    packages: [{ ...CORE, version: "2026.12.20-beta.1" }, { ...PLUGIN, version: "2026.12.19-beta.1", localDeps: [{ name: "@igorjpimenta/winch", specified: "2026.12.20-beta.1" }] }],
+  };
+  assert.deepEqual(check(state), []);
+  assert.match(
+    check({ ...state, packages: [{ ...CORE, version: "2026.12.20-beta.2" }, { ...PLUGIN, version: "2026.12.19-beta.1" }] }).join("\n"),
+    /starts a new day at -beta\.2/,
+  );
+});
+
+test("a stable cut may open the new day without a beta suffix", () => {
+  assert.deepEqual(
+    check({
+      today: "2026-12-20",
+      base: { "package.json": "2026.12.19-beta.3", "plugins/server/github/winch/package.json": "2026.12.19-beta.1" },
+      packages: [{ ...CORE, version: "2026.12.20" }, { ...PLUGIN, version: "2026.12.19-beta.1", localDeps: [{ name: "@igorjpimenta/winch", specified: "2026.12.20" }] }],
+    }),
+    [],
+  );
+});
