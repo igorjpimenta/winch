@@ -1,6 +1,3 @@
-// The in-place migration: legacy data lands in the recursive tree without
-// losing ids, event order, assignments, or webhook targets.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
