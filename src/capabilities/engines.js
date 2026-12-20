@@ -1,5 +1,6 @@
-// External binaries a capability shells out to; the enable preflight
-// refuses the host with the fix named.
+// The engines a capability runs on: external binaries it shells out to, in
+// package.json's engines shape; the enable preflight refuses with the fix
+// named.
 
 import { execFileSync } from "node:child_process";
 
@@ -11,14 +12,14 @@ export function parseBinaryVersion(text) {
 
 // A malformed entry would only surface as a confusing probe error at enable
 // time; the registry refuses it at build. Spec "*" is presence-only.
-export function validateHostSpec(host, name) {
-  if (host === undefined) return;
-  if (host === null || typeof host !== "object" || Array.isArray(host)) {
-    throw new Error(`winch: capability ${JSON.stringify(name)} declares host dependencies as ${Array.isArray(host) ? "a list" : typeof host} — expected an engines-style { bin: spec } map`);
+export function validateEnginesSpec(engines, name) {
+  if (engines === undefined) return;
+  if (engines === null || typeof engines !== "object" || Array.isArray(engines)) {
+    throw new Error(`winch: capability ${JSON.stringify(name)} declares engines as ${Array.isArray(engines) ? "a list" : typeof engines} — expected { bin: spec }`);
   }
-  for (const [bin, spec] of Object.entries(host)) {
+  for (const [bin, spec] of Object.entries(engines)) {
     if (!bin || typeof spec !== "string" || (spec !== "*" && parseBinaryVersion(spec) === null)) {
-      throw new Error(`winch: capability ${JSON.stringify(name)} declares a malformed host dependency ${JSON.stringify(bin)}: ${JSON.stringify(spec)} — spec is a floor like ">=2.20.0" or "*"`);
+      throw new Error(`winch: capability ${JSON.stringify(name)} declares a malformed engine ${JSON.stringify(bin)}: ${JSON.stringify(spec)} — spec is a floor like ">=2.20.0" or "*"`);
     }
   }
 }
@@ -42,9 +43,9 @@ function probeBinary(bin) {
   }
 }
 
-export function hostProblems(host, { probe = probeBinary } = {}) {
+export function engineProblems(engines, { probe = probeBinary } = {}) {
   const problems = [];
-  for (const [bin, spec] of Object.entries(host ?? {})) {
+  for (const [bin, spec] of Object.entries(engines ?? {})) {
     const floor = spec === "*" ? null : parseBinaryVersion(spec);
     const out = probe(bin);
     if (out === null) {
@@ -60,7 +61,7 @@ export function hostProblems(host, { probe = probeBinary } = {}) {
   return problems;
 }
 
-export function describeHost(name, problems) {
+export function describeEngines(name, problems) {
   return problems.map(({ bin, since, have, reason }) => {
     if (reason === "missing") {
       return `${name} needs ${bin} on PATH — install it and run the command again`;

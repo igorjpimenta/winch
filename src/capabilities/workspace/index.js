@@ -2,21 +2,12 @@ import { workspacePathFor, createWorkspaceSettings } from "./settings.js";
 import { createWorkspaceReads } from "./reads.js";
 import { createWorkspaceLifecycle } from "./lifecycle.js";
 
-export const meta = {
-  name: "workspace",
-  kinds: ["task"],
-  layer: "workspaces",
-  itemKey: { column: "item_id" },
-  liveStates: ["active", "draining"],
-  summary: "a directory of its own, created with the task and kept until it closes",
-  satisfiedBy: "created with the task",
-  verbs: {
-    provision: {
-      class: "prepare",
-      network: false,
-      summary: "create the task directory if it is missing",
-      args: { type: "object", additionalProperties: false, properties: {} },
-    },
+export const verbs = {
+  provision: {
+    class: "prepare",
+    network: false,
+    summary: "create the task directory if it is missing",
+    args: { type: "object", additionalProperties: false, properties: {} },
   },
 };
 

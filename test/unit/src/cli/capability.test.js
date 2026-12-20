@@ -32,7 +32,7 @@ function fakeStore(calls = []) {
           { name: "workspace", enabled: false, known: true, config: { root: "/srv/ws" }, updated_at: 10, host: [] },
           {
             name: "repo", enabled: true, known: true, config: {}, updated_at: 15,
-            host: [{ bin: "git", since: ">=2.20.0", ok: false, reason: "missing", have: null }],
+            engines: [{ bin: "git", since: ">=2.20.0", ok: false, reason: "missing", have: null }],
           },
           { name: "ghost", enabled: false, known: false, config: {}, updated_at: 20 },
         ];
@@ -60,7 +60,7 @@ test("list maps capability rows with metadata and redacts nothing", async (t) =>
   assert.equal(workspace.appliesTo[0], "task");
   assert.equal(workspace.summary, "a directory of its own, created with the task and kept until it closes");
   assert.deepEqual(workspace.config, { root: "/srv/ws" });
-  assert.deepEqual(repo.host, [{ bin: "git", since: ">=2.20.0", ok: false, reason: "missing", have: null }],
+  assert.deepEqual(repo.engines, [{ bin: "git", since: ">=2.20.0", ok: false, reason: "missing", have: null }],
     "the operator can see a missing binary without running the verb that would fail");
   assert.equal(ghost.known, false);
   assert.deepEqual(ghost.appliesTo, []);

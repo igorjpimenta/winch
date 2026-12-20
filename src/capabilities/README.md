@@ -50,20 +50,28 @@ declares that dependency rather than duplicating the resource.
 
 ## Capabilities are code
 
-Each capability is a folder under `src/capabilities/` — `index.js` as the
-entry point (its `meta`, and the layer split into concern modules when one
-layer stops reading as one), `README.md` for its mechanics — and declares:
+Each capability is a folder under `src/capabilities/` — `capability.json`
+holding its declarative facts, `index.js` as the entry point (its `verbs`,
+and the layer split into concern modules when one layer stops reading as
+one), and `README.md` for its mechanics. The manifest declares, and the
+registry refuses a typo or an unknown field at load:
 
-- `meta` — its name, the item kinds it applies to, the layer table if it has
-  one and how that row is reached from an item (`itemKey`), its `liveStates`
-  (the layer rows still worth announcing), its `requires`, its optional
-  `host` — the external binaries it shells out to, declared engines-style as
-  `{ bin: spec }` (a version floor like `">=2.20.0"`; `"*"` is presence-only)
-  and probed by the enable preflight —, plus `summary` and
-  `satisfiedBy` — the one-line promise a planner reads and the
-  tool+verb that keeps it — `verbs` (the capability's declared verb table:
-  `class`, `network`, `summary`, and the JSON Schema for `args`), and
-  `satisfiedStates` when a row can be announced without being usable;
+- `name`, `kinds` (the item kinds it applies to), `layer` (the table, if the
+  capability has one) and `itemKey` (how that row is reached from an item);
+- `liveStates` (the layer rows still worth announcing), `satisfiedStates`
+  when a row can be announced without being usable, and `lazy` when the
+  layer is created by the capability's own verb rather than with the item;
+- `requires` — the capability names that must be on for it to mean anything;
+- `engines` — the external binaries it shells out to, declared engines-style
+  as `{ bin: spec }` (a version floor like `">=2.20.0"`; `"*"` is
+  presence-only) and probed by the enable preflight;
+- `summary` and `satisfiedBy` — the one-line promise a planner reads and the
+  tool+verb that keeps it.
+
+`index.js` declares:
+
+- `verbs` (the capability's declared verb table: `class`, `network`,
+  `summary`, and the JSON Schema for `args`);
 - `actions` — one handler per declared verb; the capability owns what its
   verbs mean, while the tool layer owns class/toggle/ownership gates, argument
   validation and the result envelope;
@@ -181,8 +189,9 @@ capability this deployment cannot serve still lands, with
 is written.
 
 `backlog_capability_list` is the list to declare from: each row carries
-`summary` (what the capability adds), `appliesTo` (which kinds accept it) and
-`satisfiedBy` (how a declaration is met).
+`summary` (what the capability adds), `appliesTo` (which kinds accept it),
+`satisfiedBy` (how a declaration is met) and `engines` (each declared binary
+with its live state, so a vanished tool is visible before a verb runs).
 
 ## Reading a capability
 

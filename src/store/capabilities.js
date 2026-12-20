@@ -2,7 +2,7 @@
 // known capability's missing row reading as on.
 
 import { jsonIn, jsonOut } from "./core.js";
-import { hostProblems, describeHost } from "../capabilities/host.js";
+import { engineProblems, describeEngines } from "../capabilities/engines.js";
 import {
   requiresMet, isSatisfied, declaredCapabilities, unmetCapabilities,
 } from "../capabilities/index.js";
@@ -14,7 +14,7 @@ function plainObject(value, label) {
   return value;
 }
 
-export function createCapabilityApi({ core, capabilities = {}, getStore = () => null, hostProbe = undefined }) {
+export function createCapabilityApi({ core, capabilities = {}, getStore = () => null, engineProbe = undefined }) {
   const { db, now } = core;
 
   function decorate(r) {
@@ -63,10 +63,10 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
       for (const dep of capability.meta?.requires ?? []) {
         if (!enabled(dep)) throw new Error(`${name} requires ${dep}: enable it first`);
       }
-      const host = capability.meta?.host;
-      if (host) {
-        const problems = hostProblems(host, hostProbe !== undefined ? { probe: hostProbe } : {});
-        if (problems.length) throw new Error(describeHost(name, problems));
+      const engines = capability.meta?.engines;
+      if (engines) {
+        const problems = engineProblems(engines, engineProbe !== undefined ? { probe: engineProbe } : {});
+        if (problems.length) throw new Error(describeEngines(name, problems));
       }
     } else {
       for (const [other, module] of Object.entries(capabilities)) {
@@ -102,14 +102,14 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
 
   // The stored row plus the effective state: a dependent whose dependency is
   // off shows off, because that is what every read and every wake will see.
-  // Host state rides along: a capability whose binary vanished shows what
+  // Engine state rides along: a capability whose binary vanished shows what
   // enable would refuse.
-  function hostState(name) {
-    const spec = capabilities[name]?.meta?.host;
+  function engineState(name) {
+    const spec = capabilities[name]?.meta?.engines;
     if (!spec) return [];
-    const probeArg = hostProbe !== undefined ? { probe: hostProbe } : {};
+    const probeArg = engineProbe !== undefined ? { probe: engineProbe } : {};
     return Object.entries(spec).map(([bin, floor]) => {
-      const [problem] = hostProblems({ [bin]: floor }, probeArg);
+      const [problem] = engineProblems({ [bin]: floor }, probeArg);
       if (!problem) return { bin, since: floor, ok: true };
       return { bin, since: floor, ok: false, reason: problem.reason, have: problem.have };
     });
@@ -117,7 +117,7 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
 
   function list() {
     return db.prepare("SELECT * FROM capabilities ORDER BY name ASC").all()
-      .map((row) => ({ ...decorate(row), enabled: enabled(row.name), host: hostState(row.name) }));
+      .map((row) => ({ ...decorate(row), enabled: enabled(row.name), engines: engineState(row.name) }));
   }
 
   // Null when the capability or the item is unknown; callers answer not_found.

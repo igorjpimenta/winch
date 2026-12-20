@@ -1,24 +1,72 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { parseJsonStrict } from "../plugins/manifest.js";
+import { validateEnginesSpec } from "./engines.js";
 import * as workspace from "./workspace/index.js";
 import * as repo from "./repo/index.js";
-
-import { validateHostSpec } from "./host.js";
-
-export const CAPABILITIES = { workspace, repo };
 
 // `liveStates` is the rows a capability still wants announced; the default is
 // the layer vocabulary that predates the field, so a module without it works.
 const DEFAULT_LIVE_STATES = ["active", "draining"];
 const DEFAULT_SATISFIED_STATES = DEFAULT_LIVE_STATES;
 
-function cloneMeta(meta = {}) {
+const FACT_KEYS = new Set([
+  "name", "kinds", "layer", "itemKey", "requires", "engines",
+  "liveStates", "satisfiedStates", "lazy", "summary", "satisfiedBy",
+]);
+
+// The declarative facts of a capability live in capability.json beside its
+// module; index.js contributes behavior (verbs, actions, the layer). A typo
+// or an unknown key must refuse at load, not surface as a half-working
+// capability.
+export function loadCapabilityFacts(dir, name) {
+  const facts = parseJsonStrict(readFileSync(path.join(fileURLToPath(dir), "capability.json"), "utf8"), `capability.json (${name})`);
+  for (const key of Object.keys(facts)) {
+    if (!FACT_KEYS.has(key)) throw new Error(`winch: capability.json (${name}) has an unknown field ${JSON.stringify(key)} (known: ${[...FACT_KEYS].join(", ")})`);
+  }
+  if (facts.name !== name) throw new Error(`winch: capability.json (${name}) declares name ${JSON.stringify(facts.name)}`);
+  if (!Array.isArray(facts.kinds)) throw new Error(`winch: capability.json (${name}) kinds must be a list of item kinds`);
+  for (const key of ["liveStates", "requires"]) {
+    if (facts[key] !== undefined && !Array.isArray(facts[key])) throw new Error(`winch: capability.json (${name}) ${key} must be a list`);
+  }
+  if (facts.itemKey !== undefined && (facts.itemKey === null || typeof facts.itemKey !== "object" || Array.isArray(facts.itemKey))) {
+    throw new Error(`winch: capability.json (${name}) itemKey must be { column, via? }`);
+  }
+  if (facts.lazy !== undefined && typeof facts.lazy !== "boolean") throw new Error(`winch: capability.json (${name}) lazy must be a boolean`);
+  validateEnginesSpec(facts.engines, name);
+  return facts;
+}
+
+// One meta object: the manifest's facts plus the module's verb schemas.
+function capabilityMeta(dir, name, module) {
+  const facts = loadCapabilityFacts(dir, name);
+  if (!facts.liveStates) {
+    facts.liveStates = [...DEFAULT_LIVE_STATES];
+    facts.satisfiedStates = [...DEFAULT_SATISFIED_STATES];
+  }
+  return { ...facts, verbs: { ...(module.verbs ?? {}) } };
+}
+
+// The merged declaration, built once at load: consumers outside the registry
+// (loader verb checks, the CLI view) read the same facts.
+export const CAPABILITIES = Object.freeze({
+  workspace: Object.freeze({ ...workspace, meta: capabilityMeta(new URL("./workspace/", import.meta.url), "workspace", workspace) }),
+  repo: Object.freeze({ ...repo, meta: capabilityMeta(new URL("./repo/", import.meta.url), "repo", repo) }),
+});
+
+// The registry hands mutable meta to plugins (extensions add verbs), so each
+// registry clones the shared declaration.
+function cloneMeta(meta) {
   return {
     ...meta,
-    kinds: meta.kinds ? [...meta.kinds] : meta.kinds,
+    kinds: [...meta.kinds],
     requires: meta.requires ? [...meta.requires] : meta.requires,
-    host: meta.host ? { ...meta.host } : meta.host,
-    liveStates: meta.liveStates ? [...meta.liveStates] : meta.liveStates,
+    engines: meta.engines ? { ...meta.engines } : meta.engines,
+    itemKey: meta.itemKey ? { ...meta.itemKey } : meta.itemKey,
+    liveStates: [...meta.liveStates],
     satisfiedStates: meta.satisfiedStates ? [...meta.satisfiedStates] : meta.satisfiedStates,
-    verbs: { ...(meta.verbs ?? {}) },
+    verbs: { ...meta.verbs },
   };
 }
 
@@ -28,13 +76,13 @@ export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRe
   const runtime = {
     workspace: {
       ...workspaces,
-      meta: cloneMeta(workspace.meta),
+      meta: cloneMeta(CAPABILITIES.workspace.meta),
       actions: { ...workspace.actions },
       reads: [],
     },
     repo: {
       ...repos,
-      meta: cloneMeta(repo.meta),
+      meta: cloneMeta(CAPABILITIES.repo.meta),
       actions: { ...repo.actions },
       reads: [],
     },
@@ -57,7 +105,6 @@ export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRe
     }
     for (const read of extension.reads ?? []) target.reads.push(read);
   }
-  for (const [name, layer] of Object.entries(runtime)) validateHostSpec(layer.meta.host, name);
   return runtime;
 }
 
