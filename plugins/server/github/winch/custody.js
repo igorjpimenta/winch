@@ -1,8 +1,8 @@
-// custody.js — operator-env first, OS keyring second: where the credential
-// encryption key comes from. The env var stays the universal contract for
-// headless hosts; on desktop OSes the keyring can generate and hold the key
-// so no manual step remains. Refusals name the missing dependency and the
-// env-var escape hatch; the key material never appears in a message.
+// Where the credential encryption key comes from: operator-env first, OS
+// keyring second. The env var stays the universal contract for headless
+// hosts; on desktop OSes the keyring can generate and hold the key so no
+// manual step remains. Refusals name the missing dependency and the env-var
+// escape hatch; the key material never appears in a message.
 // WINCH_GITHUB_CUSTODY=off turns the keyring path off entirely for callers
 // whose env is fully synthetic (tests, strict operators).
 
@@ -223,10 +223,10 @@ function backendFor(platform) {
   return null;
 }
 
-// resolveTokenKey — env custody first (malformed env env stays a refusal; a
-// silent keyring fallback would mask the operator's mistake), then the OS
-// keyring. `create: false` keeps lookup read-only (diagnose/status never
-// invent state); generation happens only on a create-mode miss.
+// Env custody first: a malformed env value is a refusal, because a silent
+// keyring fallback would mask the operator's mistake. `create: false` keeps
+// lookup read-only (diagnose/status never invent state); generation happens
+// only on a create-mode miss.
 export async function resolveTokenKey({
   env = process.env,
   platform = process.platform,
@@ -282,10 +282,10 @@ export async function resolveTokenKey({
   return ok(keyHex, `keyring:create:${read.backend}`);
 }
 
-// ensureTokenKey — resolve and inject into the env object every sync
-// parseTokenKey caller reads, so a keyring-backed key costs one subprocess
-// round per process, not per call. Throw shape matches the plugin's other
-// refusals: `plugin disabled: <reason>` plus the custody message.
+// Injects the resolved key into the env object every sync parseTokenKey
+// caller reads, so a keyring-backed key costs one subprocess round per
+// process, not per call. Throw shape matches the plugin's other refusals:
+// `plugin disabled: <reason>` plus the custody message.
 export async function ensureTokenKey(options = {}) {
   const env = options.env ?? process.env;
   const resolved = await resolveTokenKey({ ...options, env });

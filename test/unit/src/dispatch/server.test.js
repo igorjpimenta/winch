@@ -300,8 +300,8 @@ test("notify settles deliveries by admission and resumes by item, respecting the
 });
 
 test("recover withholds a start when the workspace cannot be prepared and retries after repair", async (t) => {
-  // A real offer TTL: the fixture expires offers after 50ms, and a slow
-  // runner blows past that between the withheld recover and the repaired one.
+  // A real offer TTL: a shared fixture's short offer window races a slow
+  // runner between the withheld recover and the repaired one.
   const { store } = setup(t, { dispatchOfferMs: 120000 });
   const warnings = [];
   const srv = await serve(t, store, { logger: { warn: (m) => warnings.push(m) } });
