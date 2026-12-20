@@ -121,3 +121,19 @@ jobs:
         if: runner.os == 'Windows'
         run: node scripts/custody-selftest.mjs
         shell: bash
+
+  # Fan-in for the matrix: one check that is green only when every platform
+  # leg passed, so branch protection can require "verify" instead of naming
+  # each leg. always() keeps the verdict reported even when a leg fails.
+  verify:
+    name: verify (all platforms)
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every platform leg passed
+        run: |
+          case "${{ needs.test.result }}" in
+            success) echo "ubuntu, macos and windows legs all passed";;
+            *) echo "::error::platform leg result: ${{ needs.test.result }}"; exit 1;;
+          esac
