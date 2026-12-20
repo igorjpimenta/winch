@@ -57,9 +57,8 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
       enabled: patch.enabled !== undefined ? !!patch.enabled : (existing?.enabled ?? true),
       config: patch.config !== undefined ? patch.config : (existing?.config ?? {}),
     };
-    // Dependencies are checked here, not at the call site: a half-on pair is a
-    // row pointing at a directory nothing owns. Host binaries get the same
-    // treatment: an enable without git on PATH would only fail later, mid-verb.
+    // Dependencies are checked here, not at the call site: a half-on pair is
+    // a row pointing at a directory nothing owns. Host binaries: same gate.
     if (next.enabled) {
       for (const dep of capability.meta?.requires ?? []) {
         if (!enabled(dep)) throw new Error(`${name} requires ${dep}: enable it first`);
@@ -103,8 +102,8 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
 
   // The stored row plus the effective state: a dependent whose dependency is
   // off shows off, because that is what every read and every wake will see.
-  // Host state rides along: a capability enabled before its binary vanished
-  // (or with no row at all, which reads as on) shows what enable would refuse.
+  // Host state rides along: a capability whose binary vanished shows what
+  // enable would refuse.
   function hostState(name) {
     const spec = capabilities[name]?.meta?.host;
     if (!spec?.length) return [];

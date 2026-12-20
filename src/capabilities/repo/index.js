@@ -18,11 +18,8 @@ export const meta = {
   // the directory that contains it.
   itemKey: { column: "workspace_id", via: "workspaces" },
   requires: ["workspace"],
-  // The verbs shell out to git (clone, worktree list --porcelain, config).
-  // worktree list --porcelain (git since 2.7) is the floor's anchor; 2.20
-  // keeps headroom for modern credential and config handling. Checked only
-  // at enable: a mid-session uninstall is rare enough that git's own ENOENT
-  // is an acceptable error there.
+  // Floor anchored on worktree list --porcelain (git 2.7), 2.20 for
+  // headroom. Enable-only: a mid-session uninstall fails ENOENT there.
   host: [{ bin: "git", since: "2.20.0" }],
   liveStates: ["bound", "ready", "failed"],
   // A worktree exists only after checkout succeeded; `bound` is a registered

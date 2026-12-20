@@ -1,11 +1,9 @@
-// External binaries a capability shells out to, declared per capability and
-// checked by the enable preflight: the obvious implementation (discover the
-// gap at verb time) turns a missing dependency into a bare mid-verb ENOENT.
+// External binaries a capability shells out to; the enable preflight
+// refuses the host with the fix named.
 
 import { execFileSync } from "node:child_process";
 
-// Only "x.y.z" counts: a two-component or garbage line is as good as absent,
-// because nothing downstream can compare against it.
+// Only x.y.z parses; shorter or garbage is as good as absent.
 export function parseBinaryVersion(text) {
   const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(text ?? ""));
   return m ? `${m[1]}.${m[2]}.${m[3]}` : null;
@@ -20,9 +18,8 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-// The spawn layer resolves ".exe" on Windows, so a missing binary, an
-// unresolvable one and a "--version" failure all read the same: the host
-// does not have a usable dependency.
+// Missing, unresolvable, --version failure: all read the same — no usable
+// dependency.
 function probeBinary(bin) {
   try {
     return execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
