@@ -108,13 +108,23 @@ export async function syncClone({ gitDir, url, env, timeoutMs }) {
     mkdirSync(path.dirname(gitDir), { recursive: true });
     await exec("git", ["clone", "--bare", url, gitDir], { timeout: timeoutMs, env });
   }
-  // Heads are task branches and must survive every fetch: pruning
-  // refs/heads/* would delete other tasks' branches.
-  await exec("git", ["--git-dir", gitDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], { timeout: timeoutMs, env });
-  // Windows: pin autocrlf (byte-stable trees) and longpaths (MAX_PATH);
-  // fetches re-assert.
-  await exec("git", ["--git-dir", gitDir, "config", "core.autocrlf", "false"], { timeout: timeoutMs, env });
-  await exec("git", ["--git-dir", gitDir, "config", "core.longpaths", "true"], { timeout: timeoutMs, env });
+  // Pin only when the value drifted: every checkout asserts these keys and
+  // concurrent `git config` writes contend on config.lock, so a redundant
+  // write is a failure a no-op avoids. The retry absorbs the read-then-write
+  // race between two processes.
+  for (const [key, value] of [
+    // Heads are task branches and must survive every fetch: pruning
+    // refs/heads/* would delete other tasks' branches.
+    ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+    // Windows pins: autocrlf would rewrite LF blobs (byte-stable trees),
+    // longpaths keeps MAX_PATH from refusing opens.
+    ["core.autocrlf", "false"],
+    ["core.longpaths", "true"],
+  ]) {
+    const current = await exec("git", ["--git-dir", gitDir, "config", "--get", key], { timeout: timeoutMs, env }).catch(() => null);
+    if (current?.stdout?.trim() === value) continue;
+    await retry(() => exec("git", ["--git-dir", gitDir, "config", key, value], { timeout: timeoutMs, env }));
+  }
   await exec("git", ["--git-dir", gitDir, "fetch", "--prune", "origin"], { timeout: timeoutMs, env });
 }
 
