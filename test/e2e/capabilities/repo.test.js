@@ -126,15 +126,16 @@ function seedOrigin(t, { branch = "main", commits = 1, label = "origin" } = {}) 
 // `git worktree list --porcelain` includes the bare clone itself, and macOS
 // resolves the temp path through /private, so linked paths go through
 // realpath. The bare entry is skipped structurally (the main worktree is
-// always the first block), not by path comparison: on Windows CI git records
-// the long form of the runner's temp dir while node keeps its 8.3 short form
-// (RUNNER~1), so the two strings can never be equal.
+// always the first block), not by path comparison. Every path goes through
+// realpathSync.native, not the default: on Windows the default keeps the
+// 8.3 form of the input (RUNNER~1) while git records the long form
+// (runneradmin), so the same directory would never compare equal.
 function worktreePaths(gitDir) {
   return git(["--git-dir", gitDir, "worktree", "list", "--porcelain"])
     .split("\n\n").slice(1)
     .map((block) => block.split("\n")[0])
     .filter((line) => line.startsWith("worktree "))
-    .map((line) => realpathSync(line.slice("worktree ".length)));
+    .map((line) => realpathSync.native(line.slice("worktree ".length)));
 }
 
 function cloneDirFor(dbPath, key) {
@@ -387,7 +388,7 @@ test("a worktree deleted out of band is rebuilt from the clone", (t) => {
   assert.equal(out.failed, 0);
   assert.equal(readFileSync(path.join(tree, "file-0.txt"), "utf8"), "content 0\n");
   const afterRebuild = worktreePaths(clone);
-  assert.deepEqual(afterRebuild, [realpathSync(tree)], `no stale registration: ${JSON.stringify(afterRebuild)}`);
+  assert.deepEqual(afterRebuild, [realpathSync.native(tree)], `no stale registration: ${JSON.stringify(afterRebuild)}`);
 });
 
 test("a shared clone deleted out of band is re-cloned before the tree is rebuilt", (t) => {
