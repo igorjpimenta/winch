@@ -18,6 +18,7 @@ export async function runCapability({ rest, openStore }) {
       satisfiedBy: meta.satisfiedBy ?? null,
       config: r.config,
       updated_at: r.updated_at,
+      host: r.host ?? [],
     };
   };
   if (sub === "list") {

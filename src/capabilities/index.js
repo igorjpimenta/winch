@@ -13,6 +13,7 @@ function cloneMeta(meta = {}) {
     ...meta,
     kinds: meta.kinds ? [...meta.kinds] : meta.kinds,
     requires: meta.requires ? [...meta.requires] : meta.requires,
+    host: meta.host ? meta.host.map((h) => ({ ...h })) : meta.host,
     liveStates: meta.liveStates ? [...meta.liveStates] : meta.liveStates,
     satisfiedStates: meta.satisfiedStates ? [...meta.satisfiedStates] : meta.satisfiedStates,
     verbs: { ...(meta.verbs ?? {}) },

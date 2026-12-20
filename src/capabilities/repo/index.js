@@ -18,6 +18,13 @@ export const meta = {
   // the directory that contains it.
   itemKey: { column: "workspace_id", via: "workspaces" },
   requires: ["workspace"],
+  // The verbs shell out to git (clone, worktree list --porcelain, config), so
+  // enabling refuses on a host without a new-enough git instead of failing
+  // mid-verb with a bare ENOENT. worktree list --porcelain is the floor's
+  // anchor (it landed in git 2.7); 2.20 keeps headroom for modern credential
+  // and config handling. Checked only at enable: a mid-session uninstall is
+  // rare enough that git's own ENOENT is an acceptable error there.
+  host: [{ bin: "git", since: "2.20.0" }],
   liveStates: ["bound", "ready", "failed"],
   // A worktree exists only after checkout succeeded; `bound` is a registered
   // remote and branch with no directory yet, and `failed` is the attempt that

@@ -3,7 +3,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeStore, seedHierarchy } from "./_helpers.js";
+import { makeStore, seedHierarchy, tempDb } from "./_helpers.js";
+import { createStore } from "../../../../src/store/index.js";
 
 test("a known capability with no row reads as on; an unknown name is never on", (t) => {
   const store = makeStore(t);
@@ -126,4 +127,44 @@ test("provision repairs a layer the item is missing, only while the capability i
 
   assert.throws(() => store.capability.provision("workspace", "ITM-nope"), /item not found/);
   assert.throws(() => store.capability.provision("workpsace", task.id), /unknown capability/);
+});
+
+test("enabling repo refuses a host without git and writes nothing", (t) => {
+  const store = createStore({ dbPath: tempDb().dbPath, hostProbe: () => null });
+  const before = store.capability.get("repo");
+
+  assert.throws(() => store.capability.set("repo", { enabled: true }), /repo needs git on PATH/);
+  const after = store.capability.get("repo");
+  assert.equal(after.enabled, before.enabled, "a refused enable leaves the seeded row untouched");
+  assert.equal(after.updated_at, before.updated_at);
+  store.close();
+});
+
+test("enabling repo refuses a git below the declared floor", (t) => {
+  const store = createStore({ dbPath: tempDb().dbPath, hostProbe: () => "git version 2.15.1" });
+
+  assert.throws(() => store.capability.set("repo", { enabled: true }), /repo needs git >= 2\.20\.0 on PATH \(found 2\.15\.1\)/);
+  store.close();
+});
+
+test("list reports each declared host dependency and its state", (t) => {
+  const store = createStore({ dbPath: tempDb().dbPath, hostProbe: () => "git version 2.51.0.windows.1" });
+
+  const repoRow = store.capability.list().find((r) => r.name === "repo");
+  assert.deepEqual(repoRow.host, [{ bin: "git", since: "2.20.0", ok: true }]);
+  assert.deepEqual(store.capability.list().find((r) => r.name === "workspace").host, [],
+    "capabilities without a host spec show an empty list");
+  store.close();
+});
+
+test("list surfaces a capability whose binary vanished after enabling", (t) => {
+  const store = createStore({ dbPath: tempDb().dbPath, hostProbe: () => "git version 2.51.0" });
+  store.capability.set("repo", { enabled: true });
+
+  const vanished = createStore({ dbPath: store.dbPath, hostProbe: () => null });
+  const repoRow = vanished.capability.list().find((r) => r.name === "repo");
+  assert.equal(repoRow.enabled, true, "the toggle is still on");
+  assert.deepEqual(repoRow.host, [{ bin: "git", since: "2.20.0", ok: false, reason: "missing", have: null }]);
+  store.close();
+  vanished.close();
 });

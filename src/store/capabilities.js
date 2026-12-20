@@ -2,6 +2,7 @@
 // known capability's missing row reading as on.
 
 import { jsonIn, jsonOut } from "./core.js";
+import { hostProblems, describeHost } from "../capabilities/host.js";
 import {
   requiresMet, isSatisfied, declaredCapabilities, unmetCapabilities,
 } from "../capabilities/index.js";
@@ -13,7 +14,7 @@ function plainObject(value, label) {
   return value;
 }
 
-export function createCapabilityApi({ core, capabilities = {}, getStore = () => null }) {
+export function createCapabilityApi({ core, capabilities = {}, getStore = () => null, hostProbe = undefined }) {
   const { db, now } = core;
 
   function decorate(r) {
@@ -57,10 +58,16 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
       config: patch.config !== undefined ? patch.config : (existing?.config ?? {}),
     };
     // Dependencies are checked here, not at the call site: a half-on pair is a
-    // row pointing at a directory nothing owns.
+    // row pointing at a directory nothing owns. Host binaries get the same
+    // treatment: an enable without git on PATH would only fail later, mid-verb.
     if (next.enabled) {
       for (const dep of capability.meta?.requires ?? []) {
         if (!enabled(dep)) throw new Error(`${name} requires ${dep}: enable it first`);
+      }
+      const host = capability.meta?.host;
+      if (host?.length) {
+        const problems = hostProblems(host, hostProbe !== undefined ? { probe: hostProbe } : {});
+        if (problems.length) throw new Error(describeHost(name, problems));
       }
     } else {
       for (const [other, module] of Object.entries(capabilities)) {
@@ -96,9 +103,22 @@ export function createCapabilityApi({ core, capabilities = {}, getStore = () => 
 
   // The stored row plus the effective state: a dependent whose dependency is
   // off shows off, because that is what every read and every wake will see.
+  // Host state rides along: a capability enabled before its binary vanished
+  // (or with no row at all, which reads as on) shows what enable would refuse.
+  function hostState(name) {
+    const spec = capabilities[name]?.meta?.host;
+    if (!spec?.length) return [];
+    const probeArg = hostProbe !== undefined ? { probe: hostProbe } : {};
+    return spec.map(({ bin, since }) => {
+      const [problem] = hostProblems([{ bin, since }], probeArg);
+      if (!problem) return { bin, since: since ?? null, ok: true };
+      return { bin, since: since ?? null, ok: false, reason: problem.reason, have: problem.have };
+    });
+  }
+
   function list() {
     return db.prepare("SELECT * FROM capabilities ORDER BY name ASC").all()
-      .map((row) => ({ ...decorate(row), enabled: enabled(row.name) }));
+      .map((row) => ({ ...decorate(row), enabled: enabled(row.name), host: hostState(row.name) }));
   }
 
   // Null when the capability or the item is unknown; callers answer not_found.
