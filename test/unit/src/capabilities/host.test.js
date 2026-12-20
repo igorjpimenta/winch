@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseBinaryVersion, compareVersions, hostProblems, describeHost } from "../../../../src/capabilities/host.js";
+import { parseBinaryVersion, compareVersions, hostProblems, describeHost, validateHostSpec } from "../../../../src/capabilities/host.js";
 
 test("parseBinaryVersion takes the first x.y.z and rejects anything else", () => {
   assert.equal(parseBinaryVersion("git version 2.39.5 (Apple Git-143)"), "2.39.5");
@@ -50,4 +50,15 @@ test("describeHost names the fix, not the internals", () => {
     describeHost("repo", [{ bin: "git", since: "2.20.0", have: "2.15.1", reason: "old" }]),
     "repo needs git >= 2.20.0 on PATH (found 2.15.1)",
   );
+});
+
+test("validateHostSpec accepts absence and well-formed entries", () => {
+  assert.doesNotThrow(() => validateHostSpec(undefined, "workspace"));
+  assert.doesNotThrow(() => validateHostSpec([{ bin: "git", since: "2.20.0" }, { bin: "docker" }], "repo"));
+});
+
+test("validateHostSpec refuses a malformed declaration by name", () => {
+  for (const bad of [42, [{ since: "2.20.0" }], [{ bin: "" }], [{ bin: 7 }], [{ bin: "git", since: "2.20" }]]) {
+    assert.throws(() => validateHostSpec(bad, "repo"), /capability "repo"/);
+  }
 });

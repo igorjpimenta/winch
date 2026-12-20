@@ -1,6 +1,8 @@
 import * as workspace from "./workspace/index.js";
 import * as repo from "./repo/index.js";
 
+import { validateHostSpec } from "./host.js";
+
 export const CAPABILITIES = { workspace, repo };
 
 // `liveStates` is the rows a capability still wants announced; the default is
@@ -55,6 +57,7 @@ export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRe
     }
     for (const read of extension.reads ?? []) target.reads.push(read);
   }
+  for (const [name, layer] of Object.entries(runtime)) validateHostSpec(layer.meta.host, name);
   return runtime;
 }
 

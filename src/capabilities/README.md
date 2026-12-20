@@ -56,11 +56,13 @@ layer stops reading as one), `README.md` for its mechanics — and declares:
 
 - `meta` — its name, the item kinds it applies to, the layer table if it has
   one and how that row is reached from an item (`itemKey`), its `liveStates`
-  (the layer rows still worth announcing), its `requires`, plus `summary` and
-  `satisfiedBy` — the one-line promise a planner reads and the tool+verb that
-  keeps it — `verbs` (the capability's declared verb table: `class`, `network`,
-  `summary`, and the JSON Schema for `args`), and `satisfiedStates` when a row
-  can be announced without being usable;
+  (the layer rows still worth announcing), its `requires`, its optional
+  `host` — the external binaries it shells out to, declared as `{ bin, since? }`
+  entries and probed by the enable preflight —, plus `summary` and
+  `satisfiedBy` — the one-line promise a planner reads and the
+  tool+verb that keeps it — `verbs` (the capability's declared verb table:
+  `class`, `network`, `summary`, and the JSON Schema for `args`), and
+  `satisfiedStates` when a row can be announced without being usable;
 - `actions` — one handler per declared verb; the capability owns what its
   verbs mean, while the tool layer owns class/toggle/ownership gates, argument
   validation and the result envelope;

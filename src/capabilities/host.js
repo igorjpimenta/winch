@@ -9,6 +9,21 @@ export function parseBinaryVersion(text) {
   return m ? `${m[1]}.${m[2]}.${m[3]}` : null;
 }
 
+// A malformed entry would only surface as a confusing probe error at enable
+// time; the registry refuses it at build.
+export function validateHostSpec(host, name) {
+  if (host === undefined) return;
+  if (!Array.isArray(host)) throw new Error(`winch: capability ${JSON.stringify(name)} declares host dependencies as ${typeof host}, not a list`);
+  for (const entry of host) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry) || typeof entry.bin !== "string" || !entry.bin) {
+      throw new Error(`winch: capability ${JSON.stringify(name)} declares a malformed host dependency ${JSON.stringify(entry)} — expected { bin, since? }`);
+    }
+    if (entry.since !== undefined && !/^\d+\.\d+\.\d+$/.test(entry.since)) {
+      throw new Error(`winch: capability ${JSON.stringify(name)} declares ${entry.bin} floor ${JSON.stringify(entry.since)} — since is x.y.z or absent`);
+    }
+  }
+}
+
 export function compareVersions(a, b) {
   const pa = String(a).split(".").map(Number);
   const pb = String(b).split(".").map(Number);
