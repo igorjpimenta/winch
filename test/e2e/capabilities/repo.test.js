@@ -34,8 +34,17 @@ function git(args, { cwd } = {}) {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: GIT_ENV, stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
+// A scratch HOME keeps the loader away from the operator's real manifest:
+// os.homedir() follows $HOME on POSIX, and a real ~/.winch/plugins.json would
+// pin an installed plugin whose version need not match the core under test.
+function testHomeEnv(dbPath) {
+  const home = path.join(path.dirname(dbPath), "home");
+  mkdirSync(home, { recursive: true });
+  return { ...GIT_ENV, HOME: home, WINCH_DB: dbPath };
+}
+
 function run(dbPath, args) {
-  const r = spawnSync(NODE, [BIN, ...args], { encoding: "utf8", env: { ...GIT_ENV, WINCH_DB: dbPath } });
+  const r = spawnSync(NODE, [BIN, ...args], { encoding: "utf8", env: testHomeEnv(dbPath) });
   return { code: r.status ?? 1, stdout: (r.stdout ?? "").trim(), stderr: (r.stderr ?? "").trim() };
 }
 
@@ -66,7 +75,7 @@ function refused(dbPath, args, code = 1) {
 
 function cliAsync(dbPath, args) {
   return new Promise((resolve) => {
-    const child = spawn(NODE, [BIN, ...args], { env: { ...GIT_ENV, WINCH_DB: dbPath } });
+    const child = spawn(NODE, [BIN, ...args], { env: testHomeEnv(dbPath) });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => { stdout += d; });
@@ -114,14 +123,15 @@ function seedOrigin(t, { branch = "main", commits = 1, label = "origin" } = {}) 
   return { dir, work, bare };
 }
 
-// `git worktree list` includes the bare clone itself, and macOS resolves the
-// temp path through /private, so both sides go through realpath.
+// Skip the bare clone structurally (porcelain lists the main worktree
+// first) — path comparison cannot match git's long form (runneradmin) to
+// node's 8.3 form (RUNNER~1). realpathSync.native canonicalizes both.
 function worktreePaths(gitDir) {
-  const bare = realpathSync(gitDir);
   return git(["--git-dir", gitDir, "worktree", "list", "--porcelain"])
-    .split("\n").filter((line) => line.startsWith("worktree "))
-    .map((line) => realpathSync(line.slice("worktree ".length)))
-    .filter((dir) => dir !== bare);
+    .split("\n\n").slice(1)
+    .map((block) => block.split("\n")[0])
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => realpathSync.native(line.slice("worktree ".length)));
 }
 
 function cloneDirFor(dbPath, key) {
@@ -173,7 +183,8 @@ test("two tasks on one remote share one clone and get separate worktrees", (t) =
   const [remote] = ok(dbPath, ["capability", "repo", "remote", "list"]);
   assert.equal(remote.checkouts, 2);
   assert.equal(existsSync(cloneDirFor(dbPath, remote.id)), true);
-  assert.equal(worktreePaths(cloneDirFor(dbPath, remote.id)).length, 2);
+  const registered = worktreePaths(cloneDirFor(dbPath, remote.id));
+  assert.equal(registered.length, 2, `worktrees: ${JSON.stringify(registered)}`);
 });
 
 test("a story binds and checks out every task under it", (t) => {
@@ -251,14 +262,14 @@ test("an unreachable remote is a state with a sentence, not a hang", (t) => {
   ok(dbPath, ["capability", "repo", "bind", "--item", task.id, "--remote", missing]);
   const out = partial(dbPath, ["capability", "repo", "checkout", "--item", task.id]);
   assert.equal(out.results[0].ok, false);
-  assert.match(out.results[0].error, /does not exist|not a git repository|not found/i);
+  assert.match(out.results[0].error, /does not exist|not a git repository|does not appear to be|not found/i);
 
   const row = show(dbPath, task.id);
   assert.equal(row.state, "failed");
   assert.equal(row.exists, false);
   const [remote] = ok(dbPath, ["capability", "repo", "remote", "list"]);
   assert.equal(remote.state, "failed");
-  assert.match(row.error, /does not exist|not a git repository|not found/i, "the read carries the sentence");
+  assert.match(row.error, /does not exist|not a git repository|does not appear to be|not found/i, "the read carries the sentence");
 });
 
 test("a directory that is not a repository is a sentence, and git never waits for a prompt", (t) => {
@@ -270,7 +281,7 @@ test("a directory that is not a repository is a sentence, and git never waits fo
   ok(dbPath, ["capability", "repo", "bind", "--item", task.id, "--remote", notRepo]);
   const out = partial(dbPath, ["capability", "repo", "checkout", "--item", task.id]);
   assert.equal(out.results[0].ok, false);
-  assert.match(out.results[0].error, /not a git repository|does not exist/i);
+  assert.match(out.results[0].error, /not a git repository|does not exist|does not appear to be/i);
   assert.equal(show(dbPath, task.id).state, "failed");
   // The one thing between an agent and a blocked turn is that every git call
   // starts with prompts disabled.
@@ -372,7 +383,8 @@ test("a worktree deleted out of band is rebuilt from the clone", (t) => {
   const out = ok(dbPath, ["capability", "repo", "checkout", "--item", task.id]);
   assert.equal(out.failed, 0);
   assert.equal(readFileSync(path.join(tree, "file-0.txt"), "utf8"), "content 0\n");
-  assert.deepEqual(worktreePaths(clone), [realpathSync(tree)], "no stale registration");
+  const afterRebuild = worktreePaths(clone);
+  assert.deepEqual(afterRebuild, [realpathSync.native(tree)], `no stale registration: ${JSON.stringify(afterRebuild)}`);
 });
 
 test("a shared clone deleted out of band is re-cloned before the tree is rebuilt", (t) => {
@@ -594,7 +606,8 @@ test("two checkouts against one warm clone both succeed", async (t) => {
   assert.deepEqual(rows.map((row) => row.state).sort(), ["ready", "ready"]);
   const [remote] = ok(dbPath, ["capability", "repo", "remote", "list"]);
   assert.equal(remote.checkouts, 2);
-  assert.equal(worktreePaths(cloneDirFor(dbPath, remote.id)).length, 2);
+  const registered = worktreePaths(cloneDirFor(dbPath, remote.id));
+  assert.equal(registered.length, 2, `worktrees: ${JSON.stringify(registered)}`);
 });
 
 test("the read surface reports disk truth and never echoes a credential", (t) => {

@@ -504,7 +504,8 @@ test("deliverOne refuses a delivery whose admission is no longer the attempt own
 });
 
 test("wake window full defers the second delivery until the first settles", async (t) => {
-  const { store } = setup(t);
+  // Own store: the shared fixture's short offer TTL races a slow runner.
+  const { store } = setup(t, { dispatchOfferMs: 120000 });
   const receiver = await wakeReceiver(t);
   register(store, "a", "test", receiver.url);
   const first = offerFor(store);

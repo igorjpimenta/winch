@@ -47,21 +47,38 @@ jobs:
             exit 1
           fi
 
-  migrations:
-    runs-on: ubuntu-latest
+  # Every leg runs the full suite AND its real custody backend (Keychain,
+  # Secret Service, DPAPI) via scripts/custody-selftest.mjs — dependency-free,
+  # so no npm install beyond the suite's.
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # windows-latest ships VS 2026, undetectable by Node 22's bundled
+      # node-gyp; nothing needs compiling (better-sqlite3 ships prebuilds,
+      # esbuild ships its binary).
+      - name: Install without native rebuilds
+        if: runner.os == 'Windows'
+        run: npm ci --ignore-scripts
+      - name: Install
+        if: runner.os != 'Windows'
+        run: npm ci
       # drizzle-kit walks the snapshot lineage in .migrations/meta. A snapshot
       # whose id is duplicated or whose prevId does not link to the previous
       # snapshot makes `generate` error, and a schema/snapshot mismatch makes it
       # emit SQL. Either way the working tree changes, so a clean `.migrations`
       # after generate is the invariant: schema and migrations agree.
       - name: Schema and migrations agree
+        if: runner.os == 'Linux'
         run: |
           npx drizzle-kit generate
           if [ -n "$(git status --porcelain -- .migrations)" ]; then
@@ -70,14 +87,43 @@ jobs:
             git --no-pager diff -- .migrations
             exit 1
           fi
+      - name: Full suite
+        if: runner.os != 'Windows'
+        run: npm test
+      # --test-timeout: a hang fails and names itself.
+      - name: Full suite (windows)
+        if: runner.os == 'Windows'
+        run: npm test -- --test-timeout=600000
+      # No keyring daemon on runners: unlock gnome-keyring inside a private
+      # D-Bus session first.
+      - name: Secret Service journey (linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gnome-keyring dbus-x11 libsecret-tools
+          dbus-run-session -- bash -c '
+            eval "$(echo -n "ci-ci-ci-ci-ci" | gnome-keyring-daemon --unlock --components=secrets)" >/dev/null 2>&1
+            node scripts/custody-selftest.mjs
+          '
+      - name: Keychain journey (macos)
+        if: runner.os == 'macOS'
+        run: node scripts/custody-selftest.mjs
+      - name: DPAPI journey (windows)
+        if: runner.os == 'Windows'
+        run: node scripts/custody-selftest.mjs
+        shell: bash
 
-  test:
+  # One green check for branch protection; always() reports the verdict
+  # even when a leg fails.
+  verify:
+    name: verify (all platforms)
+    needs: test
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm test
+      - name: Every platform leg passed
+        run: |
+          case "${{ needs.test.result }}" in
+            success) echo "ubuntu, macos and windows legs all passed";;
+            *) echo "::error::platform leg result: ${{ needs.test.result }}"; exit 1;;
+          esac

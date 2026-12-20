@@ -7,12 +7,14 @@ import { VERSION as PLUGIN_VERSION } from "../../../../../../plugins/server/gith
 
 export { PLUGIN_VERSION };
 export const TOKEN_KEY = "1111111111111111111111111111111111111111111111111111111111111111";
+export const CUSTODY_OFF = { WINCH_GITHUB_CUSTODY: "off" };
 export const PLUGIN_DIR = path.resolve(import.meta.dirname, "../../../../../../plugins/server/github/winch");
 export const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../../..");
 
 export function withEnv(t, patch = {}) {
+  const merged = { WINCH_GITHUB_CUSTODY: "off", ...patch };
   const previous = new Map();
-  for (const [key, value] of Object.entries(patch)) {
+  for (const [key, value] of Object.entries(merged)) {
     previous.set(key, process.env[key]);
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -32,7 +34,9 @@ export function tempDir(t, prefix = "winch-gh-") {
 }
 
 export async function makePluginStore(t) {
-  const root = tempDir(t, "winch-gh-store-");
+  // One hook here: after() runs in registration order, and on Windows an
+  // open store.sqlite EBUSYs the unlink — so close, then rm.
+  const root = mkdtempSync(path.join(tmpdir(), "winch-gh-store-"));
   const home = path.join(root, "home");
   const modules = path.join(home, ".winch", "node_modules", "@igorjpimenta");
   mkdirSync(modules, { recursive: true });
@@ -45,8 +49,10 @@ export async function makePluginStore(t) {
   const plan = await loadPlugins({ home });
   const dbPath = path.join(root, "store.sqlite");
   const store = createStore({ dbPath, plugins: plan });
+  // Windows refuses to unlink an open file (EBUSY): close, then rm.
   t.after(() => {
     try { store.close(); } catch {}
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   return { root, home, plan, store, dbPath };
 }

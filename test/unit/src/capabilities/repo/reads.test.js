@@ -140,10 +140,13 @@ test("list reports fields, disk truth, broken trees and adoptability", (t) => {
   const second = store.task.create({ storyId: story.id, title: "second", status: "ready", assigned: "agent-b", assigneeHarness: "system" });
   const broken = store.task.create({ storyId: story.id, title: "broken", status: "ready", assigned: "agent-c", assigneeHarness: "system" });
   const credential = store.task.create({ storyId: story.id, title: "credential", status: "ready", assigned: "agent-d", assigneeHarness: "system" });
+  // The repo key is the canonical remote — a resolved path — so the
+  // adoptable callback and row expectations key on the resolved form.
   const origin = "/tmp/winch-reads-origin";
+  const originKey = path.resolve(origin);
   const brokenRemote = "/tmp/winch-reads-broken";
   const reads = makeReads(store, (id) =>
-    id === origin ? { adoptable: true, to: "github.com/Acme/Site" } : { adoptable: false, reason: "no-origin" });
+    id === originKey ? { adoptable: true, to: "github.com/Acme/Site" } : { adoptable: false, reason: "no-origin" });
 
   const firstRow = store.repo.bind({ itemId: task.id, remote: origin, base: "main", at: 1000 });
   store.repo.bind({ itemId: second.id, remote: origin, base: "develop", at: 1100 });
@@ -159,7 +162,7 @@ test("list reports fields, disk truth, broken trees and adoptability", (t) => {
   assert.deepEqual(byId.get(task.id), {
     item_id: task.id,
     remote: origin,
-    key: origin,
+    key: originKey,
     branch: `winch/${task.id}`,
     base: "main",
     path: firstRow.path,

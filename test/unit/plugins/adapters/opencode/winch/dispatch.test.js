@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { startDispatch, sessionCwd, sessionContext, workspaceCwd } from "../../../../../../plugins/adapters/opencode/winch/dispatch.js";
@@ -180,7 +180,9 @@ test("a delivered wake starts the child in the workspace the layer names", { tim
     }
     return new Promise((r) => core.close(r));
   });
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // The detached child holds its cwd until it exits; the assert fires as
+  // soon as cwd.txt lands, so give the rm a grace window.
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
   const runner = createWakeRunner({ logger: null, stateDir: path.join(dir, "state"), dispatchUrl: baseUrl, bearer: "secret" });
   const dispatch = startDispatch({
@@ -206,6 +208,9 @@ test("a delivered wake starts the child in the workspace the layer names", { tim
 
   for (let i = 0; i < 100 && !existsSync(out); i++) await sleep(20);
   assert.equal(realpathSync(readFileSync(out, "utf8")), realpathSync(ws));
+  // The child holds its cwd; spawnWake unlinks the wake record on exit.
+  const stateDir = path.join(dir, "state");
+  for (let i = 0; i < 250 && readdirSync(stateDir).some((f) => f.startsWith("wake-")); i++) await sleep(20);
 });
 
 test("a workspace the layer reports missing is not used as the session cwd", async () => {

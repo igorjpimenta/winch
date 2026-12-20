@@ -24,6 +24,14 @@ function pidAlive(pid) {
 
 function processCommand(pid) {
   try {
+    if (process.platform === "win32") {
+      // No ps(1) on Windows; PowerShell answers with the full command line.
+      return execFileSync(
+        "powershell.exe",
+        ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}').CommandLine`],
+        { encoding: "utf8" },
+      ).trim();
+    }
     return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim();
   } catch {
     return "";
@@ -43,7 +51,15 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
   const spawnWake = ({ agent, message, cwd = null }) =>
     new Promise((resolve, reject) => {
       const bin = process.env.OPENCODE_BIN || "opencode";
-      const child = spawn(bin, ["run", "--agent", agent, message], {
+      // CreateProcess rejects shebang scripts; node strips them, so the
+      // script runs as argv on both platforms.
+      const isWindows = process.platform === "win32";
+      const isJsBin = /\.(?:mjs|cjs|js)$/i.test(bin);
+      const launchFile = isWindows && isJsBin ? process.execPath : bin;
+      const args = launchFile === bin
+        ? ["run", "--agent", agent, message]
+        : [bin, "run", "--agent", agent, message];
+      const child = spawn(launchFile, args, {
         detached: true,
         stdio: ["ignore", "ignore", "pipe"],
         ...(cwd ? { cwd } : {}),

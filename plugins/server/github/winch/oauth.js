@@ -1,6 +1,5 @@
-// oauth.js — GitHub OAuth device-flow login and refresh-token rotation: no
-// client secret or callback listener. Tokens are stored encrypted and never
-// printed.
+// GitHub OAuth device flow and refresh-token rotation: no client secret, no
+// callback listener. Tokens are stored encrypted, never printed.
 
 import crypto from "node:crypto";
 import { VERSION } from "./version.js";
@@ -16,6 +15,7 @@ import {
   writeRefreshedTokenRow,
   writeTokenRow,
 } from "./tokens.js";
+import { ensureTokenKey } from "./custody.js";
 
 export const TOKEN_URL = "https://github.com/login/oauth/access_token";
 export const DEVICE_CODE_URL = "https://github.com/login/device/code";
@@ -314,6 +314,7 @@ async function refreshCredentials({
   waitStepMs = 200,
   force = false,
 } = {}) {
+  await ensureTokenKey({ env });
   const immediate = evaluateCredentials({ store, env, host });
   if (immediate.disabled || !immediate.connected) return immediate;
   const initialToken = immediate.token;

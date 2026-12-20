@@ -46,6 +46,9 @@ export function checkCalver({ packages, base = {}, touched = [], today }) {
   }
   const coreVersion = root.version;
 
+  // In-repo dependencies pin the current version exactly.
+  const byName = new Map(packages.filter((p) => p.name).map((p) => [p.name, p.version]));
+
   for (const pkg of packages) {
     const where = `package.json ${pkg.file}`;
     if (!MANIFEST_VERSION_RE.test(pkg.version)) {
@@ -81,9 +84,11 @@ export function checkCalver({ packages, base = {}, touched = [], today }) {
       }
     }
 
-    if (pkg.coreDep && pkg.coreDep !== coreVersion) {
+    for (const dep of pkg.localDeps ?? []) {
+      const current = byName.get(dep.name);
+      if (!current || dep.specified === current) continue;
       failures.push(
-        `${where} drift: @igorjpimenta/winch pinned to ${pkg.coreDep}, core is ${coreVersion} — align the pin`
+        `${where} drift: ${dep.name} pinned to ${dep.specified}, ${dep.name} is ${current} — align the pin`
       );
     }
   }
@@ -109,12 +114,20 @@ const baseRef = baseArgIndex !== -1 ? process.argv[baseArgIndex + 1] : null;
 
 const files = discoverPackages();
 const touched = baseRef ? gitDiffChanged(baseRef).filter((f) => files.includes(f)) : [];
+const DEP_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
 const packages = files.map((file) => {
   const manifest = JSON.parse(readFileSync(path.resolve(file), "utf8"));
+  const localDeps = [];
+  for (const section of DEP_SECTIONS) {
+    for (const [name, specified] of Object.entries(manifest[section] ?? {})) {
+      localDeps.push({ name, specified });
+    }
+  }
   return {
     file,
+    name: manifest.name ?? null,
     version: manifest.version,
-    coreDep: manifest.dependencies?.["@igorjpimenta/winch"] ?? null,
+    localDeps,
   };
 });
 const base = {};

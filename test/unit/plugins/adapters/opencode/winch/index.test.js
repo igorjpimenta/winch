@@ -1,5 +1,3 @@
-// index.test.js — the opencode adapter stamps a whole identity pair on winch
-// calls, from the session's agent, and never trusts a model-supplied pair.
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -255,6 +253,13 @@ function fakeBin(dir, body) {
   return file;
 }
 
+// Windows cannot exec a shebang script directly; every test that spawns a
+// fake bin itself launches node with the script, mirroring spawnWake.
+function spawnFakeBin(dir, body, args, options = {}) {
+  const file = fakeBin(dir, body);
+  return spawn(process.execPath, [file, ...args], options);
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function deadPid() {
@@ -337,9 +342,8 @@ test("a wake runs the child in the workspace it was given", { timeout: 30_000 },
 test("reaps only wake children whose spawning owner is gone", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "winch-wake-"));
   const stateDir = path.join(dir, "state");
-  const bin = fakeBin(dir, `setInterval(() => {}, 1000);\n`);
-  const alive = spawn(bin, ["run", "--agent", "build", "ITM-alive"], { detached: true, stdio: "ignore" });
-  const orphan = spawn(bin, ["run", "--agent", "build", "ITM-orphan"], { detached: true, stdio: "ignore" });
+  const alive = spawnFakeBin(dir, `setInterval(() => {}, 1000);\n`, ["run", "--agent", "build", "ITM-alive"], { detached: true, stdio: "ignore" });
+  const orphan = spawnFakeBin(dir, `setInterval(() => {}, 1000);\n`, ["run", "--agent", "build", "ITM-orphan"], { detached: true, stdio: "ignore" });
   try {
     await sleep(120); // let both exec so their command line is readable
     const owner = await deadPid();

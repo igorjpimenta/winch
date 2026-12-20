@@ -41,6 +41,10 @@ function makeEnv(home, dbPath, overrides = {}) {
     WINCH_DB: dbPath,
     WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY,
     WINCH_GITHUB_POLL_MS: "0",
+    // Keyring children run with the passwd home, so a child with no env
+    // key would touch the operator's real keychain: opt out unless a
+    // test is deliberately exercising custody.
+    WINCH_GITHUB_CUSTODY: "off",
     TMPDIR: process.env.TMPDIR ?? tmpdir(),
   };
   for (const [key, value] of Object.entries(overrides)) {
@@ -171,7 +175,9 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
   let exitCode = null;
   child.once("exit", (code) => { exited = true; exitCode = code; });
   const base = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 5000;
+  // A cold start on a runner (node boot, better-sqlite3 load, plugin import)
+  // is legitimately slow; the deadline only guards a hang.
+  const deadline = Date.now() + 30_000;
   for (;;) {
     if (exited) throw new Error(`mcp server exited ${exitCode}\n${stderr}`);
     try {
@@ -182,7 +188,7 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
       child.kill("SIGKILL");
       throw new Error(`mcp server did not become healthy\n${stderr}`);
     }
-    await sleep(25);
+    await sleep(50);
   }
   const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
     requestInit: {
@@ -204,16 +210,30 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
       await Promise.race([new Promise((resolve) => child.once("exit", resolve)), sleep(2000)]);
     }
     if (child.exitCode === null) child.kill("SIGKILL");
+    // A mid-test crash only surfaces as fetch failed — keep the stderr.
+    if (child.exitCode !== null && child.exitCode !== 0 && stderr) {
+      try { writeFileSync(`${dbPath}.mcp-stderr.log`, stderr); } catch {}
+    }
   }
   t.after(stop);
   return { base, client, stop, stderr: () => stderr };
 }
 
 async function callTool(client, name, args, { agent = "build", session = "ses-e2e" } = {}) {
-  const res = await client.callTool({
-    name,
-    arguments: { ...args, winch_agent: agent, winch_session: session },
-  });
+  let res;
+  try {
+    res = await client.callTool({
+      name,
+      arguments: { ...args, winch_agent: agent, winch_session: session },
+    });
+  } catch (err) {
+    // undici hides the real reason in err.cause; the SDK rethrows it bare.
+    const chain = [];
+    for (let cause = err; cause && chain.length < 6; cause = cause.cause) {
+      chain.push(`${cause.name ?? "Error"}: ${cause.message ?? cause.code ?? String(cause)}`);
+    }
+    throw new Error(`${name} transport failed: ${chain.join(" <- ")}`, { cause: err });
+  }
   const text = (res.content ?? [])
     .filter((part) => part?.type === "text")
     .map((part) => part.text)

@@ -316,6 +316,12 @@ test("recover withholds queued admissions after reassignment", () => {
 });
 
 test("register and recover endpoints are available on the server", async () => {
+  // Own store: the shared fixture's short offer TTL races a slow runner.
+  store.close();
+  store = createStore({
+    dbPath: path.join(dir, "register-sqlite"),
+    config: { dispatchOfferMs: 120000, dispatchDeliveryBackoffMs: 10, dispatchDeliveryMaxBackoffMs: 20, dispatchDeliveryMaxAttempts: 3, dispatchDeliveryFailureThreshold: 4, webhookTimeoutMs: 1000 },
+  });
   receiver = await wakeReceiver();
   srv = await startDispatchServer({ store, port: 0, intervalMs: 20 });
   const base = `http://127.0.0.1:${srv.port}`;
@@ -328,7 +334,7 @@ test("register and recover endpoints are available on the server", async () => {
 
   const { row } = seedAssigned();
   observeEvent(row);
-  await new Promise((r) => setTimeout(r, 80));
+  for (let i = 0; i < 250 && receiver.rows.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
   assert.ok(receiver.rows.length >= 1);
   assert.equal(receiver.rows[0].body.itemId, row.item_id);
 
@@ -970,6 +976,13 @@ test("recover hands over at most the wake window and marks the rows running", as
 });
 
 test("a settle notification on the server frees the running window", async () => {
+  // Own store: the shared fixture's short offer TTL races a slow runner.
+  // Not soakStore(): it pins a dead webhook into the consumer set.
+  store.close();
+  store = createStore({
+    dbPath: path.join(dir, "settle-sqlite"),
+    config: { dispatchOfferMs: 120000, dispatchDeliveryBackoffMs: 10, dispatchDeliveryMaxBackoffMs: 20, dispatchDeliveryMaxAttempts: 3, dispatchDeliveryFailureThreshold: 4, webhookTimeoutMs: 1000 },
+  });
   receiver = await wakeReceiver();
   store.webhook.upsert({ topic: "dispatch", id: "exec-a", harness: "test", executorId: "exec-a", url: receiver.url, bearer: "tok" });
   srv = await startDispatchServer({ store, port: 0, intervalMs: 60000 });

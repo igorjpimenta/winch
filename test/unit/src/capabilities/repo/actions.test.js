@@ -155,21 +155,24 @@ test("checkout returns the checkout summary and honours force", async (t) => {
 
 test("prune forwards dryRun and defaults to deleting idle clones", (t) => {
   const store = makeStore(t);
+  // The repo key is the canonical remote — a resolved path — so lookups use
+  // the resolved form: on Windows `/tmp/x` resolves against the cwd drive.
+  const key = path.resolve("/tmp/winch-actions-prune");
   store.repo.remoteAdd({ remote: "/tmp/winch-actions-prune" });
 
   const dry = actions.prune({ store, args: { dryRun: true } });
   assert.equal(dry.dryRun, true);
   assert.equal(dry.pruned.length, 1);
-  assert.ok(store.repo.getRepo("/tmp/winch-actions-prune"));
+  assert.ok(store.repo.getRepo(key));
 
   const skipped = actions.prune({ store, args: { olderThanMs: 1_000_000_000_000 } });
   assert.deepEqual(skipped.pruned, []);
-  assert.ok(store.repo.getRepo("/tmp/winch-actions-prune"));
+  assert.ok(store.repo.getRepo(key));
 
   const done = actions.prune({ store, args: {} });
   assert.equal(done.dryRun, false);
-  assert.deepEqual(done.pruned.map((row) => row.id), ["/tmp/winch-actions-prune"]);
-  assert.equal(store.repo.getRepo("/tmp/winch-actions-prune"), null);
+  assert.deepEqual(done.pruned.map((row) => row.id), [key]);
+  assert.equal(store.repo.getRepo(key), null);
 });
 
 test("remote_add registers a remote and redacts credentials in its reply", (t) => {

@@ -14,9 +14,8 @@ export function cloneExists(gitDir) {
   return existsSync(path.join(gitDir, "HEAD"));
 }
 
-// A worktree that a session is using must never be recreated by a repeated
-// command: `absent` is the fresh case, `valid` is a tree worth leaving alone,
-// and `broken` is the half-created state a killed checkout leaves behind.
+// `absent` fresh, `valid` worth leaving alone, `broken` the half-created
+// state a killed checkout leaves.
 export function treeState(dir) {
   if (!existsSync(dir)) return "absent";
   try {
@@ -37,8 +36,8 @@ export function treeDirty(dir) {
   }
 }
 
-// Branches nobody else has: commits reachable from a `winch/*` head but from
-// no remote ref. A clone in this state is the only copy of that work.
+// Commits reachable from a winch/* head and from no remote ref: the only
+// copy of that work.
 export function unpushedBranches(gitDir) {
   let heads;
   try {
@@ -109,11 +108,13 @@ export async function syncClone({ gitDir, url, env, timeoutMs }) {
     mkdirSync(path.dirname(gitDir), { recursive: true });
     await exec("git", ["clone", "--bare", url, gitDir], { timeout: timeoutMs, env });
   }
-  // Heads are task branches and must survive every fetch: prune matches the
-  // refspec, so a `refs/heads/*:refs/heads/*` spec would delete the branch of
-  // every other task on this remote. Tracking refs are the only ones the
-  // network owns.
+  // Heads are task branches and must survive every fetch: pruning
+  // refs/heads/* would delete other tasks' branches.
   await exec("git", ["--git-dir", gitDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], { timeout: timeoutMs, env });
+  // Windows: pin autocrlf (byte-stable trees) and longpaths (MAX_PATH);
+  // fetches re-assert.
+  await exec("git", ["--git-dir", gitDir, "config", "core.autocrlf", "false"], { timeout: timeoutMs, env });
+  await exec("git", ["--git-dir", gitDir, "config", "core.longpaths", "true"], { timeout: timeoutMs, env });
   await exec("git", ["--git-dir", gitDir, "fetch", "--prune", "origin"], { timeout: timeoutMs, env });
 }
 
@@ -125,7 +126,6 @@ export async function addWorktree({ gitDir, target, branch, base, timeoutMs, env
   const args = branchExists(gitDir, branch, env, timeoutMs)
     ? ["--git-dir", gitDir, "worktree", "add", "--force", target, branch]
     : ["--git-dir", gitDir, "worktree", "add", "-b", branch, target, start];
-  // Two tasks on one remote can bind at once; git locks .git/worktrees and
-  // the loser fails cleanly rather than half-creating a tree.
+  // Concurrent binds: git locks .git/worktrees; the loser fails cleanly.
   await retry(() => exec("git", args, { timeout: timeoutMs, env }));
 }

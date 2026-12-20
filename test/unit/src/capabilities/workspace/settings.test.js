@@ -20,7 +20,8 @@ test("workspacePathFor folds separators and traversal into one safe basename", (
   assert.equal(workspacePathFor("/srv/root", "../escape"), path.join("/srv/root", ".._escape"));
   assert.equal(workspacePathFor("/srv/root", "a b\tc"), path.join("/srv/root", "a_b_c"));
   const folded = workspacePathFor("/srv/root", "../../etc/passwd");
-  assert.equal(path.dirname(folded), "/srv/root");
+  const samePath = (a, b) => a.split(path.sep).join("/") === b.split(path.sep).join("/");
+  assert.ok(samePath(path.dirname(folded), "/srv/root"), path.dirname(folded));
   assert.equal(path.basename(folded), ".._.._etc_passwd");
 });
 

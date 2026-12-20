@@ -5,6 +5,7 @@
 
 import fs from "node:fs";
 import os from "node:os";
+import { currentHome } from "../home.js";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -187,7 +188,7 @@ async function collectChecks({ home, manifestPath, coreVersion, env, dbPath, fsI
 }
 
 export async function runDoctor({
-  home = os.homedir(),
+  home = currentHome(),
   manifestPath = defaultManifestPath(home),
   coreVersion = VERSION,
   env = process.env,

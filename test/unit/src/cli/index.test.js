@@ -5,16 +5,26 @@ import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import http from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 const root = path.join(import.meta.dirname, "..", "..", "..", "..");
 const execFileAsync = promisify(execFile);
+
+// A scratch HOME keeps the plugin loader away from the operator's real
+// manifest: os.homedir() follows $HOME on POSIX, and a real
+// ~/.winch/plugins.json would pin an installed plugin whose version need
+// not match the core under test.
+const scratchHome = mkdtempSync(path.join(tmpdir(), "winch-cli-home-"));
+process.on("exit", () => rmSync(scratchHome, { recursive: true, force: true }));
 
 // The login session exports WINCH_* to the adapters (launchd user domain);
 // these tests assert CLI defaults, so children must not inherit them.
 function baseEnv() {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith("WINCH_")) delete env[key];
+  env.HOME = scratchHome;
   return env;
 }
 

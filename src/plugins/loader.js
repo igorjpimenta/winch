@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { VERSION } from "../version.js";
+import { currentHome } from "../home.js";
 import { CAPABILITIES } from "../capabilities/index.js";
 import {
   defaultManifestPath,
@@ -141,7 +142,7 @@ function makeRegistrationApi({
 }
 
 export async function loadPlugins({
-  home = os.homedir(),
+  home = currentHome(),
   manifestPath = defaultManifestPath(home),
   coreVersion = VERSION,
   fsImpl = fs,

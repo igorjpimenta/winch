@@ -41,7 +41,7 @@ test("repo create, push, pr_open, and merged sync work through MCP without gh", 
   mkdirSync(fakeBin, { recursive: true });
   const ghLog = path.join(dir, "gh.log");
   writeFileSync(path.join(fakeBin, "gh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${ghLog}"\nexit 1\n`, { mode: 0o755 });
-  const pathWithFakeGh = `${fakeBin}:${process.env.PATH ?? ""}`;
+  const pathWithFakeGh = `${fakeBin}${path.delimiter}${process.env.PATH ?? ""}`;
 
   let taskId;
   let epicId;
@@ -143,7 +143,7 @@ test("repo create, push, pr_open, and merged sync work through MCP without gh", 
   assert.equal(created.private, true);
   assert.equal(created.branch, branch);
   assert.equal(created.base, "main");
-  assert.equal(created.state, "ready");
+  assert.equal(created.state, "ready", `create failed: ${created.error}`);
   assert.equal(created.checkedOut, true);
   assert.equal(created.error, null);
   assert.ok(existsSync(created.path), "create checks out a real worktree");

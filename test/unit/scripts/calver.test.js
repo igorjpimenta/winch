@@ -2,16 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkCalver } from "../../../scripts/check-calver.mjs";
 
-const CORE = { file: "package.json", version: "2026.12.19-beta.1", coreDep: null };
+const CORE = { file: "package.json", name: "@igorjpimenta/winch", version: "2026.12.19-beta.1", localDeps: [] };
 const PLUGIN = {
   file: "plugins/server/github/winch/package.json",
+  name: "@igorjpimenta/winch-github",
   version: "2026.12.19-beta.1",
-  coreDep: "2026.12.19-beta.1",
+  localDeps: [{ name: "@igorjpimenta/winch", specified: "2026.12.19-beta.1" }],
 };
 const ADAPTER = {
   file: "plugins/adapters/openclaw/winch/package.json",
+  name: "@igorjpimenta/winch-openclaw",
   version: "2026.12.17-beta.1",
-  coreDep: null,
+  localDeps: [],
 };
 
 function check(overrides = {}) {
@@ -65,7 +67,7 @@ test("a touched package with an unchanged version needs no same-day re-cut", () 
       today: "2026-12-20",
       packages: [
         { ...CORE, version: "2026.12.18-beta.1" },
-        { ...PLUGIN, version: "2026.12.18-beta.1", coreDep: "2026.12.18-beta.1" },
+        { ...PLUGIN, version: "2026.12.18-beta.1", localDeps: [{ name: "@igorjpimenta/winch", specified: "2026.12.18-beta.1" }] },
       ],
     }),
     [],
@@ -97,9 +99,21 @@ test("numeric comparison, not lexicographic: october ranks above september", () 
   assert.equal(failures.filter((f) => /backward/.test(f)).length, 0);
 });
 
-test("a core dependency pinned to another version drifts", () => {
+test("a dependency pinned to another repo package's version drifts", () => {
   assert.match(
-    check({ packages: [CORE, { ...PLUGIN, coreDep: "2026.12.18-beta.1" }] }).join("\n"),
-    /@igorjpimenta\/winch pinned to 2026\.12\.18-beta\.1, core is 2026\.12\.19-beta\.1/,
+    check({ packages: [CORE, { ...PLUGIN, localDeps: [{ name: "@igorjpimenta/winch", specified: "2026.12.18-beta.1" }] }] }).join("\n"),
+    /@igorjpimenta\/winch pinned to 2026\.12\.18-beta\.1, @igorjpimenta\/winch is 2026\.12\.19-beta\.1/,
+  );
+});
+
+test("cross-package pins are checked in every direction, not just toward the core", () => {
+  const adapter = {
+    ...ADAPTER,
+    version: "2026.12.19-beta.1",
+    localDeps: [{ name: "@igorjpimenta/winch-github", specified: "2026.12.17-beta.1" }],
+  };
+  assert.match(
+    check({ packages: [CORE, PLUGIN, adapter] }).join("\n"),
+    /@igorjpimenta\/winch-github pinned to 2026\.12\.17-beta\.1, @igorjpimenta\/winch-github is 2026\.12\.19-beta\.1/,
   );
 });

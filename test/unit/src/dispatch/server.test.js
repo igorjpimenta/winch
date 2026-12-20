@@ -300,7 +300,8 @@ test("notify settles deliveries by admission and resumes by item, respecting the
 });
 
 test("recover withholds a start when the workspace cannot be prepared and retries after repair", async (t) => {
-  const { store } = setup(t);
+  // Own store: the shared fixture's short offer TTL races a slow runner.
+  const { store } = setup(t, { dispatchOfferMs: 120000 });
   const warnings = [];
   const srv = await serve(t, store, { logger: { warn: (m) => warnings.push(m) } });
   const base = baseUrl(srv);

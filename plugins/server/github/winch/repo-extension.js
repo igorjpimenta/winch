@@ -98,7 +98,7 @@ export const actions = {
     });
   },
 
-  async push({ store, itemId }) {
+  async push({ store, itemId, execFileImpl } = {}) {
     const state = await requireFreshCredentials({ store, env: process.env, host: HOST });
     const { row, owner, repo } = requireCheckedOutGitHubRepo(store, itemId);
     const branch = row.branch;
@@ -109,8 +109,9 @@ export const actions = {
       repo,
       token: state.token,
       env: process.env,
+      ...(execFileImpl ? { execFileImpl } : {}),
     });
-    const sha = await headSha({ worktree: row.path, env: process.env });
+    const sha = await headSha({ worktree: row.path, env: process.env, ...(execFileImpl ? { execFileImpl } : {}) });
     const at = Date.now();
     store.db.prepare(`
       UPDATE github_pull_requests
