@@ -292,7 +292,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   github:
-    if: startsWith(github.ref_name, 'winch-github-')
+    needs: core
+    if: startsWith(github.ref_name, 'winch-github-') && !cancelled()
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -340,10 +341,18 @@ jobs:
             echo "::error::plugins/server/github/winch/package.json has no exact @igorjpimenta/winch dependency"
             exit 1
           fi
-          if ! npm view "@igorjpimenta/winch@$CORE_DEP" version >/dev/null 2>&1; then
-            echo "::error::@igorjpimenta/winch@$CORE_DEP is not on npm yet — publish the matching core tag first"
-            exit 1
-          fi
+          # npm's CDN serves new versions tens of seconds after the publish
+          # call succeeds; retry until the registry catches up.
+          for _ in 1 2 3 4 5 6; do
+            if npm view "@igorjpimenta/winch@$CORE_DEP" version >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$_" = 6 ]; then
+              echo "::error::@igorjpimenta/winch@$CORE_DEP is not on npm yet — publish the matching core tag first"
+              exit 1
+            fi
+            sleep 15
+          done
       - name: Refuse a version the registry has ever seen; skip a live one
         id: gate
         run: |
