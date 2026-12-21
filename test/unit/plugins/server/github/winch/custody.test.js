@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import path from "node:path";
 
 import {
   ensureTokenKey,
@@ -42,6 +43,7 @@ test("malformed env refuses instead of silently falling back", async () => {
   assert.equal(resolved.ok, false);
   assert.equal(resolved.reason, "token_key_invalid");
   assert.match(resolved.message, /malformed/);
+  assert.match(resolved.message, /standard base64/);
   assert.match(resolved.message, /refusing to fall back/);
 });
 
@@ -57,8 +59,9 @@ test("custody off returns a plain refusal without subprocesses", async () => {
   assert.equal(ran, false);
 });
 
-test("macOS keyring: empty store generates, stores, and returns the generated key", async () => {
+test("macOS keyring: empty store generates, stores via stdin, and returns the generated key", async () => {
   let stored = null;
+  let writeArgs = null;
   const calls = [];
   const resolved = await resolveTokenKey({
     env: {},
@@ -70,7 +73,8 @@ test("macOS keyring: empty store generates, stores, and returns the generated ke
       },
       (invocation) => {
         calls.push(invocation.args.join(" "));
-        stored = invocation.args[invocation.args.length - 1];
+        writeArgs = invocation.args;
+        stored = invocation.input;
         return { code: 0, stdout: "" };
       },
     ]),
@@ -78,10 +82,11 @@ test("macOS keyring: empty store generates, stores, and returns the generated ke
   assert.equal(resolved.ok, true);
   assert.equal(resolved.source, "keyring:create:macOS Keychain (security)");
   assert.match(resolved.source, /keyring:create/);
-  assert.equal(stored, resolved.keyHex);
+  assert.deepEqual(writeArgs, ["-i"]);
+  assert.equal(stored, `add-generic-password -U -s winch-github -a token-key -w ${resolved.keyHex}\n`);
+  assert.equal(writeArgs.join(" ").includes(resolved.keyHex), false);
   assert.equal(validKey(resolved.keyHex), true);
   assert.match(calls[0], /find-generic-password/);
-  assert.match(calls[1], /add-generic-password/);
 });
 
 test("macOS keyring: a stored key is returned on the next lookup", async () => {
@@ -111,7 +116,8 @@ test("keyring: an entry that is not a valid 32-byte key is refused, never overwr
   });
   assert.equal(resolved.ok, false);
   assert.equal(resolved.reason, "token_key_invalid");
-  assert.match(resolved.message, /not a valid 32-byte hex key/);
+  assert.match(resolved.message, /not a valid 32-byte key/);
+  assert.match(resolved.message, /standard base64/);
   assert.match(resolved.message, /refusing to overwrite/);
   assert.equal(wrote, 0);
 });
@@ -222,6 +228,35 @@ test("Windows: DPAPI read returns the stored key through powershell", async () =
   assert.equal(resolved.ok, true);
   assert.equal(resolved.key.toString("hex"), KEY_A);
   assert.equal(resolved.source, "keyring:Windows DPAPI (Credential custody)");
+});
+
+test("Windows: a quoted keyring path travels in the child env, never in the script text", async (t) => {
+  const previous = process.env.WINCH_KEYRING_DIR;
+  const dir = process.env.APPDATA ? "C:\\O'Brien\\keyring" : "/tmp/O'Brien/keyring";
+  process.env.WINCH_KEYRING_DIR = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.WINCH_KEYRING_DIR;
+    else process.env.WINCH_KEYRING_DIR = previous;
+  });
+  let captured = null;
+  let calls = 0;
+  const resolved = await resolveTokenKey({
+    env: {},
+    platform: "win32",
+    run: async (invocation) => {
+      calls++;
+      if (calls === 1) return { code: 44, stdout: "", stderr: "" };
+      captured = invocation;
+      return { code: 0, stdout: "" };
+    },
+  });
+  assert.equal(resolved.ok, true);
+  const command = captured.args[captured.args.length - 1];
+  assert.doesNotMatch(command, /O'Brien/);
+  assert.match(command, /\$env:WINCH_CUSTODY_KEYRING_DIR/);
+  assert.match(command, /\$env:WINCH_CUSTODY_KEYRING_FILE/);
+  assert.equal(captured.env.WINCH_CUSTODY_KEYRING_DIR, dir);
+  assert.equal(captured.env.WINCH_CUSTODY_KEYRING_FILE, path.join(dir, "token-key.bin"));
 });
 
 test("Windows: a missing powershell.exe is named as the dependency", async () => {

@@ -22,7 +22,7 @@ function ok(keyHex, source) {
 }
 
 function refusal(reason, detail) {
-  const hatch = `Set ${TOKEN_KEY_ENV} (32 random bytes as 64 hex characters) to use env custody instead.`;
+  const hatch = `Set ${TOKEN_KEY_ENV} (32 random bytes as 64 hex characters or standard base64) to use env custody instead.`;
   return {
     ok: false,
     key: null,
@@ -50,11 +50,11 @@ function operatorEnv() {
   return { ...process.env, HOME: home };
 }
 
-function runProcess({ spawnImpl, file, args, input = null, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+function runProcess({ spawnImpl, file, args, input = null, timeoutMs = DEFAULT_TIMEOUT_MS, env = {} }) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawnImpl(file, args, { stdio: ["pipe", "pipe", "pipe"], env: operatorEnv() });
+      child = spawnImpl(file, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...operatorEnv(), ...env } });
     } catch (err) {
       resolve({ code: 127, stdout: "", stderr: String(err?.message ?? err) });
       return;
@@ -108,10 +108,13 @@ async function keyringReadMacos({ run }) {
   };
 }
 
+// `security` has no stdin-password mode for a single command, but interactive
+// mode (`-i`) parses commands from stdin, keeping the key out of argv.
 async function keyringWriteMacos({ run, keyHex }) {
   const stored = await run({
     file: "security",
-    args: ["add-generic-password", "-U", "-s", SERVICE, "-a", ACCOUNT, "-w", keyHex],
+    args: ["-i"],
+    input: `add-generic-password -U -s ${SERVICE} -a ${ACCOUNT} -w ${keyHex}\n`,
   });
   if (stored.code !== 0) {
     return { stored: false, error: firstLine(stored.stderr) || `security exited ${stored.code}` };
@@ -157,16 +160,28 @@ async function keyringWriteLinux({ run, keyHex }) {
   return { stored: true };
 }
 
-function windowsScript({ mode, keyHex = null }) {
+// Paths travel in the child environment so no operator-controlled character
+// can terminate the PowerShell string literal or alter the script.
+const WINDOWS_KEYRING_DIR_ENV = "WINCH_CUSTODY_KEYRING_DIR";
+const WINDOWS_KEYRING_FILE_ENV = "WINCH_CUSTODY_KEYRING_FILE";
+
+function windowsKeyringEnv() {
   const dir = process.env.WINCH_KEYRING_DIR
     ?? path.join(process.env.APPDATA ?? path.join(process.env.USERPROFILE ?? ".", "AppData", "Roaming"), "winch", "keyring");
-  const file = path.join(dir, "token-key.bin");
+  return {
+    [WINDOWS_KEYRING_DIR_ENV]: dir,
+    [WINDOWS_KEYRING_FILE_ENV]: path.join(dir, "token-key.bin"),
+  };
+}
+
+function windowsScript({ mode }) {
   if (mode === "read") {
     return [
       "$ErrorActionPreference='Stop'",
       `Add-Type -AssemblyName System.Security`,
-      `if (-not (Test-Path '${file}')) { exit 44 }`,
-      `$enc = [IO.File]::ReadAllBytes('${file}')`,
+      `$file = $env:${WINDOWS_KEYRING_FILE_ENV}`,
+      `if (-not (Test-Path -LiteralPath $file)) { exit 44 }`,
+      `$enc = [IO.File]::ReadAllBytes($file)`,
       `$clear = [Security.Cryptography.ProtectedData]::Unprotect($enc, $null, 'CurrentUser')`,
       `$hexOut = -join ($clear | ForEach-Object { $_.ToString('x2') })`,
       `[Console]::Out.Write($hexOut)`,
@@ -175,12 +190,14 @@ function windowsScript({ mode, keyHex = null }) {
   return [
     "$ErrorActionPreference='Stop'",
     `Add-Type -AssemblyName System.Security`,
+    `$dir = $env:${WINDOWS_KEYRING_DIR_ENV}`,
+    `$file = $env:${WINDOWS_KEYRING_FILE_ENV}`,
     `$hex = [Console]::In.ReadToEnd().Trim()`,
     `$bytes = New-Object byte[] ($hex.Length / 2)`,
     `for ($i=0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [Convert]::ToByte($hex.Substring($i*2, 2), 16) }`,
     `$enc = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, 'CurrentUser')`,
-    `New-Item -ItemType Directory -Force -Path '${dir}' | Out-Null`,
-    `[IO.File]::WriteAllBytes('${file}', $enc)`,
+    `New-Item -ItemType Directory -Force -Path $dir | Out-Null`,
+    `[IO.File]::WriteAllBytes($file, $enc)`,
   ].join("; ");
 }
 
@@ -188,6 +205,7 @@ async function keyringReadWindows({ run }) {
   const res = await run({
     file: "powershell.exe",
     args: ["-NoProfile", "-NonInteractive", "-Command", windowsScript({ mode: "read" })],
+    env: windowsKeyringEnv(),
   });
   if (res.code === 0) return { found: true, keyHex: keyFromEntry(res.stdout), backend: "Windows DPAPI (Credential custody)" };
   if (res.code === 44) return { found: false, backend: "Windows DPAPI (Credential custody)" };
@@ -205,6 +223,7 @@ async function keyringWriteWindows({ run, keyHex }) {
     file: "powershell.exe",
     args: ["-NoProfile", "-NonInteractive", "-Command", windowsScript({ mode: "write" })],
     input: keyHex,
+    env: windowsKeyringEnv(),
   });
   if (res.code !== 0) return { stored: false, error: firstLine(res.stderr) || `powershell exited ${res.code}` };
   return { stored: true };
@@ -233,8 +252,8 @@ export async function resolveTokenKey({
     const parsed = parseTokenKey(env);
     if (parsed.ok) return { ...ok(parsed.key.toString("hex"), "env"), fingerprint: parsed.fingerprint };
     return {
-      ...refusal("token_key_invalid", `${TOKEN_KEY_ENV} is set but not 32 bytes as 64 hex characters.`),
-      message: `credential custody: ${TOKEN_KEY_ENV} is set but malformed — expected 32 bytes as 64 hex characters; refusing to fall back to the keyring so a typo cannot be silently masked.`,
+      ...refusal("token_key_invalid", `${TOKEN_KEY_ENV} is set but not 32 bytes as 64 hex characters or standard base64.`),
+      message: `credential custody: ${TOKEN_KEY_ENV} is set but malformed — expected 32 bytes as 64 hex characters or standard base64; refusing to fall back to the keyring so a typo cannot be silently masked.`,
     };
   }
   if (env?.WINCH_GITHUB_CUSTODY === "off") {
@@ -254,7 +273,7 @@ export async function resolveTokenKey({
   if (read.found && !read.keyHex) {
     // Unparsable may be somebody's real key: overwriting destroys it and
     // orphans every stored token.
-    return refusal("token_key_invalid", `the ${read.backend} holds a key entry that is not a valid 32-byte hex key; refusing to overwrite it — clear the entry or set ${TOKEN_KEY_ENV}.`);
+    return refusal("token_key_invalid", `the ${read.backend} holds a key entry that is not a valid 32-byte key (64 hex characters or standard base64); refusing to overwrite it — clear the entry or set ${TOKEN_KEY_ENV}.`);
   }
   if (read.error) {
     return refusal("token_key_missing", `${read.backend} is unavailable — missing dependency or locked store (${read.error}).`);
