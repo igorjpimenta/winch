@@ -1,6 +1,6 @@
 // tool-use.js — detect agent shell invocations of `gh` and report them to
 // winch's POST /tool-use endpoint. Canonical copy: every adapter ships the
-// same file (parity is enforced by test/unit/plugins/adapters/parity.test.js).
+// same file (parity is enforced by test/unit/plugins/adapters/shared/tool-use.test.js).
 
 const TOOL_USE_PATH = "/tool-use";
 const DEFAULT_TIMEOUT_MS = 2000;

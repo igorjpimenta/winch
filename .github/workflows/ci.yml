@@ -63,6 +63,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Unit tests mirror their source files
+        if: runner.os == 'Linux'
+        run: node scripts/check-unit-mirrors.mjs
       # windows-latest ships VS 2026, undetectable by Node 22's bundled
       # node-gyp; nothing needs compiling (better-sqlite3 ships prebuilds,
       # esbuild ships its binary).

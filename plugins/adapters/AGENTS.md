@@ -59,7 +59,7 @@ plugin config). They are not loaded by winch's manifest and must not depend on
   its pre-tool hook for every tool call (winch and non-winch). Reports carry
   the same `harness:agent:session` key and post fire-and-forget to
   `POST /tool-use` with `WINCH_DISPATCH_URL` / `WINCH_DISPATCH_TOKEN`; a failed
-  report never affects the host turn. `test/unit/plugins/adapters/parity.test.js`
+  report never affects the host turn. `test/unit/plugins/adapters/shared/tool-use.test.js`
   enumerates adapter directories and fails when a new adapter omits the module
   or hook wiring.
 - **Only shipped adapter packages belong under `plugins/adapters/`.** Claude

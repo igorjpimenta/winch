@@ -76,7 +76,7 @@ commands, pipelines, `$(...)`/backticks, shell `-c`, `eval` and simple wrappers
 `gh` reached through an opaque script, alias, or non-hook process. The
 canonical detector/reporter lives in `plugins/adapters/shared/tool-use.js`;
 each adapter package ships an identical `tool-use.js` copy, and the parity test
-under `test/unit/plugins/adapters/parity.test.js` enforces the copy, package
+under `test/unit/plugins/adapters/shared/tool-use.test.js` enforces the copy, package
 `files` entry, and hook wiring so a new adapter gets the same feature.
 
 ## openclaw
