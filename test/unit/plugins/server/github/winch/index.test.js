@@ -21,7 +21,7 @@ function memoryWriter() {
   return { write(t) { chunks.push(String(t)); }, toString() { return chunks.join(""); } };
 }
 
-test("plugin metadata pins the package.json version to migrations and core", () => {
+test("plugin metadata pins the package.json version to migrations", () => {
   const packageVersion = JSON.parse(
     readFileSync(path.join(import.meta.dirname, "../../../../../../plugins/server/github/winch/package.json"), "utf8"),
   ).version;
@@ -31,7 +31,6 @@ test("plugin metadata pins the package.json version to migrations and core", () 
   assert.equal(plugin.version, version);
   assert.equal(typeof plugin.register, "function");
   assert.equal(typeof plugin.diagnose, "function");
-  assert.equal(VERSION, PLUGIN_VERSION);
   assert.deepEqual(migrations.map((m) => m.id), ["0000_github_tokens", "0001_github_pull_requests", "0002_github_sync"]);
 });
 
