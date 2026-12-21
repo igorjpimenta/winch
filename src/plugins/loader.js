@@ -181,7 +181,7 @@ export async function loadPlugins({
     }
     const depVersion = coreDependencyVersion(pkg);
     if (depVersion !== coreVersion) {
-      throw new Error(`plugin ${entry.spec}: requires @igorjpimenta/winch ${depVersion ?? "(undeclared)"}, running core is ${coreVersion} — align the core and plugin versions`);
+      throw new Error(`plugin ${entry.spec}: requires @igorjpimenta/winch ${depVersion ?? "(undeclared)"}, running core is ${coreVersion} — core dependency differs from running core`);
     }
     if (!fsImpl.existsSync(entryFile)) {
       throw new Error(`plugin ${entry.spec}: entry point ${entryFile} does not exist`);

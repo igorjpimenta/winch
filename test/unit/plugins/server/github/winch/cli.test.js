@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { runGithubCommand } from "../../../../../../plugins/server/github/winch/cli.js";
 import { acquireLease } from "../../../../../../plugins/server/github/winch/poll.js";
 import { HOST, evaluateCredentials, parseTokenKey, readTokenRow, writeTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
+import { VERSION as CORE_VERSION } from "../../../../../../src/index.js";
 import {
   PLUGIN_VERSION,
   TOKEN_KEY,
@@ -242,7 +243,7 @@ test("status reports local credentials, poll config, cursor and lease without se
     pluginInfo: {
       name: "github", version: PLUGIN_VERSION, declaredVersion: PLUGIN_VERSION,
       installedVersion: PLUGIN_VERSION, packageName: "@igorjpimenta/winch-github",
-      coreVersion: PLUGIN_VERSION,
+      coreVersion: CORE_VERSION,
     },
   });
   assert.equal(code, 0, stderr.toString());
@@ -251,7 +252,7 @@ test("status reports local credentials, poll config, cursor and lease without se
   assert.equal(data.plugin.name, "github");
   assert.equal(data.plugin.version, PLUGIN_VERSION);
   assert.equal(data.plugin.packageName, "@igorjpimenta/winch-github");
-  assert.equal(data.plugin.coreVersion, PLUGIN_VERSION);
+  assert.equal(data.plugin.coreVersion, CORE_VERSION);
   assert.equal(data.version, PLUGIN_VERSION);
   assert.equal(data.host, "github.com");
   assert.equal(data.connected, true);

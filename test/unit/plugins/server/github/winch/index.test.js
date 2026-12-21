@@ -95,7 +95,7 @@ test("register refuses mismatched core, missing API and invalid poll configurati
   assert.throws(() => plugin.register({}), /registration API is missing coreVersion/);
   assert.throws(
     () => plugin.register({ coreVersion: "1999.01.01", pluginInfo: {} }),
-    /imported core is .*align the core and plugin versions/,
+    /imported core is .*core dependency differs from running core/,
   );
   withEnv(t, { WINCH_GITHUB_POLL_MS: "-3" });
   const api = {
