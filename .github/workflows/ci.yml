@@ -9,10 +9,10 @@ permissions:
   contents: read
 
 jobs:
-  # The release contract from scripts/check-release-tag.sh, enforced on every
-  # PR: CalVer format, real UTC dates never in the future, same-day rebuilds
-  # start at beta.1, versions never move backward, and in-repo pins to a
-  # package equal that package's current version.
+  # The release contract, enforced on every PR: CalVer format, real UTC dates
+  # never in the future, same-day rebuilds start at beta.1, versions never
+  # move backward, and in-repo pins to a package equal that package's current
+  # version.
   calver:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

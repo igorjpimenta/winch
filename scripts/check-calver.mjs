@@ -1,6 +1,5 @@
-// check-calver.mjs — the CalVer contract as CI, mirroring
-// scripts/check-release-tag.sh, scanned across every package.json in the
-// repo: valid CalVer pin, real UTC date never in the future, same-day
+// check-calver.mjs — the CalVer contract as CI, scanned across every
+// package.json in the repo: valid CalVer pin, real UTC date never in the future, same-day
 // rebuilds start at beta.1 with contiguous numbering, no package moves
 // backward against the base, and any dependency on the core
 // (@igorjpimenta/winch) is pinned to the core's exact version. A package

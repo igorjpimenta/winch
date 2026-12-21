@@ -6,6 +6,9 @@
 #   - `winch-opencode-<semver>` → @igorjpimenta/winch-opencode    (OpenCode plugin)
 #   - `winch-github-<semver>`   → @igorjpimenta/winch-github      (GitHub plugin)
 #
+# Channel admission and the registry tombstone gate are shared by every job in
+# scripts/release-tag.mjs. PR-time CalVer policy lives in scripts/check-calver.mjs.
+#
 # Auth is Trusted Publishing (OIDC) on every line: npm exchanges this run's
 # id-token for a short-lived publish token scoped by the package's
 # trusted-publisher entry (repo igorjpimenta/winch, file publish.yml, job
@@ -59,56 +62,10 @@ jobs:
       - run: npm install -g npm@latest && npm --version
       - name: Resolve channel (stable vs beta)
         id: channel
-        run: |
-          TAG="$GITHUB_REF_NAME"
-          if ! printf '%s' "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::tag $GITHUB_REF_NAME is not release pattern <semver>[-prerelease]"
-            exit 1
-          fi
-          PKG="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$PKG" ]; then
-            echo "::error::tag $GITHUB_REF_NAME != package.json $PKG — bump package.json first"
-            exit 1
-          fi
-          # npm normalizes zero-padded version components (2026.11.03 ->
-          # 2026.11.3), so a padded package.json would ship a version its own
-          # tag and consumers cannot address. Refuse the pad at the door.
-          norm() { printf '%s' "$1" | awk -F. '{printf "%d.%d.%d", $1, $2, $3}'; }
-          if [ "$(norm "${TAG%%-*}")" != "${TAG%%-*}" ]; then
-            echo "::error::version ${TAG%%-*} has zero-padded components; npm normalizes them (use $(norm "${TAG%%-*}"))"
-            exit 1
-          fi
-          # Versions carry the UTC date of the release; compare against the
-          # tag's own date so a release cut after 00:00 UTC cannot ship
-          # yesterday's date.
-          TAG_DATE="$(norm "${TAG%%-*}" | tr . -)"
-          UTC_DATE="$(norm "$(date -u +%Y.%m.%d)" | tr . -)"
-          if [ "$TAG_DATE" != "$UTC_DATE" ]; then
-            echo "::error::tag date $TAG_DATE != UTC date $UTC_DATE — rename the version"
-            exit 1
-          fi
-          case "$TAG" in
-            *-* ) echo "tag=beta" >> "$GITHUB_OUTPUT" ;;
-            * )   echo "tag=latest" >> "$GITHUB_OUTPUT" ;;
-          esac
+        run: node "$GITHUB_WORKSPACE/scripts/release-tag.mjs" channel
       - name: Refuse a version the registry has ever seen; skip a live one
         id: gate
-        run: |
-          set -euo pipefail
-          PKG=$(node -p "require('./package.json').name")
-          VERSION="$(node -p "require('./package.json').version")"
-          if npm view "$PKG" time --json | grep -q "\"$VERSION\""; then
-            if npm view "$PKG@$VERSION" version >/dev/null 2>&1; then
-              echo "::notice::$PKG@$VERSION is already published; skipping (tag kept for provenance)"
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "::error::$PKG@$VERSION was published before and unpublished — a seen version can never return; pick a new version"
-              exit 1
-            fi
-          else
-            echo "$PKG@$VERSION is unused on the registry"
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: node "$GITHUB_WORKSPACE/scripts/release-tag.mjs" gate
       - run: npm ci
       - run: npm test
       - name: Publish (trusted publishing; silly so a failed exchange is visible)
@@ -147,50 +104,10 @@ jobs:
       - run: npm install -g npm@latest && npm --version
       - name: Resolve channel
         id: channel
-        run: |
-          TAG="${GITHUB_REF_NAME#winch-openclaw-}"
-          if ! printf '%s' "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::tag $GITHUB_REF_NAME is not release pattern winch-openclaw-<semver>[-prerelease]"
-            exit 1
-          fi
-          PKG="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$PKG" ]; then
-            echo "::error::tag $GITHUB_REF_NAME != plugin package.json $PKG — bump it first"
-            exit 1
-          fi
-          norm() { printf '%s' "$1" | awk -F. '{printf "%d.%d.%d", $1, $2, $3}'; }
-          if [ "$(norm "${TAG%%-*}")" != "${TAG%%-*}" ]; then
-            echo "::error::version ${TAG%%-*} has zero-padded components; npm normalizes them (use $(norm "${TAG%%-*}"))"
-            exit 1
-          fi
-          TAG_DATE="$(norm "${TAG%%-*}" | tr . -)"
-          UTC_DATE="$(norm "$(date -u +%Y.%m.%d)" | tr . -)"
-          if [ "$TAG_DATE" != "$UTC_DATE" ]; then
-            echo "::error::tag date $TAG_DATE != UTC date $UTC_DATE — rename the version"
-            exit 1
-          fi
-          case "$TAG" in
-            *-* ) echo "tag=beta" >> "$GITHUB_OUTPUT" ;;
-            * )   echo "tag=latest" >> "$GITHUB_OUTPUT" ;;
-          esac
+        run: node "$GITHUB_WORKSPACE/scripts/release-tag.mjs" channel --prefix winch-openclaw-
       - name: Refuse a version the registry has ever seen; skip a live one
         id: gate
-        run: |
-          set -euo pipefail
-          PKG=$(node -p "require('./package.json').name")
-          VERSION="$(node -p "require('./package.json').version")"
-          if npm view "$PKG" time --json | grep -q "\"$VERSION\""; then
-            if npm view "$PKG@$VERSION" version >/dev/null 2>&1; then
-              echo "::notice::$PKG@$VERSION is already published; skipping (tag kept for provenance)"
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "::error::$PKG@$VERSION was published before and unpublished — a seen version can never return; pick a new version"
-              exit 1
-            fi
-          else
-            echo "$PKG@$VERSION is unused on the registry"
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: node "$GITHUB_WORKSPACE/scripts/release-tag.mjs" gate
       - name: Publish (trusted publishing; silly so a failed exchange is visible)
         if: steps.gate.outputs.skip != 'true'
         run: npm publish --provenance --tag ${{ steps.channel.outputs.tag }} --loglevel silly
@@ -227,50 +144,10 @@ jobs:
       - run: npm install -g npm@latest && npm --version
       - name: Resolve channel
         id: channel
-        run: |
-          TAG="${GITHUB_REF_NAME#winch-opencode-}"
-          if ! printf '%s' "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::tag $GITHUB_REF_NAME is not winch-opencode-<semver>"
-            exit 1
-          fi
-          PKG="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$PKG" ]; then
-            echo "::error::tag $GITHUB_REF_NAME != opencode package.json $PKG"
-            exit 1
-          fi
-          norm() { printf '%s' "$1" | awk -F. '{printf "%d.%d.%d", $1, $2, $3}'; }
-          if [ "$(norm "${TAG%%-*}")" != "${TAG%%-*}" ]; then
-            echo "::error::version ${TAG%%-*} has zero-padded components; npm normalizes them (use $(norm "${TAG%%-*}"))"
-            exit 1
-          fi
-          TAG_DATE="$(norm "${TAG%%-*}" | tr . -)"
-          UTC_DATE="$(norm "$(date -u +%Y.%m.%d)" | tr . -)"
-          if [ "$TAG_DATE" != "$UTC_DATE" ]; then
-            echo "::error::tag date $TAG_DATE != UTC date $UTC_DATE — rename the version"
-            exit 1
-          fi
-          case "$TAG" in
-            *-* ) echo "tag=beta" >> "$GITHUB_OUTPUT" ;;
-            * )   echo "tag=latest" >> "$GITHUB_OUTPUT" ;;
-          esac
+        run: node "$GITHUB_WORKSPACE/scripts/release-tag.mjs" channel --prefix winch-opencode-
       - name: Refuse a version the registry has ever seen; skip a live one
         id: gate
-        run: |
-          set -euo pipefail
-          PKG=$(node -p "require('./package.json').name")
-          VERSION="$(node -p "require('./package.json').version")"
-          if npm view "$PKG" time --json | grep -q "\"$VERSION\""; then
-            if npm view "$PKG@$VERSION" version >/dev/null 2>&1; then
-              echo "::notice::$PKG@$VERSION is already published; skipping (tag kept for provenance)"
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "::error::$PKG@$VERSION was published before and unpublished — a seen version can never return; pick a new version"
-              exit 1
-            fi
-          else
-            echo "$PKG@$VERSION is unused on the registry"
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: node "$GITHUB_WORKSPACE/scripts/release-tag.mjs" gate
       - name: Publish (trusted publishing; silly so a failed exchange is visible)
         if: steps.gate.outputs.skip != 'true'
         run: npm publish --provenance --tag ${{ steps.channel.outputs.tag }} --loglevel silly
@@ -307,32 +184,7 @@ jobs:
       - run: npm install -g npm@latest && npm --version
       - name: Resolve channel
         id: channel
-        run: |
-          TAG="${GITHUB_REF_NAME#winch-github-}"
-          if ! printf '%s' "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::tag $GITHUB_REF_NAME is not release pattern winch-github-<semver>[-prerelease]"
-            exit 1
-          fi
-          PKG="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$PKG" ]; then
-            echo "::error::tag $GITHUB_REF_NAME != github plugin package.json $PKG — bump it first"
-            exit 1
-          fi
-          norm() { printf '%s' "$1" | awk -F. '{printf "%d.%d.%d", $1, $2, $3}'; }
-          if [ "$(norm "${TAG%%-*}")" != "${TAG%%-*}" ]; then
-            echo "::error::version ${TAG%%-*} has zero-padded components; npm normalizes them (use $(norm "${TAG%%-*}"))"
-            exit 1
-          fi
-          TAG_DATE="$(norm "${TAG%%-*}" | tr . -)"
-          UTC_DATE="$(norm "$(date -u +%Y.%m.%d)" | tr . -)"
-          if [ "$TAG_DATE" != "$UTC_DATE" ]; then
-            echo "::error::tag date $TAG_DATE != UTC date $UTC_DATE — rename the version"
-            exit 1
-          fi
-          case "$TAG" in
-            *-* ) echo "tag=beta" >> "$GITHUB_OUTPUT" ;;
-            * )   echo "tag=latest" >> "$GITHUB_OUTPUT" ;;
-          esac
+        run: node "$GITHUB_WORKSPACE/scripts/release-tag.mjs" channel --prefix winch-github-
       - name: Verify exact core dependency is already published
         run: |
           set -euo pipefail
@@ -355,23 +207,7 @@ jobs:
           done
       - name: Refuse a version the registry has ever seen; skip a live one
         id: gate
-        run: |
-          set -euo pipefail
-          PKG=$(node -p "require('./package.json').name")
-          VERSION="$(node -p "require('./package.json').version")"
-          TIMES="$(npm view "$PKG" time --json 2>/dev/null || printf '%s' '{}')"
-          if printf '%s' "$TIMES" | grep -q "\"$VERSION\""; then
-            if npm view "$PKG@$VERSION" version >/dev/null 2>&1; then
-              echo "::notice::$PKG@$VERSION is already published; skipping (tag kept for provenance)"
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "::error::$PKG@$VERSION was published before and unpublished — a seen version can never return; pick a new version"
-              exit 1
-            fi
-          else
-            echo "$PKG@$VERSION is unused on the registry"
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: node "$GITHUB_WORKSPACE/scripts/release-tag.mjs" gate
       - name: Install exact core dependency
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
