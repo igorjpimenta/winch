@@ -24,10 +24,8 @@ globally from your checkout.
 Tests live under `test/` and follow the contract in
 [`test/AGENTS.md`](test/AGENTS.md):
 
-- `test/unit/` proves one module's behaviour in process and mirrors the source
-  path: `test/unit/src/<path>.test.js` covers `src/<path>.js`, and
-  `test/unit/plugins/<path>.test.js` covers `plugins/<path>.js`.
-  `test/unit/package.test.js` covers `package.json`.
+- `test/unit/` proves one module's behaviour in process and mirrors its source
+  path; `node scripts/check-unit-mirrors.mjs` enforces the rule.
 - `test/e2e/` drives shipped entry points (CLI, MCP, git, disk) against real
   processes and stores. E2E files are named after the surface they exercise.
 - Unit and e2e tests use `node:test` and `node:assert/strict`, one behaviour per
@@ -37,7 +35,8 @@ Tests live under `test/` and follow the contract in
   mirrored unit test in the same change.
 - Opt-in harness roundtrips that need a model or credentials live in `scripts/`
   and are never part of `npm test` (`npm run test:e2e:opencode` runs the
-  OpenCode roundtrip).
+  OpenCode roundtrip). `scripts/` also holds CI gates and the real keyring
+  selftest; see [AGENTS.md](AGENTS.md) for the inventory.
 
 ## Pull requests
 
@@ -47,10 +46,13 @@ Tests live under `test/` and follow the contract in
   tool contracts change.
 - Schema changes need a generated migration committed under `.migrations/`
   (`npm run db:generate -- --name <tag>`), following
-  [`.migrations/AGENTS.md`](.migrations/AGENTS.md). Do not edit an
+  [`.migrations/AGENTS.md`](.migrations/AGENTS.md). Plugin-owned schema
+  migrations live under that plugin package's `.migrations/`; see
+  [`plugins/server/AGENTS.md`](plugins/server/AGENTS.md). Do not edit an
   already-applied migration; append a new one.
-- CI (`.github/workflows/ci.yml`) runs migration checks and `npm test` on pull
-  requests and pushes to `main`.
+- CI (`.github/workflows/ci.yml`) runs the CalVer contract, commit-subject and
+  unit-mirror checks, schema/migration drift, the full suite and real
+  per-platform custody selftests on pull requests and pushes to `main`.
 
 ## Commit and pull request style
 

@@ -23,10 +23,12 @@ each package ships every imported module in `package.json` `files`.
 
 ## Registration contract
 
-- `version` must equal the package version, the manifest pin and the exact
-  `@igorjpimenta/winch` dependency; a mismatch, unknown manifest shape, missing
-  entry point, duplicate name/namespace/verb/read key, invalid export or
-  synchronous registration error refuses startup before the store opens.
+- The exported `version` must equal the package's `package.json` version and
+  the manifest pin, and the package's exact `@igorjpimenta/winch` dependency
+  must equal the running core version. Plugin and core versions are separate
+  release lines and need not be equal. A mismatch, unknown manifest shape,
+  missing entry point, duplicate name/namespace/verb/read key, invalid export
+  or synchronous registration error refuses startup before the store opens.
 - `register(api)` is synchronous and uses only `registerMigrations`,
   `extendCapability`, `registerCommands` and `registerServerTask`.
 - A plugin extends an existing capability; it never creates one. Extension
