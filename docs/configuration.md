@@ -22,6 +22,9 @@ overrides starts with dispatch enabled.
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
 | MCP HTTP proxied Host allowlist (comma-separated hostnames) | `WINCH_ALLOWED_HOSTS` | unset (loopback, IP literals and the bound host only) |
+| MCP HTTP auth | `WINCH_BEARER` | required to serve HTTP; the sole authentication gate |
+| MCP profiles | `~/.winch/profiles.yaml` | absent file = unrestricted with a warning; loaded profiles scope each request and may declare `ask` approvals, see [profiles](../src/profiles/README.md) |
+| Profile token header | `X-Winch-Profile-Token` | required when profiles load; hashed credentials minted with `winch profile token add` |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
@@ -32,3 +35,9 @@ Capability settings are not tuning knobs and have no env form: they live in
 `config_json` on the capability row, written with `winch capability set`, which
 refuses settings the capability cannot honor (an unknown key, a relative root).
 See [capabilities](../src/capabilities/README.md).
+
+Ask-gated MCP approvals have no tuning knobs: there is no poll interval or
+timeout, no cleanup command, and no new env var. Runtime endpoint rows in
+`mcp_runtime_endpoints` are written when the HTTP server starts and removed when
+it closes; decisions use the fixed loopback path
+`POST /internal/approvals/notify`.

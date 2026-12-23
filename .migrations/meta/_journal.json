@@ -155,6 +155,20 @@
       "when": 1797545251984,
       "tag": "0021_drop_stale_execution_kinds",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1797548888688,
+      "tag": "0022_mcp_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1797550078817,
+      "tag": "0023_approvals",
+      "breakpoints": true
     }
   ]
 }

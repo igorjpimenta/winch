@@ -84,8 +84,10 @@ test("openDatabase maps retired execution kinds to manual when migrating", (t) =
   cpSync(path.resolve(import.meta.dirname, "../../../../.migrations"), migrationsDir, { recursive: true });
   const journalPath = path.join(migrationsDir, "meta", "_journal.json");
   const journal = JSON.parse(readFileSync(journalPath, "utf8"));
-  const last = journal.entries.pop();
-  rmSync(path.join(migrationsDir, `${last.tag}.sql`));
+  while (journal.entries.at(-1)?.tag !== "0020_tool_events") {
+    const last = journal.entries.pop();
+    rmSync(path.join(migrationsDir, `${last.tag}.sql`));
+  }
   writeFileSync(journalPath, JSON.stringify(journal, null, 2));
 
   const legacy = new Database(dbPath);

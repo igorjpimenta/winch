@@ -104,6 +104,43 @@ flowchart LR
 A duplicate or expired delivery starts no session, so it produces no usage row. See [Webhooks → Usage ingestion](webhooks.md#usage-ingestion) for
 the endpoint and the per-journey trigger table.
 
+## Ask-gated MCP approvals
+
+Profiles can mark granted tools or dispatched actions in `ask`; precedence is
+deny > ask > allow and the gate applies only to HTTP MCP calls after profile
+authorization, schema parsing and identity resolution.
+
+```mermaid
+flowchart LR
+  A[HTTP tools/call] -->|ask match| B[pending approval + human task]
+  B --> C[target parked with exact snapshot]
+  C -->|winch hitl resolve --approve| D[approved]
+  C -->|winch hitl resolve --deny| E[denied]
+  D -->|notify waiter, consume once| F[restore target, run handler]
+  E -->|notify waiter, cancel task| G[restore target if last blocker, approval_denied]
+```
+
+- The first existing top-level target in `taskId, itemId, id, storyId, epicId`
+  order becomes the approval task's parent and gets a dependency edge plus an
+  approval park snapshot; no target creates a root approval task. Blocked
+  (outside an approval park), done, cancelled or deleted targets reject the
+  ask. Overlapping asks join the existing park and only the last blocker
+  restores the saved base state.
+- Approval identity is `tool + canonical args + origin` (`agent + harness +
+  session`); transport keys and profile are excluded. A duplicate pending call
+  returns `approval_pending` with the existing id and creates no task.
+- Pending waits have no timeout and rows remain as an audit ledger. A client
+  disconnect leaves the approval pending; if it was approved meanwhile, its task
+  stays `in_progress` until the matching retry consumes it exactly once and
+  closes it `done`. Denial cancels the task and returns `approval_denied` with
+  the approval id, decision, decider and note.
+- Decisions are CLI-only via `winch hitl resolve <itemId> --approve|--deny
+  [--note text]`; there are no MCP approval tools and no top-level `winch
+  resolve`. After committing the decision the CLI posts to the loopback runtime
+  `POST /internal/approvals/notify` endpoint recorded in `mcp_runtime_endpoints`;
+  missing endpoint, refusal or no waiter is a successful no-op, while other
+  notify failures warn and exit nonzero without rolling back the decision.
+
 ## Gate lifecycle
 
 ```mermaid
