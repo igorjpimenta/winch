@@ -30,7 +30,7 @@ Every tag gets an idempotent GitHub release with the npm link in its notes.
 
 `@igorjpimenta/winch-tui` is an independent release line with its own
 trusted-publisher entry (`publish.yml`, job `tui`) and first-publish
-bootstrap in `packages/winch-tui`.
+bootstrap in `plugins/server/tui/winch`.
 
 ### Plugin package order
 
@@ -57,7 +57,7 @@ A package that has never been on npmjs — including `@igorjpimenta/winch-tui`
 and `@igorjpimenta/winch-github` on their first beta — needs one interactive
 publish before any of that: the exchange answers `package not found`, so the
 tag workflow cannot create it. Run `npm publish --tag beta` from the package
-directory (repo root for core, `packages/winch-tui` for the TUI,
+directory (repo root for core, `plugins/server/tui/winch` for the TUI,
 `plugins/server/github/winch` for the GitHub plugin) with 2FA, then
 `npm trust github <pkg> --repo igorjpimenta/winch --file publish.yml
 --allow-publish`. npm also tags a package's first publish `latest`, so point

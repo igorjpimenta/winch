@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHistory, reconcileRestoredSelection } from "../../../../../../packages/winch-tui/src/state/history.ts";
+import { createHistory, reconcileRestoredSelection } from "../../../../../../../../plugins/server/tui/winch/src/state/history.ts";
 
 const snap = (n) => ({ view: "queues", subTab: "ready", selectionKey: `T-${n}`, selectionIndex: n, filters: { filter: "" }, scroll: 0 });
 

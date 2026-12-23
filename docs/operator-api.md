@@ -5,7 +5,7 @@ as `/mcp` (`WINCH_MCP_HTTP_PORT`, default `38292`). It serves the local-only
 operator console (`@igorjpimenta/winch-tui`) without opening the SQLite store
 directly; the agent MCP tools stay unchanged.
 
-TUI setup, views and keybindings: [Operator TUI](../packages/winch-tui/README.md).
+TUI setup, views and keybindings: [Operator TUI](../plugins/server/tui/winch/README.md).
 
 ## Daemon setup
 

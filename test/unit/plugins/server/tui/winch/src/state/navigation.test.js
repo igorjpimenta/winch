@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createNavState, setView, setSubTab, cycleSubTab, setFilter, setStatusFilter, clearFilters, setBacklogEpic, setBacklogTerminal, toggleBacklogFold, revealBacklogItem, setEventsPaused, bufferEvent, clearBufferedEvents, pushRecent, snapshotOf, applySnapshot, selectKey, tabStateFor, setEventsUnseen } from "../../../../../../packages/winch-tui/src/state/navigation.ts";
+import { createNavState, setView, setSubTab, cycleSubTab, setFilter, setStatusFilter, clearFilters, setBacklogEpic, setBacklogTerminal, toggleBacklogFold, revealBacklogItem, setEventsPaused, bufferEvent, clearBufferedEvents, pushRecent, snapshotOf, applySnapshot, selectKey, tabStateFor, setEventsUnseen } from "../../../../../../../../plugins/server/tui/winch/src/state/navigation.ts";
 
 test("nav state remembers subtab and per-subtab selection/filter/scroll", () => {
   let nav = createNavState();

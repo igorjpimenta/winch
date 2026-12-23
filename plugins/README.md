@@ -8,6 +8,10 @@ but they are loaded by different sides and have different contracts.
 | harness adapters | `plugins/adapters/<name>/winch/` | the agent harness (OpenClaw extensions, OpenCode plugin config) | `@igorjpimenta/winch-openclaw`, `@igorjpimenta/winch-opencode` | [Harness adapters](adapters/README.md) |
 | server plugins | `plugins/server/<name>/winch/` | winch from the fixed manifest `~/.winch/plugins.json` | `@igorjpimenta/winch-github` | [Server plugins](server/README.md) |
 
+The operator console `@igorjpimenta/winch-tui` lives at
+`plugins/server/tui/winch/` beside the server plugins as a client package,
+launched with `winch tui` rather than loaded from the manifest.
+
 Harness adapters run inside the agent harness: they stamp caller identity on
 winch MCP calls, receive dispatch wakes, start sessions and report usage. They
 are host-side packages, not loaded by winch, and have no `@igorjpimenta/winch`

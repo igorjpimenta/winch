@@ -45,12 +45,12 @@ or load server plugins.
 From this repo:
 
 ```sh
-cd packages/winch-tui
+cd plugins/server/tui/winch
 bun install
 bun run build
 WINCH_BEARER=... ./bin/winch-tui.js --url http://127.0.0.1:38292
 # from the repo root:
-cd ../..
+cd ../../../..
 WINCH_BEARER=... node bin/winch.js tui --url http://127.0.0.1:38292
 ```
 
@@ -137,7 +137,7 @@ bun run build  # compiles src/ with @opentui/solid/bun-plugin to dist/
 ```
 
 From the repo root, `npm test` discovers the mirrored pure unit tests under
-`test/unit/packages/winch-tui/src/` and runs the winch backend suite.
+`test/unit/plugins/server/tui/winch/src/` and runs the winch backend suite.
 
 ## Files
 

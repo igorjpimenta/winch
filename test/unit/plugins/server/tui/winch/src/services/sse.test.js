@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SseParser } from "../../../../../../packages/winch-tui/src/services/sse.ts";
+import { SseParser } from "../../../../../../../../plugins/server/tui/winch/src/services/sse.ts";
 
 test("SseParser handles CRLF, comments, ids, event names and chunk splits", () => {
   const parser = new SseParser();

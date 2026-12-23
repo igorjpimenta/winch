@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseArgs, normalizeBaseUrl, usageText, DEFAULT_URL, DEFAULT_AGENT } from "../../../../../../packages/winch-tui/src/core/args.ts";
+import { parseArgs, normalizeBaseUrl, usageText, DEFAULT_URL, DEFAULT_AGENT } from "../../../../../../../../plugins/server/tui/winch/src/core/args.ts";
 
 test("parseArgs defaults, url normalization, env token/agent/session and flags", () => {
   assert.deepEqual(parseArgs([], {}), { url: DEFAULT_URL, token: "", agent: DEFAULT_AGENT, help: false, version: false, session: null });

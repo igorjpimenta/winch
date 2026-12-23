@@ -37,7 +37,7 @@ daemon; a stdio-only daemon exposes no `/operator/*` routes.
 `operator-audit.jsonl` is written beside the resolved store DB. Operator
 identity headers, route limits and action contracts are documented in
 [Operator API](operator-api.md); TUI setup, views and keybindings in
-[Operator TUI](../packages/winch-tui/README.md).
+[Operator TUI](../plugins/server/tui/winch/README.md).
 
 Capability settings are not tuning knobs and have no env form: they live in
 `config_json` on the capability row, written with `winch capability set`, which

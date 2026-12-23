@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPaletteEntries, filterPaletteEntries, flattenPaletteGroups, createItemSearch, describeSnapshot } from "../../../../../../packages/winch-tui/src/state/palette.ts";
-import { createNavState, setView, setSubTab, selectKey } from "../../../../../../packages/winch-tui/src/state/navigation.ts";
+import { buildPaletteEntries, filterPaletteEntries, flattenPaletteGroups, createItemSearch, describeSnapshot } from "../../../../../../../../plugins/server/tui/winch/src/state/palette.ts";
+import { createNavState, setView, setSubTab, selectKey } from "../../../../../../../../plugins/server/tui/winch/src/state/navigation.ts";
 
 const snaps = {
   queues: { cursor: 1, readyTotal: 2, hitlTotal: 1, ready: [{ id: "T-1", title: "Ready", status: "ready", priority: 1, assigneeAgent: "b", assigneeHarness: "codex", capabilities: [], artifacts: [], parents: [] }], hitl: [{ id: "T-3", title: "Review", status: "blocked", priority: 1, assigneeAgent: "human", assigneeHarness: "human_in_the_loop", capabilities: [], artifacts: [], parents: [] }] },

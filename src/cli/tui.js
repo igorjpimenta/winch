@@ -8,7 +8,7 @@ import { fail } from "./runtime.js";
 
 const CORE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ENTRY_REL = path.join("bin", "winch-tui.js");
-const INSTALL_HINT = "winch: @igorjpimenta/winch-tui is not installed — install the package globally or run from a checkout that has packages/winch-tui";
+const INSTALL_HINT = "winch: @igorjpimenta/winch-tui is not installed — install the package globally or run from a checkout that has plugins/server/tui/winch";
 
 function resolveByNode() {
   try {
@@ -20,7 +20,7 @@ function resolveByNode() {
 
 export function resolveTuiEntry({ coreRoot = CORE_ROOT, home = os.homedir() } = {}) {
   const candidates = [
-    path.join(coreRoot, "packages", "winch-tui", ENTRY_REL),
+    path.join(coreRoot, "plugins", "server", "tui", "winch", ENTRY_REL),
     path.join(path.dirname(coreRoot), "winch-tui", ENTRY_REL),
     path.join(home, ".winch", "node_modules", "@igorjpimenta", "winch-tui", ENTRY_REL),
     resolveByNode(),

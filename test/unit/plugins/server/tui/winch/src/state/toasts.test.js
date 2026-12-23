@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createToastQueue, TOAST_DURATIONS } from "../../../../../../packages/winch-tui/src/state/toasts.ts";
+import { createToastQueue, TOAST_DURATIONS } from "../../../../../../../../plugins/server/tui/winch/src/state/toasts.ts";
 
 test("toast queue coalesces identical signatures, counts repeats, refreshes expiry and caps visible", () => {
   let t = 1000;

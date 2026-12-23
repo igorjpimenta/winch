@@ -5,6 +5,9 @@ winch from the fixed manifest `~/.winch/plugins.json`. They run inside winch,
 may declare migrations, extend existing capabilities, add a CLI namespace and
 run long-lived server tasks. Core owns the host; a plugin owns its provider
 code and tables. The host contract and manifest live in [README.md](README.md).
+The operator console `plugins/server/tui/winch/` is a standalone client
+package beside the plugins, launched by `winch tui`; it is not a manifest-loaded
+server plugin.
 
 ## Layout
 

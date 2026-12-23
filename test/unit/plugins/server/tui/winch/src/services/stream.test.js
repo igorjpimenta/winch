@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createOperatorStream } from "../../../../../../packages/winch-tui/src/services/stream.ts";
+import { createOperatorStream } from "../../../../../../../../plugins/server/tui/winch/src/services/stream.ts";
 
 const encoder = new TextEncoder();
 

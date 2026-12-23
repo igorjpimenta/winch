@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fuzzyMatch, fuzzyFilter } from "../../../../../../packages/winch-tui/src/core/fuzzy.ts";
+import { fuzzyMatch, fuzzyFilter } from "../../../../../../../../plugins/server/tui/winch/src/core/fuzzy.ts";
 
 test("fuzzyMatch scores exact/prefix/contiguous matches and rejects misses", () => {
   assert.equal(fuzzyMatch("", "anything").score, 0);

@@ -18,8 +18,8 @@ import {
   statusOptionsFor,
   actionDescriptors,
   findBacklogItem,
-} from "../../../../../../packages/winch-tui/src/state/viewModel.ts";
-import { createNavState, setView, setSubTab, setBacklogEpic, setFilter, setStatusFilter, setBacklogCollapsed, selectKey } from "../../../../../../packages/winch-tui/src/state/navigation.ts";
+} from "../../../../../../../../plugins/server/tui/winch/src/state/viewModel.ts";
+import { createNavState, setView, setSubTab, setBacklogEpic, setFilter, setStatusFilter, setBacklogCollapsed, selectKey } from "../../../../../../../../plugins/server/tui/winch/src/state/navigation.ts";
 
 const now = 1_700_000_000_000;
 

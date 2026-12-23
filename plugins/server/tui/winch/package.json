@@ -6,7 +6,8 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/igorjpimenta/winch.git"
+    "url": "git+https://github.com/igorjpimenta/winch.git",
+    "directory": "plugins/server/tui/winch"
   },
   "homepage": "https://github.com/igorjpimenta/winch",
   "publishConfig": {

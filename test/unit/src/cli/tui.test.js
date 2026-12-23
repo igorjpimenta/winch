@@ -48,7 +48,7 @@ test("resolveTuiEntry prefers the checkout package, then sibling, then ~/.winch"
 
   const coreRoot = path.join(root, "core");
   const home = path.join(root, "home");
-  const local = touchEntry(path.join(coreRoot, "packages", "winch-tui"));
+  const local = touchEntry(path.join(coreRoot, "plugins", "server", "tui", "winch"));
   assert.equal(resolveTuiEntry({ coreRoot, home }), local);
 
   const siblingRoot = path.join(root, "prefix");

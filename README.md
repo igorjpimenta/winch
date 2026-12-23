@@ -205,7 +205,7 @@ offered. `backlog_append` wakes the epic creator, not the task assignee.
 ## Operator console
 
 `@igorjpimenta/winch-tui` is a separate terminal console in
-`packages/winch-tui` (OpenTUI + SolidJS). It talks only to operator REST + SSE
+`plugins/server/tui/winch` (OpenTUI + SolidJS). It talks only to operator REST + SSE
 routes on the winch HTTP daemon, authenticated by the daemon's `WINCH_BEARER`
 plus per-run agent/session identity headers.
 
@@ -219,7 +219,7 @@ WINCH_BEARER="$WINCH_BEARER" winch tui --url http://127.0.0.1:38292
 
 `winch tui` is a launcher for the installed `@igorjpimenta/winch-tui` package
 and forwards its flags. From a repo checkout, run `bun install && bun run
-build` in `packages/winch-tui`, then `node bin/winch.js tui --url
+build` in `plugins/server/tui/winch`, then `node bin/winch.js tui --url
 http://127.0.0.1:38292` from the repo root.
 
 The daemon requires `WINCH_BEARER` to start; `/operator/*` shares that bearer
@@ -229,7 +229,7 @@ for repo/plugin actions) are audited in `operator-audit.jsonl` beside the
 store DB. Views: Queues (home), Backlog, Dispatch, Activity, Events. Runtime
 requires Bun ≥1.3.14 or Node ≥26.4, and the console requires an HTTP daemon; a
 stdio-only daemon exposes no `/operator/*` routes. TUI setup,
-views, keybindings and runtime: [Operator TUI](packages/winch-tui/README.md).
+views, keybindings and runtime: [Operator TUI](plugins/server/tui/winch/README.md).
 Daemon routes, identity headers, SSE, audit and action contracts:
 [Operator API](docs/operator-api.md).
 
@@ -394,7 +394,7 @@ directory. [Capabilities](src/capabilities/README.md).
 | Goal | Start here |
 | --- | --- |
 | Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
-| Run the operator console and operator API | [Operator TUI](packages/winch-tui/README.md) · [Operator API](docs/operator-api.md) |
+| Run the operator console and operator API | [Operator TUI](plugins/server/tui/winch/README.md) · [Operator API](docs/operator-api.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Capability registry, layers, capability read | [Capabilities](src/capabilities/README.md) |

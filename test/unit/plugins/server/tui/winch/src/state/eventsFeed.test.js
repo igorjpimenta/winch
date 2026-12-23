@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mergeEventRows, orderBufferedEvents, ingestEvent, resumeEvents, activeEventFilterChips, feedSinceForWindow } from "../../../../../../packages/winch-tui/src/state/eventsFeed.ts";
+import { mergeEventRows, orderBufferedEvents, ingestEvent, resumeEvents, activeEventFilterChips, feedSinceForWindow } from "../../../../../../../../plugins/server/tui/winch/src/state/eventsFeed.ts";
 
 test("mergeEventRows dedupes by id, orders ascending and caps at maxRows", () => {
   const rows = [{ id: 3, title: "c" }, { id: 1, title: "a" }];

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keymap, normalizeKey, isPrintableKey, isEditableInputKey, KEY_DEFINITIONS } from "../../../../../../packages/winch-tui/src/state/keymap.ts";
+import { keymap, normalizeKey, isPrintableKey, isEditableInputKey, KEY_DEFINITIONS } from "../../../../../../../../plugins/server/tui/winch/src/state/keymap.ts";
 
 test("normalizeKey canonicalizes arrows, modifiers, enter/esc aliases and capitals", () => {
   assert.equal(normalizeKey("Enter"), "enter");

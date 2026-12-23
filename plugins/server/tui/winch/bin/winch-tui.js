@@ -11,7 +11,7 @@ done
 DIR=$(cd -P "$(dirname "$SELF")" && pwd)
 ENTRY="$DIR/../dist/cli.js"
 if [ ! -f "$ENTRY" ]; then
-  echo "winch-tui: missing $ENTRY (run npm run build in packages/winch-tui)" >&2
+  echo "winch-tui: missing $ENTRY (run npm run build in plugins/server/tui/winch)" >&2
   exit 1
 fi
 if command -v bun >/dev/null 2>&1; then

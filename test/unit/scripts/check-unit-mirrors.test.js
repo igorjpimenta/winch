@@ -41,6 +41,15 @@ test("a unit test with no mirrored source is reported", (t) => {
   ]);
 });
 
+test("the TUI package mirrors TypeScript sources", (t) => {
+  const root = fixture(t, [
+    "package.json",
+    "plugins/server/tui/winch/src/state/viewModel.ts",
+    "test/unit/plugins/server/tui/winch/src/state/viewModel.test.js",
+  ]);
+  assert.deepEqual(findMirrorViolations(root), []);
+});
+
 test("non-test fixture files are ignored", (t) => {
   const root = fixture(t, [
     "package.json",

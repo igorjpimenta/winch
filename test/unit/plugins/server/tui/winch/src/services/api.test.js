@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createApiClient, OperatorApiError } from "../../../../../../packages/winch-tui/src/services/api.ts";
+import { createApiClient, OperatorApiError } from "../../../../../../../../plugins/server/tui/winch/src/services/api.ts";
 
 function recorder(handler) {
   const calls = [];
