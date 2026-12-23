@@ -230,7 +230,8 @@ export function buildBacklog(store, { epicId = null, recentEventLimit = RECENT_E
 
 export function buildQueues(store, { limit = null } = {}) {
   const maxLimit = parsePositiveLimit(limit, 20, 200);
-  const readyAll = readyTasks(store, {});
+  // Operator queues are not an agent capability offer; tagged ready tasks belong here too.
+  const readyAll = readyTasks(store, { ignoreCapabilities: true });
   const ready = readyAll.slice(0, maxLimit).map((entry, index) => ({
     ...nodeMeta(entry.task),
     taskId: entry.task.id,

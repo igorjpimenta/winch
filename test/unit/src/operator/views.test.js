@@ -65,6 +65,18 @@ test("queues: ready parity, human exclusion, totals, HITL artifacts/parents", ()
   assert.ok(ready2);
 });
 
+test("queues: include ready tasks whose tags require capabilities", () => {
+  const { story } = seedGraph();
+  const tagged = store.task.create({
+    storyId: story.id, title: "Tagged ready", status: "ready",
+    assigned: "builder", assigneeHarness: "codex", tags: ["gpu"],
+  });
+  const q = buildQueues(store, { limit: "50" });
+  assert.equal(q.readyTotal, 1);
+  assert.equal(q.ready[0].taskId, tagged.id);
+  assert.deepEqual(q.ready[0].tags, ["gpu"]);
+});
+
 test("queues: cap limit at 200 and reject invalid limit", () => {
   assert.equal(buildQueues(store, { limit: "999" }).limit, 200);
   assert.throws(() => buildQueues(store, { limit: "0" }), (e) => e.status === 400 && e.code === "invalid_args");
