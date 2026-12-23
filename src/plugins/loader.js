@@ -141,6 +141,104 @@ function makeRegistrationApi({
   };
 }
 
+function initialPlan({ manifest, coreVersion }) {
+  return {
+    manifestPath: manifest.path, manifestExists: manifest.exists, coreVersion,
+    plugins: [], extensions: new Map(), commands: new Map(), serverTasks: new Map(),
+  };
+}
+
+function readEntryPackage({ entry, manifest, coreVersion, fsImpl }) {
+  const meta = readPackageMetadata(entry.packageDir, { fsImpl });
+  if (!meta.exists || meta.error === "missing" || meta.error === "missing package.json") {
+    throw new Error(`plugin ${entry.spec}: not found at ${entry.packageDir} — install it or run winch doctor --fix (manifest ${manifest.path})`);
+  }
+  if (meta.error) throw new Error(`plugin ${entry.spec}: ${meta.error} (${meta.packageJsonPath})`);
+  const { pkg, entryFile } = meta;
+  if (!entry.absolute && pkg.name !== entry.spec) {
+    throw new Error(`plugin ${entry.spec}: package.json name ${JSON.stringify(pkg.name)} does not match the manifest key (${manifest.path})`);
+  }
+  if (pkg.version !== entry.pin) {
+    throw new Error(`plugin ${entry.spec}: installed version ${pkg.version} does not match manifest pin ${entry.pin} — run winch doctor --fix (${manifest.path})`);
+  }
+  const depVersion = coreDependencyVersion(pkg);
+  if (depVersion !== coreVersion) {
+    throw new Error(`plugin ${entry.spec}: requires @igorjpimenta/winch ${depVersion ?? "(undeclared)"}, running core is ${coreVersion} — core dependency differs from running core`);
+  }
+  if (!fsImpl.existsSync(entryFile)) throw new Error(`plugin ${entry.spec}: entry point ${entryFile} does not exist`);
+  return meta;
+}
+
+async function importPluginEntry({ entry, entryFile }) {
+  let module;
+  try {
+    module = await import(pathToFileURL(entryFile).href);
+  } catch (err) {
+    throw new Error(`plugin ${entry.spec}: import failed: ${err?.message ?? err}`);
+  }
+  const exported = module.default !== undefined ? module.default : module;
+  if (!isPlainObject(exported)) {
+    throw new Error(`plugin ${entry.spec}: invalid plugin export (expected { name, version, register })`);
+  }
+  return { module, exported };
+}
+
+function assertPluginIdentity({ entry, exported, pluginNames }) {
+  if (typeof exported.name !== "string" || !PLUGIN_NAME_RE.test(exported.name)) throw new Error(`plugin ${entry.spec}: invalid plugin name ${JSON.stringify(exported.name)}`);
+  if (pluginNames.has(exported.name)) throw new Error(`plugin ${entry.spec}: duplicate plugin name ${JSON.stringify(exported.name)}`);
+  if (exported.version !== entry.pin) throw new Error(`plugin ${entry.spec}: exported version ${JSON.stringify(exported.version)} does not match manifest pin ${entry.pin}`);
+  if (typeof exported.register !== "function") throw new Error(`plugin ${entry.spec}: invalid plugin export (register must be a function)`);
+  pluginNames.add(exported.name);
+}
+
+function pluginInfoFor({ exported, entry, pkg }) {
+  return { name: exported.name, version: exported.version, declaredVersion: entry.pin, installedVersion: pkg.version, packageName: pkg.name };
+}
+
+function registerPlugin({ exported, entry, api }) {
+  let registered;
+  try {
+    registered = exported.register(api);
+  } catch (err) {
+    const message = String(err?.message ?? "");
+    if (message.startsWith(`${exported.name}:`) || message.startsWith("plugin ")) throw err;
+    throw new Error(`plugin ${entry.spec}: register failed: ${err?.message ?? err}`);
+  }
+  if (registered && typeof registered.then === "function") throw new Error(`plugin ${entry.spec}: register must be synchronous`);
+}
+
+function pluginPlanEntry({ entry, prepared, pluginInfo, migrations, commands, serverTasks }) {
+  const { pkg, packageDir, meta, entryFile, module, exported } = prepared;
+  return {
+    name: exported.name, version: exported.version, declaredVersion: entry.pin,
+    installedVersion: pkg.version, packageName: pkg.name, spec: entry.spec,
+    absolute: entry.absolute, packageDir, packageJson: pkg,
+    packageJsonPath: meta.packageJsonPath, entryFile, module, pluginInfo,
+    migrations, commands, serverTasks,
+  };
+}
+
+async function preparePluginEntry({ entry, manifest, coreVersion, fsImpl }) {
+  const meta = readEntryPackage({ entry, manifest, coreVersion, fsImpl });
+  const { module, exported } = await importPluginEntry({ entry, entryFile: meta.entryFile });
+  return { meta, pkg: meta.pkg, packageDir: meta.packageDir, entryFile: meta.entryFile, module, exported };
+}
+
+function registerPluginEntry({ entry, prepared, plan, allCommands, allTasks, coreVersion }) {
+  const { exported, pkg } = prepared;
+  const pluginMigrations = [];
+  const pluginCommands = new Map();
+  const pluginTasks = new Map();
+  const pluginInfo = pluginInfoFor({ exported, entry, pkg });
+  const api = makeRegistrationApi({
+    pluginName: exported.name, coreVersion, pluginInfo, pluginMigrations,
+    pluginCommands, pluginTasks, extensions: plan.extensions, allCommands, allTasks,
+  });
+  registerPlugin({ exported, entry, api });
+  const migrations = [...pluginMigrations].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return pluginPlanEntry({ entry, prepared, pluginInfo, migrations, commands: pluginCommands, serverTasks: pluginTasks });
+}
+
 export async function loadPlugins({
   home = currentHome(),
   manifestPath = defaultManifestPath(home),
@@ -149,120 +247,18 @@ export async function loadPlugins({
   logger,
 } = {}) {
   const manifest = readManifestFile({ home, manifestPath, fsImpl });
-  const plan = {
-    manifestPath: manifest.path,
-    manifestExists: manifest.exists,
-    coreVersion,
-    plugins: [],
-    extensions: new Map(),
-    commands: new Map(),
-    serverTasks: new Map(),
-  };
+  const plan = initialPlan({ manifest, coreVersion });
   if (!manifest.exists) return plan;
-
   const allCommands = new Map();
   const allTasks = new Map();
   const pluginNames = new Set();
-
   for (const entry of manifest.entries) {
-    const meta = readPackageMetadata(entry.packageDir, { fsImpl });
-    if (!meta.exists || meta.error === "missing" || meta.error === "missing package.json") {
-      throw new Error(`plugin ${entry.spec}: not found at ${entry.packageDir} — install it or run winch doctor --fix (manifest ${manifest.path})`);
-    }
-    if (meta.error) {
-      throw new Error(`plugin ${entry.spec}: ${meta.error} (${entry.packageJsonPath})`);
-    }
-    const { pkg, packageDir, entryFile } = meta;
-    if (!entry.absolute && pkg.name !== entry.spec) {
-      throw new Error(`plugin ${entry.spec}: package.json name ${JSON.stringify(pkg.name)} does not match the manifest key (${manifest.path})`);
-    }
-    if (pkg.version !== entry.pin) {
-      throw new Error(`plugin ${entry.spec}: installed version ${pkg.version} does not match manifest pin ${entry.pin} — run winch doctor --fix (${manifest.path})`);
-    }
-    const depVersion = coreDependencyVersion(pkg);
-    if (depVersion !== coreVersion) {
-      throw new Error(`plugin ${entry.spec}: requires @igorjpimenta/winch ${depVersion ?? "(undeclared)"}, running core is ${coreVersion} — core dependency differs from running core`);
-    }
-    if (!fsImpl.existsSync(entryFile)) {
-      throw new Error(`plugin ${entry.spec}: entry point ${entryFile} does not exist`);
-    }
-    let module;
-    try {
-      module = await import(pathToFileURL(entryFile).href);
-    } catch (err) {
-      throw new Error(`plugin ${entry.spec}: import failed: ${err?.message ?? err}`);
-    }
-    const exported = module.default !== undefined ? module.default : module;
-    if (!isPlainObject(exported)) {
-      throw new Error(`plugin ${entry.spec}: invalid plugin export (expected { name, version, register })`);
-    }
-    if (typeof exported.name !== "string" || !PLUGIN_NAME_RE.test(exported.name)) {
-      throw new Error(`plugin ${entry.spec}: invalid plugin name ${JSON.stringify(exported.name)}`);
-    }
-    if (pluginNames.has(exported.name)) {
-      throw new Error(`plugin ${entry.spec}: duplicate plugin name ${JSON.stringify(exported.name)}`);
-    }
-    if (exported.version !== entry.pin) {
-      throw new Error(`plugin ${entry.spec}: exported version ${JSON.stringify(exported.version)} does not match manifest pin ${entry.pin}`);
-    }
-    if (typeof exported.register !== "function") {
-      throw new Error(`plugin ${entry.spec}: invalid plugin export (register must be a function)`);
-    }
-    pluginNames.add(exported.name);
-
-    const pluginMigrations = [];
-    const pluginCommands = new Map();
-    const pluginTasks = new Map();
-    const pluginInfo = {
-      name: exported.name,
-      version: exported.version,
-      declaredVersion: entry.pin,
-      installedVersion: pkg.version,
-      packageName: pkg.name,
-    };
-    const api = makeRegistrationApi({
-      pluginName: exported.name,
-      coreVersion,
-      pluginInfo,
-      pluginMigrations,
-      pluginCommands,
-      pluginTasks,
-      extensions: plan.extensions,
-      allCommands,
-      allTasks,
-    });
-    let registered;
-    try {
-      registered = exported.register(api);
-    } catch (err) {
-      if (String(err?.message ?? "").startsWith(`${exported.name}:`) || String(err?.message ?? "").startsWith("plugin ")) throw err;
-      throw new Error(`plugin ${entry.spec}: register failed: ${err?.message ?? err}`);
-    }
-    if (registered && typeof registered.then === "function") {
-      throw new Error(`plugin ${entry.spec}: register must be synchronous`);
-    }
-    const migrations = [...pluginMigrations].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    plan.plugins.push({
-      name: exported.name,
-      version: exported.version,
-      declaredVersion: entry.pin,
-      installedVersion: pkg.version,
-      packageName: pkg.name,
-      spec: entry.spec,
-      absolute: entry.absolute,
-      packageDir,
-      packageJson: pkg,
-      packageJsonPath: meta.packageJsonPath,
-      entryFile,
-      module,
-      pluginInfo,
-      migrations,
-      commands: pluginCommands,
-      serverTasks: pluginTasks,
-    });
-    logger?.info?.(`winch: loaded plugin ${exported.name}@${exported.version}`);
+    const prepared = await preparePluginEntry({ entry, manifest, coreVersion, fsImpl });
+    assertPluginIdentity({ entry, exported: prepared.exported, pluginNames });
+    const plugin = registerPluginEntry({ entry, prepared, plan, allCommands, allTasks, coreVersion });
+    plan.plugins.push(plugin);
+    logger?.info?.(`winch: loaded plugin ${plugin.name}@${plugin.version}`);
   }
-
   plan.commands = new Map([...allCommands.entries()].map(([namespace, info]) => [namespace, info.handler]));
   plan.serverTasks = new Map([...allTasks.entries()].map(([name, info]) => [name, info.start]));
   return plan;

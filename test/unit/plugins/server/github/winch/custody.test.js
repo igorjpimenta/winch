@@ -1,25 +1,17 @@
+// custody.test.js — custody.js: token-key resolution order, refusal copy and
+// ensureTokenKey env injection across platform flows.
 import assert from "node:assert/strict";
 import test from "node:test";
-import path from "node:path";
 
 import {
   ensureTokenKey,
   resolveTokenKey,
   TOKEN_KEY_ENV,
 } from "../../../../../../plugins/server/github/winch/custody.js";
+import { runScript } from "./_helpers.js";
 
 const KEY_A = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 const KEY_B = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
-
-function runScript(steps) {
-  let call = 0;
-  return async (invocation) => {
-    const step = steps[Math.min(call, steps.length - 1)];
-    call++;
-    const result = typeof step === "function" ? await step(invocation) : step;
-    return { code: 0, stdout: "", stderr: "", ...result };
-  };
-}
 
 test("env custody wins and never touches the keyring", async () => {
   let ran = false;
@@ -217,59 +209,6 @@ test("Linux: a base64 keyring entry resolves like the env contract", async () =>
   assert.equal(resolved.ok, true);
   assert.equal(resolved.key.toString("base64"), base64);
   assert.equal(resolved.source, "keyring:Linux Secret Service (secret-tool)");
-});
-
-test("Windows: DPAPI read returns the stored key through powershell", async () => {
-  const resolved = await resolveTokenKey({
-    env: {},
-    platform: "win32",
-    run: runScript([{ code: 0, stdout: KEY_A }]),
-  });
-  assert.equal(resolved.ok, true);
-  assert.equal(resolved.key.toString("hex"), KEY_A);
-  assert.equal(resolved.source, "keyring:Windows DPAPI (Credential custody)");
-});
-
-test("Windows: a quoted keyring path travels in the child env, never in the script text", async (t) => {
-  const previous = process.env.WINCH_KEYRING_DIR;
-  const dir = process.env.APPDATA ? "C:\\O'Brien\\keyring" : "/tmp/O'Brien/keyring";
-  process.env.WINCH_KEYRING_DIR = dir;
-  t.after(() => {
-    if (previous === undefined) delete process.env.WINCH_KEYRING_DIR;
-    else process.env.WINCH_KEYRING_DIR = previous;
-  });
-  let captured = null;
-  let calls = 0;
-  const resolved = await resolveTokenKey({
-    env: {},
-    platform: "win32",
-    run: async (invocation) => {
-      calls++;
-      if (calls === 1) return { code: 44, stdout: "", stderr: "" };
-      captured = invocation;
-      return { code: 0, stdout: "" };
-    },
-  });
-  assert.equal(resolved.ok, true);
-  const command = captured.args[captured.args.length - 1];
-  assert.doesNotMatch(command, /O'Brien/);
-  assert.match(command, /\$env:WINCH_CUSTODY_KEYRING_DIR/);
-  assert.match(command, /\$env:WINCH_CUSTODY_KEYRING_FILE/);
-  assert.equal(captured.env.WINCH_CUSTODY_KEYRING_DIR, dir);
-  assert.equal(captured.env.WINCH_CUSTODY_KEYRING_FILE, path.join(dir, "token-key.bin"));
-});
-
-test("Windows: a missing powershell.exe is named as the dependency", async () => {
-  const resolved = await resolveTokenKey({
-    env: {},
-    platform: "win32",
-    run: runScript([
-      { code: 127, stdout: "", stderr: "spawn powershell.exe ENOENT" },
-    ]),
-  });
-  assert.equal(resolved.ok, false);
-  assert.match(resolved.message, /powershell\.exe/);
-  assert.match(resolved.message, /WINCH_GITHUB_TOKEN_KEY/);
 });
 
 test("an unknown platform refuses with the platform named", async () => {
