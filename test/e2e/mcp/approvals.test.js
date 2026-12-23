@@ -28,6 +28,11 @@ const PROFILES = `profiles:
           heartbeat: [true]
     ask:
       backlog_update: true
+  planner:
+    tools:
+      backlog_poll_list: {}
+      backlog_poll_get: {}
+      backlog_poll_answer: {}
 `;
 
 function sleep(ms) {
@@ -66,11 +71,15 @@ function okCli(env, args) {
   return r.stdout ? JSON.parse(r.stdout) : null;
 }
 
-function seed({ dir, dbPath, home, tasks = 1, artifactChild = false }) {
+function seed({ dir, dbPath, home, tasks = 1, artifactChild = false, createdBy = null, epicHarness = null }) {
   mkdirSync(path.join(home, ".winch"), { recursive: true });
   writeFileSync(path.join(home, ".winch", "profiles.yaml"), PROFILES);
   const store = createStore({ dbPath });
-  const epic = store.epic.create({ title: "E2E", status: "in_progress" });
+  const epic = store.epic.create({ title: "E2E", status: "in_progress", createdBy });
+  if (epicHarness) {
+    store.db.prepare("UPDATE item_state SET assignee_harness=?, assignee_agent=? WHERE item_id=?")
+      .run(epicHarness, createdBy ?? "agent-a", epic.id);
+  }
   const story = store.story.create({ epicId: epic.id, title: "S2E", status: "in_progress" });
   const made = [];
   for (let i = 0; i < tasks; i++) {
@@ -103,9 +112,9 @@ function seed({ dir, dbPath, home, tasks = 1, artifactChild = false }) {
   return { epic, story, tasks: made, doneTask, hitlChild };
 }
 
-async function startServer(t, { home, dbPath }) {
+async function startServer(t, { home, dbPath }, envOverrides = {}) {
   const port = await freePort();
-  const env = baseEnv(home, dbPath);
+  const env = { ...baseEnv(home, dbPath), ...envOverrides };
   const child = spawn(NODE, [BIN, "serve", "--mcp", "http", "--port", String(port), "--host", "127.0.0.1"], {
     env,
     stdio: ["ignore", "pipe", "pipe"],
@@ -240,6 +249,44 @@ async function waitForHitl(env, predicate, timeoutMs = 5000) {
 
 async function openToken(env, profile = "worker") {
   return okCli(env, ["profile", "token", "add", "--profile", profile]).token;
+}
+
+function registerDispatchRoute(env, harness) {
+  const row = okCli(env, [
+    "webhook", "register",
+    "--topic", "dispatch",
+    "--harness", harness,
+    "--url", "http://127.0.0.1:1/wake",
+    "--bearer", "owner-route",
+  ]);
+  assert.equal(row.topic, "dispatch");
+  assert.equal(row.harness, harness);
+  assert.equal(row.state, "active");
+  return row;
+}
+
+async function waitForPoll(base, { profileToken, sessionId, agent, session, predicate, timeoutMs = 5000 }) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    const res = await callTool(base, {
+      profileToken,
+      sessionId,
+      name: "backlog_poll_list",
+      args: { winch_agent: agent, winch_session: session },
+      id: 900,
+    });
+    if (res.status === 200 && !res.message?.result?.isError) {
+      const body = toolBody(res);
+      const match = body.polls.find(predicate);
+      if (match) return { match, polls: body.polls };
+      last = body.polls;
+    } else {
+      last = res.text;
+    }
+    await sleep(50);
+  }
+  throw new Error(`approval poll did not appear: ${JSON.stringify(last)}`);
 }
 
 test("approve journey: HTTP call blocks, winch hitl lists approval, resolve approves and handler runs once", async (t) => {
@@ -493,4 +540,295 @@ test("boundaries journey: profile deny and schema precede ask, unparkable target
   assert.equal(unparkable.message.result.isError, true);
   assert.equal(toolBody(unparkable).code, "approval_target_unparkable");
   assert.equal(okCli(f.env, ["hitl"]).filter((r) => r.approval?.target === task.id).length, 0);
+});
+
+test("owner-first journey: epic owner poll approves at threshold and unblocks the HTTP call", async (t) => {
+  const f = setup(t, { createdBy: "planner", epicHarness: "test" });
+  registerDispatchRoute(f.env, "test");
+  const worker = await openToken(f.env, "worker");
+  const planner = await openToken(f.env, "planner");
+  const srv = await startServer(t, f);
+  const workerSession = await openSession(srv.base, worker);
+  const plannerSession = await openSession(srv.base, planner);
+  const task = f.tasks[0];
+  const args = {
+    taskId: task.id, heartbeat: true, comment: "owner approve",
+    winch_agent: "agent-a", winch_session: "s1",
+  };
+  const callP = callTool(srv.base, { profileToken: worker, sessionId: workerSession, name: "backlog_update", args, id: 61 });
+  const { match: poll } = await waitForPoll(srv.base, {
+    profileToken: planner, sessionId: plannerSession, agent: "planner", session: "ps1",
+    predicate: (p) => p.targetItemId === task.id && p.stage === "owner",
+  });
+  assert.equal(poll.ownerAgent, "planner");
+  assert.equal(poll.ownerHarness, "test");
+  assert.equal(poll.confidenceThreshold, 0.8);
+  assert.equal(poll.status, "pending");
+  assert.ok(poll.expiresAt > poll.requestedAt);
+
+  assert.equal(okCli(f.env, ["hitl"]).some((r) => r.approvalId === poll.approvalId), false);
+  const ownerRow = okCli(f.env, ["hitl", "--status", "owner"]).find((r) => r.approvalId === poll.approvalId);
+  assert.ok(ownerRow);
+  assert.equal(ownerRow.approval.stage, "owner");
+  assert.equal(ownerRow.status, "backlog");
+  assert.equal(ownerRow.approval.ownerAgent, "planner");
+
+  const got = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_get",
+    args: { itemId: poll.itemId, winch_agent: "planner", winch_session: "ps1" }, id: 62,
+  });
+  assert.equal(got.status, 200, got.text);
+  assert.equal(toolBody(got).poll.approvalId, poll.approvalId);
+  assert.equal(toolBody(got).poll.stage, "owner");
+
+  const answered = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "approve", confidence: 0.95, note: "owner ok",
+      winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 63,
+  });
+  assert.equal(answered.status, 200, answered.text);
+  assert.notEqual(answered.message.result.isError, true, answered.text);
+  const answerBody = toolBody(answered);
+  assert.equal(answerBody.final, true);
+  assert.equal(answerBody.escalated, false);
+  assert.equal(answerBody.outcome, "approved");
+  assert.equal(answerBody.reason, "owner_decision");
+  assert.equal(answerBody.humanMirror, false);
+  assert.equal(answerBody.decider, "planner");
+  assert.equal(answerBody.notify.ok, true);
+  assert.equal(answerBody.notify.notified, true);
+  assert.equal(answerBody.notify.waiters, 1);
+
+  const res = await callP;
+  assert.equal(res.status, 200, res.text);
+  assert.notEqual(res.message.result.isError, true, res.text);
+  const body = toolBody(res);
+  assert.equal(body.ok, true);
+  assert.equal(body.task.id, task.id);
+
+  const settled = okCli(f.env, ["hitl", "--status", "approved"]).find((r) => r.approvalId === poll.approvalId);
+  assert.ok(settled);
+  assert.equal(settled.approval.status, "approved");
+  assert.equal(settled.approval.stage, "resolved");
+  assert.equal(settled.approval.ownerDecision, "approved");
+  assert.equal(settled.approval.ownerConfidence, 0.95);
+  assert.equal(settled.approval.ownerNote, "owner ok");
+  assert.equal(settled.approval.decider, "planner");
+  assert.ok(settled.approval.consumedAt > 0);
+  assert.equal(settled.status, "done");
+  assert.deepEqual(okCli(f.env, ["hitl"]), []);
+});
+
+test("low-confidence escalation and mirror journey: owner escalates, human resolves, owner mirrors and HTTP completes", async (t) => {
+  const f = setup(t, { createdBy: "planner", epicHarness: "test" });
+  registerDispatchRoute(f.env, "test");
+  const worker = await openToken(f.env, "worker");
+  const planner = await openToken(f.env, "planner");
+  const srv = await startServer(t, f);
+  const workerSession = await openSession(srv.base, worker);
+  const plannerSession = await openSession(srv.base, planner);
+  const task = f.tasks[0];
+  const args = {
+    taskId: task.id, heartbeat: true, comment: "owner mirror",
+    winch_agent: "agent-a", winch_session: "s1",
+  };
+  const callP = callTool(srv.base, { profileToken: worker, sessionId: workerSession, name: "backlog_update", args, id: 71 });
+  const { match: poll } = await waitForPoll(srv.base, {
+    profileToken: planner, sessionId: plannerSession, agent: "planner", session: "ps1",
+    predicate: (p) => p.targetItemId === task.id && p.stage === "owner",
+  });
+
+  const low = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "approve", confidence: 0.3, note: "not sure",
+      winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 72,
+  });
+  assert.equal(low.status, 200, low.text);
+  assert.notEqual(low.message.result.isError, true, low.text);
+  const lowBody = toolBody(low);
+  assert.equal(lowBody.final, false);
+  assert.equal(lowBody.escalated, true);
+  assert.equal(lowBody.outcome, "escalated");
+  assert.equal(lowBody.reason, "low_confidence");
+  assert.equal(lowBody.stage, "human");
+  assert.equal("notify" in lowBody, false);
+  assert.equal(
+    await Promise.race([callP.then(() => true), sleep(150).then(() => false)]),
+    false,
+    "low confidence must not resolve the HTTP call",
+  );
+
+  const { match: humanRow } = await waitForHitl(
+    f.env,
+    (r) => r.approvalId === poll.approvalId && r.approval?.stage === "human" && r.approval?.status === "pending",
+  );
+  assert.equal(humanRow.status, "ready");
+  assert.equal(humanRow.approval.escalationReason, "low_confidence");
+  assert.equal(humanRow.approval.ownerDecision, "approved");
+  assert.equal(humanRow.approval.ownerConfidence, 0.3);
+  assert.equal(humanRow.approval.ownerNote, "not sure");
+
+  const human = okCli(f.env, ["hitl", "resolve", humanRow.taskId, "--approve", "--note", "human yes"]);
+  assert.equal(human.ok, true);
+  assert.equal(human.mirrorRequired, true);
+  assert.equal(human.stage, "mirror");
+  assert.equal(human.decision, "approved");
+  assert.equal(human.rewoken.agent, "planner");
+  assert.equal(human.rewoken.harness, "test");
+  assert.ok(human.rewoken.admissionId);
+  assert.equal(human.notified, false);
+  assert.equal(human.notify, null);
+  assert.equal(human.targetRestored, false);
+  assert.equal(
+    await Promise.race([callP.then(() => true), sleep(150).then(() => false)]),
+    false,
+    "a human decision waits for the owner mirror",
+  );
+
+  const { match: mirrorPoll } = await waitForPoll(srv.base, {
+    profileToken: planner, sessionId: plannerSession, agent: "planner", session: "ps1",
+    predicate: (p) => p.approvalId === poll.approvalId && p.stage === "mirror",
+  });
+  assert.equal(mirrorPoll.humanDecision, "approved");
+  assert.match(mirrorPoll.instructions, /human already decided/i);
+
+  const mirrorGot = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_get",
+    args: { approvalId: poll.approvalId, winch_agent: "planner", winch_session: "ps1" }, id: 73,
+  });
+  assert.equal(mirrorGot.status, 200, mirrorGot.text);
+  assert.equal(toolBody(mirrorGot).poll.stage, "mirror");
+  assert.equal(toolBody(mirrorGot).poll.humanDecision, "approved");
+
+  const conflict = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "deny", confidence: 0.9,
+      winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 74,
+  });
+  assert.equal(conflict.status, 200, conflict.text);
+  assert.equal(conflict.message.result.isError, true);
+  assert.match(conflict.message.result.content[0].text, /human decided approved/);
+
+  const mirrored = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "approve", confidence: 0.99, note: "mirrored",
+      winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 75,
+  });
+  assert.equal(mirrored.status, 200, mirrored.text);
+  assert.notEqual(mirrored.message.result.isError, true, mirrored.text);
+  const mirrorBody = toolBody(mirrored);
+  assert.equal(mirrorBody.final, true);
+  assert.equal(mirrorBody.humanMirror, true);
+  assert.equal(mirrorBody.outcome, "approved");
+  assert.equal(mirrorBody.decider, "operator");
+  assert.equal(mirrorBody.note, "human yes");
+  assert.equal(mirrorBody.notify.ok, true);
+  assert.equal(mirrorBody.notify.notified, true);
+  assert.equal(mirrorBody.notify.waiters, 1);
+
+  const res = await callP;
+  assert.equal(res.status, 200, res.text);
+  assert.notEqual(res.message.result.isError, true, res.text);
+  assert.equal(toolBody(res).task.id, task.id);
+
+  const finalRow = okCli(f.env, ["hitl", "--status", "approved"]).find((r) => r.approvalId === poll.approvalId);
+  assert.ok(finalRow);
+  assert.equal(finalRow.approval.status, "approved");
+  assert.equal(finalRow.approval.stage, "resolved");
+  assert.equal(finalRow.approval.humanDecision, "approved");
+  assert.equal(finalRow.approval.humanDecider, "operator");
+  assert.equal(finalRow.approval.humanNote, "human yes");
+  assert.equal(finalRow.approval.ownerDecision, "approved");
+  assert.equal(finalRow.approval.ownerConfidence, 0.99);
+  assert.equal(finalRow.approval.ownerNote, "mirrored");
+  assert.equal(finalRow.approval.decider, "operator");
+  assert.equal(finalRow.approval.note, "human yes");
+  assert.ok(finalRow.approval.consumedAt > 0);
+  assert.equal(finalRow.status, "done");
+  assert.deepEqual(okCli(f.env, ["hitl"]), []);
+});
+
+test("owner TTL journey: an unanswered owner poll expires to human and a missing route finalizes with the human verdict", async (t) => {
+  const f = setup(t, { createdBy: "planner", epicHarness: "test" });
+  const route = registerDispatchRoute(f.env, "test");
+  const worker = await openToken(f.env, "worker");
+  const srv = await startServer(t, f, { WINCH_APPROVAL_POLL_TTL_MS: "150" });
+  const workerSession = await openSession(srv.base, worker);
+  const task = f.tasks[0];
+  const args = {
+    taskId: task.id, heartbeat: true, comment: "owner ttl",
+    winch_agent: "agent-a", winch_session: "s1",
+  };
+  const callP = callTool(srv.base, { profileToken: worker, sessionId: workerSession, name: "backlog_update", args, id: 81 });
+  const { match: humanRow } = await waitForHitl(
+    f.env,
+    (r) => r.approval?.target === task.id && r.approval?.stage === "human" && r.approval?.status === "pending",
+  );
+  assert.equal(humanRow.status, "ready");
+  assert.equal(humanRow.approval.escalationReason, "ttl");
+  assert.equal(humanRow.approval.ownerAgent, "planner");
+  assert.equal(humanRow.approval.ownerHarness, "test");
+  assert.equal(humanRow.approval.ownerDecision, null);
+  assert.equal(humanRow.approval.ownerConfidence, null);
+  assert.equal(humanRow.approval.expiresAt, null);
+  assert.ok(humanRow.approval.escalatedAt >= humanRow.approval.requestedAt);
+
+  const revoked = okCli(f.env, ["webhook", "revoke", "--topic", "dispatch", "--id", route.id]);
+  assert.equal(revoked.revoked, `dispatch/${route.id}`);
+
+  const human = okCli(f.env, ["hitl", "resolve", humanRow.taskId, "--deny", "--note", "ttl no"]);
+  assert.equal(human.ok, true);
+  assert.equal(human.mirrorRequired, false);
+  assert.equal(human.rewoken, null);
+  assert.equal(human.stage, "resolved");
+  assert.equal(human.decision, "denied");
+  assert.equal(human.decider, "operator");
+  assert.equal(human.note, "ttl no");
+  assert.equal(human.targetRestored, true);
+  assert.equal(human.notified, true);
+  assert.equal(human.notify.ok, true);
+  assert.equal(human.notify.notified, true);
+  assert.equal(human.notify.waiters, 1);
+
+  const res = await callP;
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.message.result.isError, true);
+  const body = toolBody(res);
+  assert.equal(body.status, "approval_denied");
+  assert.equal(body.approvalId, humanRow.approvalId);
+  assert.equal(body.decision, "denied");
+  assert.equal(body.decider, "operator");
+  assert.equal(body.note, "ttl no");
+
+  const targetRead = await callTool(srv.base, {
+    profileToken: worker, sessionId: workerSession, name: "backlog_get",
+    args: { id: task.id, winch_agent: "agent-a", winch_session: "s1" }, id: 82,
+  });
+  assert.equal(targetRead.status, 200, targetRead.text);
+  assert.equal(toolBody(targetRead).task.status, "in_progress");
+  const finalRow = okCli(f.env, ["hitl", "--status", "denied"]).find((r) => r.approvalId === humanRow.approvalId);
+  assert.ok(finalRow);
+  assert.equal(finalRow.status, "cancelled");
+  assert.equal(finalRow.approval.status, "denied");
+  assert.equal(finalRow.approval.stage, "resolved");
+  assert.equal(finalRow.approval.escalationReason, "ttl");
+  assert.equal(finalRow.approval.ownerAgent, "planner");
+  assert.equal(finalRow.approval.humanDecision, "denied");
+  assert.equal(finalRow.approval.humanDecider, "operator");
+  assert.equal(finalRow.approval.humanNote, "ttl no");
+  assert.equal(finalRow.approval.decider, "operator");
+  assert.equal(finalRow.approval.note, "ttl no");
+  assert.deepEqual(okCli(f.env, ["hitl"]), []);
 });
