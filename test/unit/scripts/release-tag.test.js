@@ -1,3 +1,4 @@
+// release-tag.test.js — release-tag.mjs: tag admission, publish channel and registry tombstone gate.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -72,6 +73,14 @@ test("tag admission rejects malformed, mismatched, zero-padded and stale-date ta
   });
   assert.equal(stale.ok, false);
   assert.match(stale.error, /tag date 2026-12-20 != UTC date 2026-12-21/);
+
+  const betaZero = validateReleaseTag({
+    refName: "2026.12.21-beta.0",
+    packageVersion: "2026.12.21-beta.0",
+    today: "2026-12-21",
+  });
+  assert.equal(betaZero.ok, false);
+  assert.match(betaZero.error, /beta\.0 — same-day rebuilds start at beta\.1/);
 });
 
 test("registry gate publishes an unseen version", () => {

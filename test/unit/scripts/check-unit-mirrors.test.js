@@ -1,3 +1,4 @@
+// check-unit-mirrors.test.js — check-unit-mirrors.mjs: unit-test mirror policy lookup and violations.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
