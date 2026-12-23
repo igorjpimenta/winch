@@ -31,8 +31,16 @@ Published package:
 
 ```sh
 npm install -g @igorjpimenta/winch-tui
+WINCH_BEARER=... winch tui --url http://127.0.0.1:38292
+# or directly:
 WINCH_BEARER=... winch-tui --url http://127.0.0.1:38292
 ```
+
+`winch tui [--url URL]` launches the installed `@igorjpimenta/winch-tui`
+package (found in the checkout, beside the installed core package, in
+`~/.winch`, or through Node resolution) and forwards every flag to it. It
+needs the `winch` core CLI with the `tui` command; it does not open the store
+or load server plugins.
 
 From this repo:
 
@@ -41,6 +49,9 @@ cd packages/winch-tui
 bun install
 bun run build
 WINCH_BEARER=... ./bin/winch-tui.js --url http://127.0.0.1:38292
+# from the repo root:
+cd ../..
+WINCH_BEARER=... node bin/winch.js tui --url http://127.0.0.1:38292
 ```
 
 ## Environment and flags

@@ -9,6 +9,7 @@ export const USAGE = `usage: winch <command>
   hitl [--status S]                      list the human-in-the-loop queue (review children)
   resolve <taskId> [--note N]            human closes a HITL child; frees parked parents
   doctor [--fix]                         diagnose plugin pins and installed package versions; --fix installs exact pins
+  tui [--url URL]                        open the operator console against a running HTTP daemon
   plugins <namespace> <subcommand> …     plugin-provided commands (e.g. plugins github login|status|logout)
   webhook serve [--port N] [--host H] [--config JSON|PATH]  serve dispatch registration, recovery and the wake pump
   webhook bearer                           generate a dispatch bearer

@@ -13,6 +13,7 @@ test("usage lists every shipped command under its umbrella", () => {
     "capability provision <name> --item ID",
     "capability repo bind",
     "capability repo remote list",
+    "tui [--url URL]",
     "plugins <namespace> <subcommand>",
   ]) {
     assert.ok(USAGE.includes(line), `usage should mention ${line}`);

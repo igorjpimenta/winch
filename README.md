@@ -213,10 +213,14 @@ plus per-run agent/session identity headers.
 export WINCH_BEARER="$(openssl rand -hex 32)"
 winch serve --mcp http --port 38292
 
-cd packages/winch-tui && bun install && bun run build
-WINCH_BEARER="$WINCH_BEARER" \
-  ./packages/winch-tui/bin/winch-tui.js --url http://127.0.0.1:38292
+npm install -g @igorjpimenta/winch-tui
+WINCH_BEARER="$WINCH_BEARER" winch tui --url http://127.0.0.1:38292
 ```
+
+`winch tui` is a launcher for the installed `@igorjpimenta/winch-tui` package
+and forwards its flags. From a repo checkout, run `bun install && bun run
+build` in `packages/winch-tui`, then `node bin/winch.js tui --url
+http://127.0.0.1:38292` from the repo root.
 
 The daemon requires `WINCH_BEARER` to start; `/operator/*` shares that bearer
 and the local-only Host/Origin guard. Operator actions (Resolve HITL, resume
