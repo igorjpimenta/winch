@@ -15,6 +15,8 @@ if [ ! -f "$ENTRY" ]; then
   exit 1
 fi
 if command -v bun >/dev/null 2>&1; then
-  exec bun "$ENTRY" "$@"
+  # Bun resolves bare solid-js to its SSR server build unless the browser
+  # condition is set; OpenTUI's Solid runtime needs the client build.
+  exec bun --conditions=browser "$ENTRY" "$@"
 fi
 exec node "$ENTRY" "$@"
