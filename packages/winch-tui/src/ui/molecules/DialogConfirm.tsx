@@ -31,7 +31,7 @@ export function DialogConfirm(props: {
           {props.message}
         </text>
         <Show when={props.lines?.length}>
-          <box border borderStyle="single" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1} paddingY={1} width="100%">
+          <box border borderStyle="rounded" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1} paddingY={1} width="100%">
             <For each={props.lines}>{(line) => <text fg={theme.muted} wrapMode="word">{line}</text>}</For>
           </box>
         </Show>
@@ -41,7 +41,7 @@ export function DialogConfirm(props: {
           </text>
         </Show>
         <Show when={props.errorText}>
-          <box border borderStyle="single" borderColor={theme.danger} backgroundColor={theme.panelAlt} paddingX={1} width="100%">
+          <box border borderStyle="rounded" borderColor={theme.danger} backgroundColor={theme.panelAlt} paddingX={1} width="100%">
             <text fg={theme.danger} wrapMode="word">{props.errorText}</text>
           </box>
         </Show>

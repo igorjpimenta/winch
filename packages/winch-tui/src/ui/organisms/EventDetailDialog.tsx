@@ -1,4 +1,5 @@
 import { For, Show } from "solid-js";
+import { TextAttributes } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { DialogFrame, DialogFooterHints } from "../molecules/DialogFrame.tsx";
 import { theme } from "../theme.ts";
@@ -72,7 +73,7 @@ export function EventDetailDialog(props: {
     >
       <scrollbox width="100%" height={bodyHeight()} scrollY={true} scrollX={false}>
         <box gap={1} width="100%">
-        <box border borderStyle="single" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1} width="100%">
+        <box border borderStyle="rounded" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1} width="100%">
           <box flexDirection="column">
             <text fg={theme.text} wrapMode="word">{`${ev().item?.kind ?? "item"} ${ev().item?.id ?? "—"} ${ev().item?.title ?? ""}`}</text>
             <text fg={theme.muted}>{`${ev().fromStatus ?? "—"} → ${ev().toStatus ?? "—"} · actor @${ev().actor ?? "unknown"}${ev().actorHarness ? ` (${ev().actorHarness})` : ""}`}</text>
@@ -85,7 +86,7 @@ export function EventDetailDialog(props: {
             </Show>
           </box>
         </box>
-        <text fg={theme.accentAlt}>ITEM LINKS (jump to Backlog)</text>
+        <text fg={theme.accentAlt} attributes={TextAttributes.BOLD}>ITEM LINKS (jump to Backlog)</text>
         <Show when={props.links.length > 0} fallback={<text fg={theme.dim}>No item links in this event.</text>}>
           <For each={props.links}>
             {(link, idx) => (
@@ -105,8 +106,8 @@ export function EventDetailDialog(props: {
         <Show when={(ev().unblocked ?? []).length > 0}>
           <text fg={theme.muted}>{`unblocked: ${(ev().unblocked ?? []).map((u: any) => u.id).join(", ")}`}</text>
         </Show>
-        <text fg={theme.accentAlt}>ENVELOPE</text>
-        <box border borderStyle="single" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1} width="100%">
+        <text fg={theme.accentAlt} attributes={TextAttributes.BOLD}>ENVELOPE</text>
+        <box border borderStyle="rounded" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1} width="100%">
           <text fg={theme.muted} wrapMode="word">{envelope()}</text>
         </box>
         </box>

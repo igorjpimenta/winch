@@ -71,7 +71,7 @@ export function DialogSelect(props: {
     >
       <box flexDirection="row" gap={1} alignItems="center" width="100%" marginBottom={1}>
         <text fg={theme.accent}>›</text>
-        <box flexGrow={1} border borderStyle="single" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1} height={3}>
+        <box flexGrow={1} border borderStyle="rounded" borderColor={theme.border} backgroundColor={theme.bg} paddingX={1} height={3}>
           <input
             value={props.query}
             focused={true}

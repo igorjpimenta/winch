@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import { TextAttributes } from "@opentui/core";
+import { ContextStrip } from "../molecules/ContextStrip.tsx";
 import { ScrollList } from "../atoms/ScrollList.tsx";
 import { MasterDetail } from "../templates/MasterDetail.tsx";
 import { DetailHeader } from "../atoms/DetailHeader.tsx";
@@ -9,8 +10,8 @@ import { EmptyState } from "../atoms/EmptyState.tsx";
 import { SelectRow } from "../atoms/SelectRow.tsx";
 import { Spinner } from "../atoms/Spinner.tsx";
 import { DetailSection } from "../molecules/DetailSection.tsx";
-import { formatAge, formatList, formatPair, statusColor, statusGlyph, truncate } from "../format.ts";
-import { theme } from "../theme.ts";
+import { formatAge, formatPair, statusColor, statusGlyph, truncate } from "../format.ts";
+import { theme, glyphs } from "../theme.ts";
 
 const KIND_LABEL = { epic: "EPIC", story: "STORY", task: "TASK" };
 
@@ -19,7 +20,8 @@ export function BacklogView(props: any) {
   const selected = () => props.selectedRow;
   const tab = () => props.tabState;
   const width = () => props.width ?? 100;
-  const listWidth = () => Math.max(32, Math.floor(width() * (props.wide ? 0.52 : 1)) - 4);
+  const listWidth = () => Math.max(28, Math.floor(width() * (props.wide ? 0.46 : 1)) - 6);
+  const detailAccent = () => (selected()?.status === "blocked" && selected()?.kind === "task" ? theme.hitl : theme.accentAlt);
 
   function toolbar() {
     const filters = [];
@@ -28,23 +30,12 @@ export function BacklogView(props: any) {
     if (tab().statusFilter && tab().statusFilter !== "all") filters.push(`status:${tab().statusFilter}`);
     if (tab().showTerminal) filters.push("terminal:shown");
     return (
-      <box flexDirection="row" justifyContent="space-between" width="100%" paddingX={1} backgroundColor={theme.panel}>
-        <text fg={theme.muted}>
-          <span fg={theme.accent}>/</span>
-          {" filter  "}
-          <span fg={theme.accent}>e</span>
-          {" epic  "}
-          <span fg={theme.accent}>s</span>
-          {" status  "}
-          <span fg={theme.accent}>t</span>
-          {" terminal  "}
-          <span fg={theme.accent}>x</span>
-          {" clear"}
-        </text>
-        <text fg={theme.accentAlt} wrapMode="none">
-          {filters.join(" · ") || "epic: all · status: all · terminal hidden"}
-        </text>
-      </box>
+      <ContextStrip
+        label="BACKLOG TREE"
+        caption={props.wide ? "whole delivery graph · dependencies · gates · resume with g" : undefined}
+        rightText={filters.join(" · ") || "epic: all · status: all · terminal hidden"}
+        rightColor={filters.length ? theme.accentAlt : theme.dim}
+      />
     );
   }
 
@@ -67,7 +58,7 @@ export function BacklogView(props: any) {
           {(row) => {
             const isSelected = () => selected()?.key === row.key;
             const indent = () => "  ".repeat(row.depth ?? 0);
-            const fold = () => (row.hasChildren ? (row.folded ? "▸" : "▾") : " ");
+            const fold = () => (row.hasChildren ? (row.folded ? glyphs.folded : glyphs.expanded) : " ");
             const right = () => {
               const parts = [`P${row.priority ?? "—"}`];
               if (row.assigneeAgent) parts.push(formatPair(row.assigneeHarness, row.assigneeAgent));
@@ -86,14 +77,15 @@ export function BacklogView(props: any) {
                 id={`backlog-row-${row.key}`}
                 selected={isSelected()}
                 activeFocus={props.focus === "list" && !props.overlay}
+                accent={row.status === "blocked" ? theme.hitl : theme.accentAlt}
                 onSelect={() => props.onSelectRow?.(row.key, rows().indexOf(row))}
               >
                 <box flexDirection="row" gap={1} width="100%">
-                  <text fg={theme.dim}>{indent() + fold()}</text>
+                  <text fg={row.hasChildren ? theme.accentAlt : theme.dim}>{indent() + fold()}</text>
                   <text fg={statusColor(row.status)}>{statusGlyph(row.status)}</text>
                   <text fg={theme.accentAlt} flexShrink={0}>{kindLabel()}</text>
-                  <text fg={theme.accent} flexShrink={0}>{row.id}</text>
-                  <text fg={theme.text} attributes={isSelected() ? TextAttributes.BOLD : undefined} flexShrink={1}>
+                  <text fg={theme.accent} attributes={TextAttributes.BOLD} flexShrink={0}>{row.id}</text>
+                  <text fg={isSelected() ? theme.textStrong : theme.text} attributes={isSelected() ? TextAttributes.BOLD : undefined} flexShrink={1}>
                     {truncate(row.title, titleBudget())}
                   </text>
                   <box flexGrow={1} />
@@ -128,13 +120,34 @@ export function BacklogView(props: any) {
     const live = raw.claimedAt
       ? `claim ${formatPair(row.assigneeHarness, row.assigneeAgent)} · lease ${raw.leaseSeconds ?? "—"}s · expires ${raw.claimExpiresAt ? formatAge(raw.claimExpiresAt, props.now) : "—"}`
       : "no live claim";
+    const blockedGate = row.kind === "task" && row.status === "blocked";
     return (
       <DetailScroll>
         <DetailHeader
           kicker={`${String(raw.kind ?? row.kind).toUpperCase()} ${row.id}`}
           title={row.title}
           right={`${statusGlyph(row.status)} ${row.status}`}
+          rightColor={statusColor(row.status)}
+          accent={detailAccent()}
         />
+        <Show when={blockedGate}>
+          <box
+            flexDirection="row"
+            gap={1}
+            marginTop={1}
+            paddingX={1}
+            border
+            borderStyle="rounded"
+            borderColor={theme.hitl}
+            backgroundColor={theme.hitlSoft}
+            width="100%"
+          >
+            <text fg={theme.hitl} attributes={TextAttributes.BOLD}>{`${glyphs.brand} BLOCKED GATE`}</text>
+            <text fg={theme.text} flexShrink={1}>
+              release is parked — <span style={{ fg: theme.hitl, bold: true }}>g</span> resumes it
+            </text>
+          </box>
+        </Show>
         <DetailLine label="state" color={statusColor(row.status)}>
           {`${row.status} · priority P${raw.priority ?? "—"}${raw.size ? ` · size ${raw.size}` : ""}${raw.ownerTeam ? ` · team ${raw.ownerTeam}` : ""}${raw.executionKind ? ` · exec ${raw.executionKind}` : ""}`}
         </DetailLine>
@@ -217,7 +230,19 @@ export function BacklogView(props: any) {
       <Show when={props.error}>
         <box paddingX={1}><text fg={theme.danger}>{`fetch error: ${props.error} · Ctrl+R retry`}</text></box>
       </Show>
-      <MasterDetail wide={Boolean(props.wide)} overlay={Boolean(props.overlay)} focus={props.focus} renderList={list} renderDetail={detail} />
+      <MasterDetail
+        wide={Boolean(props.wide)}
+        overlay={Boolean(props.overlay)}
+        focus={props.focus}
+        listTitle="BACKLOG TREE"
+        listMeta={`${rows().length} rows`}
+        detailTitle="ITEM DETAIL"
+        detailMeta={selected()?.id ?? "no selection"}
+        listAccent={theme.accentAlt}
+        detailAccent={detailAccent()}
+        renderList={list}
+        renderDetail={detail}
+      />
     </box>
   );
 }

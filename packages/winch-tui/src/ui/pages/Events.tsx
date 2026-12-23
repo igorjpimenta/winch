@@ -3,9 +3,10 @@ import { TextAttributes } from "@opentui/core";
 import { EmptyState } from "../atoms/EmptyState.tsx";
 import { SelectRow } from "../atoms/SelectRow.tsx";
 import { Spinner } from "../atoms/Spinner.tsx";
+import { PaneBox } from "../atoms/PaneBox.tsx";
 import { formatClock, statusColor, truncate } from "../format.ts";
-import { theme } from "../theme.ts";
-import { currentTabKey, tabStateFor } from "../../state/navigation.ts";
+import { theme, glyphs } from "../theme.ts";
+import { tabStateFor } from "../../state/navigation.ts";
 
 export function EventsView(props: any) {
   const rows = () => props.rows ?? [];
@@ -41,16 +42,16 @@ export function EventsView(props: any) {
     const follow = () => Boolean(props.nav.events.follow);
     const filterText = () => (chips().length ? `filters: ${chips().join(" ")}` : "filters: none");
     return (
-      <box flexDirection="row" justifyContent="space-between" width="100%" paddingX={1} backgroundColor={theme.panel} gap={1}>
+      <box flexDirection="row" justifyContent="space-between" width="100%" paddingX={1} backgroundColor={theme.panelHeader} gap={1}>
         <text fg={theme.muted} flexShrink={1} wrapMode="none">
-          <span fg={theme.accent}>p</span>{" pause  "}
-          <span fg={theme.accent}>f</span>{" follow  "}
-          <span fg={theme.accent}>/</span>{" filter  "}
-          <span fg={theme.accent}>x</span>{" clear  "}
-          <span fg={theme.accent}>Enter</span>{" detail"}
+          <span style={{ fg: theme.accent, bold: true }}>p</span>{" pause  "}
+          <span style={{ fg: theme.accent, bold: true }}>f</span>{" follow  "}
+          <span style={{ fg: theme.accent, bold: true }}>/</span>{" filter  "}
+          <span style={{ fg: theme.accent, bold: true }}>x</span>{" clear  "}
+          <span style={{ fg: theme.accent, bold: true }}>Enter</span>{" detail"}
         </text>
-        <text fg={theme.accentAlt} wrapMode="none">{truncate(filterText(), Math.max(16, width() - 46))}</text>
-        <text fg={paused() ? theme.warn : follow() ? theme.ok : theme.muted} flexShrink={0}>
+        <text fg={theme.accentAlt} wrapMode="none">{truncate(filterText(), Math.max(16, width() - 48))}</text>
+        <text fg={paused() ? theme.warn : follow() ? theme.ok : theme.muted} attributes={TextAttributes.BOLD} flexShrink={0}>
           {paused() ? `paused · ${buffered()} buffered` : follow() ? "following" : "follow off"}
         </text>
       </box>
@@ -89,19 +90,20 @@ export function EventsView(props: any) {
                 id={`event-row-${row.key}`}
                 selected={isSelected()}
                 activeFocus={true}
+                accent={theme.accentAlt}
                 onSelect={() => props.onSelectRow?.(row.key, rows().indexOf(row))}
               >
                 <box flexDirection="row" gap={1} width="100%">
                   <text fg={theme.dim}>{`${String(row.id).padStart(4)}`}</text>
                   <text fg={theme.muted}>{formatClock(row.at)}</text>
-                  <text fg={statusColor(row.toStatus)}>{truncate(row.kind ?? "event", 18)}</text>
-                  <text fg={theme.accent}>{row.itemId ?? "—"}</text>
-                  <text fg={theme.text} attributes={isSelected() ? TextAttributes.BOLD : undefined} flexShrink={1}>
+                  <text fg={theme.accentAlt} attributes={TextAttributes.BOLD}>{truncate(row.kind ?? "event", 18)}</text>
+                  <text fg={theme.accent} attributes={TextAttributes.BOLD}>{row.itemId ?? "—"}</text>
+                  <text fg={isSelected() ? theme.textStrong : theme.text} attributes={isSelected() ? TextAttributes.BOLD : undefined} flexShrink={1}>
                     {truncate(row.itemTitle ?? row.task?.title ?? "", Math.max(10, width() - 64))}
                   </text>
                 </box>
                 <box flexDirection="row" gap={1} paddingLeft={5} width="100%">
-                  <text fg={theme.muted}>{transition()}</text>
+                  <text fg={statusColor(row.toStatus)}>{transition()}</text>
                   <text fg={theme.dim} flexShrink={1}>{truncate(context(), Math.max(10, width() - 32))}</text>
                 </box>
               </SelectRow>
@@ -112,17 +114,26 @@ export function EventsView(props: any) {
     );
   }
 
+  const paused = () => Boolean(props.nav.events.paused);
+  const follow = () => Boolean(props.nav.events.follow);
+
   return (
     <box flexDirection="column" flexGrow={1} width="100%">
       {toolbar()}
       <Show when={props.loading}><box paddingX={1}><Spinner label="refreshing events…" /></box></Show>
       <Show when={props.error}><box paddingX={1}><text fg={theme.danger}>{`fetch error: ${props.error} · Ctrl+R retry`}</text></box></Show>
-      <box flexDirection="column" flexGrow={1} width="100%" border borderStyle="single" borderColor={theme.border} backgroundColor={theme.panel} paddingX={1} overflow="hidden">
+      <PaneBox
+        focused={true}
+        flexGrow={1}
+        title="EVENT STREAM"
+        titleRight={`${rows().length} events`}
+        titleAccent={paused() ? theme.warn : follow() ? theme.ok : theme.muted}
+      >
         {feed()}
         <text fg={theme.dim} paddingLeft={1}>
-          {props.nav.events.follow ? "newest at bottom · follow tail · scroll up pauses follow" : "newest at bottom · follow paused · f follows tail"}
+          {follow() ? `${glyphs.dot} newest at bottom · follow tail · scroll up pauses follow` : `${glyphs.half} newest at bottom · follow paused · f follows tail`}
         </text>
-      </box>
+      </PaneBox>
     </box>
   );
 }

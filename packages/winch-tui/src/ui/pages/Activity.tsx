@@ -12,7 +12,7 @@ import { Spinner } from "../atoms/Spinner.tsx";
 import { DetailSection } from "../molecules/DetailSection.tsx";
 import { subtabListFor } from "../../state/viewModel.ts";
 import { formatAge, formatClock, formatCost, formatCountdown, formatDuration, formatPair, formatTokens, statusColor, statusGlyph, truncate } from "../format.ts";
-import { theme } from "../theme.ts";
+import { theme, glyphs } from "../theme.ts";
 
 export function ActivityView(props: any) {
   const subTab = () => props.nav.subTabs.activity;
@@ -22,17 +22,22 @@ export function ActivityView(props: any) {
   const selected = () => props.selectedRow;
   const now = () => props.now ?? Date.now();
   const width = () => props.width ?? 100;
-  const listWidth = () => Math.max(32, Math.floor(width() * (props.wide ? 0.52 : 1)) - 4);
+  const listWidth = () => Math.max(28, Math.floor(width() * (props.wide ? 0.46 : 1)) - 6);
 
   function usageStrip() {
     const us = snapshot()?.usageSummary;
     if (!us) return null;
     return (
-      <box width="100%" paddingX={1} backgroundColor={theme.panelAlt}>
-        <text fg={theme.muted}>
-          {"usage "}
-          <span fg={theme.accent}>all time</span>
-          {`: calls ${us.calls ?? 0} · in ${formatTokens(us.tokensIn)} · out ${formatTokens(us.tokensOut)} · cache ${formatTokens(us.cacheRead)} · ${formatCost(us.costUsd)} · tools ${us.toolCalls ?? 0}`}
+      <box width="100%" flexShrink={0} paddingX={1} backgroundColor={theme.panelAlt}>
+        <text wrapMode="word">
+          <span style={{ fg: theme.accentAlt, bold: true }}>{`${glyphs.dot} USAGE `}</span>
+          <span style={{ fg: theme.dim }}>all time </span>
+          <span style={{ fg: theme.muted }}>{`· calls `}</span><span style={{ fg: theme.text, bold: true }}>{String(us.calls ?? 0)}</span>
+          <span style={{ fg: theme.muted }}>{" · in "}</span><span style={{ fg: theme.text, bold: true }}>{formatTokens(us.tokensIn)}</span>
+          <span style={{ fg: theme.muted }}>{" · out "}</span><span style={{ fg: theme.text, bold: true }}>{formatTokens(us.tokensOut)}</span>
+          <span style={{ fg: theme.muted }}>{" · cache "}</span><span style={{ fg: theme.muted, bold: true }}>{formatTokens(us.cacheRead)}</span>
+          <span style={{ fg: theme.muted }}>{" · "}</span><span style={{ fg: theme.warn, bold: true }}>{formatCost(us.costUsd)}</span>
+          <span style={{ fg: theme.muted }}>{" · tools "}</span><span style={{ fg: theme.text, bold: true }}>{String(us.toolCalls ?? 0)}</span>
         </text>
       </box>
     );
@@ -60,17 +65,18 @@ export function ActivityView(props: any) {
                 id={`activity-row-${row.key}`}
                 selected={isSelected()}
                 activeFocus={props.focus === "list" && !props.overlay}
+                accent={urgent() ? theme.warn : theme.ok}
                 onSelect={() => props.onSelectRow?.(row.key, rows().indexOf(row))}
               >
                 <box flexDirection="row" gap={1} width="100%">
                   <text fg={statusColor(row.status)}>{`${statusGlyph(row.status)} ${row.status}`}</text>
-                  <text fg={theme.accent}>{row.itemId}</text>
-                  <text fg={theme.text} attributes={isSelected() ? TextAttributes.BOLD : undefined} flexShrink={1}>
+                  <text fg={theme.accent} attributes={TextAttributes.BOLD}>{row.itemId}</text>
+                  <text fg={isSelected() ? theme.textStrong : theme.text} attributes={isSelected() ? TextAttributes.BOLD : undefined} flexShrink={1}>
                     {truncate(row.itemTitle ?? "—", Math.max(10, listWidth() - 42))}
                   </text>
                   <text fg={theme.dim}>{`#${row.attemptNo ?? "—"}`}</text>
                   <box flexGrow={1} />
-                  <text fg={leaseColor()}>{formatCountdown(row.expiresAt, now())}</text>
+                  <text fg={leaseColor()} attributes={TextAttributes.BOLD}>{formatCountdown(row.expiresAt, now())}</text>
                 </box>
                 <text fg={theme.muted}>
                   {truncate(
@@ -97,8 +103,8 @@ export function ActivityView(props: any) {
     }
     return (
       <ScrollList selectedId={selected() ? `activity-row-${selected().key}` : null} focused={props.focus === "list" && !props.overlay}>
-        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelAlt}>
-          <text fg={theme.dim}>{"STATUS       ITEM                  #   PAIR             DURATION   GATE/RESULT"}</text>
+        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelHeader}>
+          <text fg={theme.dim} attributes={TextAttributes.BOLD}>{"STATUS       ITEM                  #   PAIR             DURATION   GATE/RESULT"}</text>
         </box>
         <For each={rows()}>
           {(row) => {
@@ -113,11 +119,12 @@ export function ActivityView(props: any) {
                 id={`activity-row-${row.key}`}
                 selected={isSelected()}
                 activeFocus={props.focus === "list" && !props.overlay}
+                accent={theme.accentAlt}
                 onSelect={() => props.onSelectRow?.(row.key, rows().indexOf(row))}
               >
                 <box flexDirection="row" gap={1} width="100%">
                   <text fg={statusColor(row.status)}>{`${statusGlyph(row.status)} ${row.status}`}</text>
-                  <text fg={theme.accent}>{truncate(`${row.itemId} ${row.itemTitle ?? ""}`, 24)}</text>
+                  <text fg={theme.accent} attributes={TextAttributes.BOLD}>{truncate(`${row.itemId} ${row.itemTitle ?? ""}`, 24)}</text>
                   <text fg={theme.dim}>{`#${row.attemptNo ?? "—"}`}</text>
                   <text fg={theme.muted}>{truncate(formatPair(row.harness, row.agentId), 16)}</text>
                   <text fg={theme.muted}>{duration()}</text>
@@ -142,8 +149,8 @@ export function ActivityView(props: any) {
     }
     return (
       <ScrollList selectedId={selected() ? `activity-row-${selected().key}` : null} focused={props.focus === "list" && !props.overlay}>
-        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelAlt}>
-          <text fg={theme.dim}>{"TIME      ITEM                  PAIR             MODEL          IN/OUT/CACHE      COST    TOOLS SRC"}</text>
+        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelHeader}>
+          <text fg={theme.dim} attributes={TextAttributes.BOLD}>{"TIME      ITEM                  PAIR             MODEL          IN/OUT/CACHE      COST    TOOLS SRC"}</text>
         </box>
         <For each={rows()}>
           {(row) => {
@@ -153,15 +160,16 @@ export function ActivityView(props: any) {
                 id={`activity-row-${row.key}`}
                 selected={isSelected()}
                 activeFocus={props.focus === "list" && !props.overlay}
+                accent={theme.warn}
                 onSelect={() => props.onSelectRow?.(row.key, rows().indexOf(row))}
               >
                 <box flexDirection="row" gap={1} width="100%">
                   <text fg={theme.muted}>{formatClock(row.at)}</text>
-                  <text fg={theme.accent}>{truncate(`${row.itemId} ${row.itemKind ?? ""}`, 20)}</text>
+                  <text fg={theme.accent} attributes={TextAttributes.BOLD}>{truncate(`${row.itemId} ${row.itemKind ?? ""}`, 20)}</text>
                   <text fg={theme.muted}>{truncate(formatPair(row.harness, row.agentId), 15)}</text>
                   <text fg={theme.text}>{truncate(row.model ?? "—", 13)}</text>
                   <text fg={theme.muted}>{`${formatTokens(row.tokensIn)}/${formatTokens(row.tokensOut)}/${formatTokens(row.cacheRead)}`}</text>
-                  <text fg={theme.warn}>{formatCost(row.costUsd)}</text>
+                  <text fg={theme.warn} attributes={TextAttributes.BOLD}>{formatCost(row.costUsd)}</text>
                   <text fg={theme.muted}>{String(row.toolCalls ?? 0)}</text>
                   <text fg={theme.dim}>{row.source ?? "—"}</text>
                 </box>
@@ -200,8 +208,8 @@ export function ActivityView(props: any) {
       };
       return (
         <DetailScroll>
-          <DetailHeader kicker={`ATTEMPT ${row.id} · #${row.attemptNo}`} title={row.itemTitle ?? row.itemId} right={`${statusGlyph(row.status)} ${row.status}`} />
-          <DetailLine label="item" color={theme.accent} onClick={undefined}>{`${row.itemId}${row.itemTitle ? ` · ${row.itemTitle}` : ""}`}</DetailLine>
+          <DetailHeader kicker={`ATTEMPT ${row.id} · #${row.attemptNo}`} title={row.itemTitle ?? row.itemId} right={`${statusGlyph(row.status)} ${row.status}`} rightColor={statusColor(row.status)} accent={isLive ? theme.ok : theme.accentAlt} />
+          <DetailLine label="item" color={theme.accent}>{`${row.itemId}${row.itemTitle ? ` · ${row.itemTitle}` : ""}`}</DetailLine>
           <DetailLine label="harness">{`${row.harness ?? "—"} · agent ${row.agentId ?? "—"} · session ${row.sessionId ?? "—"}`}</DetailLine>
           <DetailLine label="external">{row.externalSessionId ?? "—"}</DetailLine>
           <DetailLine label="consumer">{`${row.consumerId ?? "—"} · owner ${row.ownerInstance ?? "—"} · epoch ${row.leaseEpoch ?? 0}`}</DetailLine>
@@ -226,7 +234,7 @@ export function ActivityView(props: any) {
     }
     return (
       <DetailScroll>
-        <DetailHeader kicker={`USAGE #${row.id}`} title={row.model ?? "model —"} right={formatCost(row.costUsd)} />
+        <DetailHeader kicker={`USAGE #${row.id}`} title={row.model ?? "model —"} right={formatCost(row.costUsd)} rightColor={theme.warn} accent={theme.warn} />
         <DetailLine label="at">{`${formatClock(row.at)} · source ${row.source ?? "—"} · turn ${row.turnRef ?? "—"}`}</DetailLine>
         <DetailLine label="item" color={theme.accent}>{`${row.itemId}${row.itemKind ? ` (${row.itemKind})` : ""}`}</DetailLine>
         <DetailLine label="pair">{formatPair(row.harness, row.agentId)}</DetailLine>
@@ -238,13 +246,28 @@ export function ActivityView(props: any) {
     );
   }
 
+  const listTitle = () => (subTab() === "live" ? "LIVE ATTEMPTS" : subTab() === "attempts" ? "ATTEMPT HISTORY" : "USAGE LEDGER");
+  const detailTitle = () => (subTab() === "live" ? "LIVE DETAIL" : subTab() === "attempts" ? "ATTEMPT DETAIL" : "USAGE DETAIL");
+
   return (
     <box flexDirection="column" flexGrow={1} width="100%">
-      <SubTabs tabs={tabs()} current={subTab()} activeFilters={props.activeFilters} onSelect={(id) => props.onSelectSubTab?.(id)} />
+      <SubTabs tabs={tabs()} current={subTab()} activeFilters={props.activeFilters} accent={subTab() === "live" ? theme.ok : theme.accentAlt} onSelect={(id) => props.onSelectSubTab?.(id)} />
       <Show when={subTab() === "usage"}>{usageStrip()}</Show>
       <Show when={props.loading}><box paddingX={1}><Spinner label="refreshing activity…" /></box></Show>
       <Show when={props.error}><box paddingX={1}><text fg={theme.danger}>{`fetch error: ${props.error} · Ctrl+R retry`}</text></box></Show>
-      <MasterDetail wide={Boolean(props.wide)} overlay={Boolean(props.overlay)} focus={props.focus} renderList={list} renderDetail={detail} />
+      <MasterDetail
+        wide={Boolean(props.wide)}
+        overlay={Boolean(props.overlay)}
+        focus={props.focus}
+        listTitle={listTitle()}
+        listMeta={`${rows().length} shown`}
+        detailTitle={detailTitle()}
+        detailMeta={selected()?.id ?? "no selection"}
+        listAccent={subTab() === "live" ? theme.ok : theme.accentAlt}
+        detailAccent={subTab() === "live" ? theme.ok : theme.accentAlt}
+        renderList={list}
+        renderDetail={detail}
+      />
     </box>
   );
 }

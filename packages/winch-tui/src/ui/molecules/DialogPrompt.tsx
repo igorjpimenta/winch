@@ -55,7 +55,7 @@ export function DialogPrompt(props: {
           {(field, idx) => (
             <box flexDirection="column" width="100%" gap={0}>
               <box flexDirection="row" justifyContent="space-between" width="100%">
-                <text fg={theme.text} attributes={TextAttributes.BOLD}>
+                <text fg={theme.textStrong} attributes={TextAttributes.BOLD}>
                   {`${field().label}${field().required ? " *" : ""}`}
                 </text>
                 <Show when={field().hint}>
@@ -65,9 +65,9 @@ export function DialogPrompt(props: {
               <box
                 width="100%"
                 border
-                borderStyle="single"
+                borderStyle="rounded"
                 borderColor={field().error ? theme.danger : props.focusIndex === idx && !props.pending ? theme.accent : theme.border}
-                backgroundColor={theme.panelAlt}
+                backgroundColor={theme.bg}
                 paddingX={1}
                 height={3}
               >
@@ -85,7 +85,7 @@ export function DialogPrompt(props: {
           )}
         </Index>
         <Show when={props.errorText}>
-          <box border borderStyle="single" borderColor={theme.danger} backgroundColor={theme.panelAlt} paddingX={1} paddingY={0} width="100%">
+          <box border borderStyle="rounded" borderColor={theme.danger} backgroundColor={theme.panelAlt} paddingX={1} paddingY={0} width="100%">
             <text fg={theme.danger} wrapMode="word">{props.errorText}</text>
           </box>
         </Show>

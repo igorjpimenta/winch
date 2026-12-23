@@ -27,8 +27,7 @@ export function ScrollList(props: {
       width={props.width}
       scrollY={true}
       scrollX={false}
-      border={props.focused ? ["left"] : undefined}
-      borderColor={props.focused ? theme.accent : theme.border}
+      scrollbarOptions={{ showArrows: false, trackOptions: { backgroundColor: theme.panel, foregroundColor: theme.border } }}
     >
       {props.children}
     </scrollbox>

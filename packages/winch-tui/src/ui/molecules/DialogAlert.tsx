@@ -37,7 +37,7 @@ export function DialogAlert(props: {
       <box gap={1} width="100%">
         <text fg={toneColor()} wrapMode="word">{props.message}</text>
         <Show when={props.lines?.length}>
-          <box border borderStyle="single" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1} paddingY={1} width="100%">
+          <box border borderStyle="rounded" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1} paddingY={1} width="100%">
             <For each={props.lines}>{(line) => <text fg={theme.text} wrapMode="word">{line}</text>}</For>
           </box>
         </Show>

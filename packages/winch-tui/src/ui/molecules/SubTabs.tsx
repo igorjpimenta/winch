@@ -1,16 +1,25 @@
 import { For, Show } from "solid-js";
 import { TextAttributes } from "@opentui/core";
-import { theme } from "../theme.ts";
-import { glyphs } from "../theme.ts";
+import { theme, glyphs } from "../theme.ts";
 
 export function SubTabs(props: {
   tabs: Array<{ id: string; label: string; count?: number }>;
   current: string | null;
   activeFilters?: Array<{ field: string; label: string; value: string }>;
+  accent?: string;
   onSelect: (id: string) => void;
 }) {
+  const accent = () => props.accent ?? theme.accent;
   return (
-    <box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0} paddingX={1} paddingY={0} backgroundColor={theme.panel}>
+    <box
+      flexDirection="row"
+      justifyContent="space-between"
+      width="100%"
+      flexShrink={0}
+      paddingX={1}
+      gap={1}
+      backgroundColor={theme.panelHeader}
+    >
       <box flexDirection="row" gap={1}>
         <For each={props.tabs}>
           {(tab) => {
@@ -23,17 +32,17 @@ export function SubTabs(props: {
                 onMouseUp={() => props.onSelect(tab.id)}
               >
                 <text
-                  fg={active() ? theme.accent : theme.muted}
+                  fg={active() ? accent() : theme.muted}
                   attributes={active() ? TextAttributes.BOLD : undefined}
                 >
-                  {active() ? `[${label()}]` : ` ${label()} `}
+                  {`${active() ? glyphs.dot : " "} ${label()}`}
                 </text>
               </box>
             );
           }}
         </For>
       </box>
-      <box flexDirection="row" gap={1} alignItems="center">
+      <box flexDirection="row" gap={1} alignItems="center" flexShrink={0}>
         <For each={props.activeFilters ?? []}>
           {(chip) => (
             <text fg={theme.accentAlt} bg={theme.chipBg}>

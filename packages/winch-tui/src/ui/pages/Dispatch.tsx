@@ -13,7 +13,7 @@ import { DetailSection } from "../molecules/DetailSection.tsx";
 import { KbdLine } from "../molecules/KbdLine.tsx";
 import { actionDescriptors, subtabListFor } from "../../state/viewModel.ts";
 import { formatAge, formatClock, formatCountdown, formatPair, statusColor, statusGlyph, truncate } from "../format.ts";
-import { theme } from "../theme.ts";
+import { theme, glyphs } from "../theme.ts";
 
 export function DispatchView(props: any) {
   const subTab = () => props.nav.subTabs.dispatch;
@@ -23,20 +23,23 @@ export function DispatchView(props: any) {
   const selected = () => props.selectedRow;
   const now = () => props.now ?? Date.now();
   const width = () => props.width ?? 100;
-  const listWidth = () => Math.max(32, Math.floor(width() * (props.wide ? 0.52 : 1)) - 4);
+  const listWidth = () => Math.max(28, Math.floor(width() * (props.wide ? 0.46 : 1)) - 6);
 
   function summaryStrip() {
     const s = summary();
     if (!s) return null;
-    const fmt = (obj: any, keys: string[]) => keys.map((k) => `${k} ${obj?.[k] ?? 0}`).join(" · ");
+    const fmt = (obj: any, keys: string[]) => keys.map((k) => `${obj?.[k] ?? 0} ${k}`).join(" · ");
     return (
-      <box flexDirection="row" width="100%" flexShrink={0} paddingX={1} backgroundColor={theme.panelAlt}>
+      <box flexDirection="row" width="100%" flexShrink={0} paddingX={1} gap={2} backgroundColor={theme.panelAlt}>
         <text wrapMode="word">
-          <span fg={theme.ok}>{`endpoints ${fmt(s.endpoints, ["active", "suspect", "disabled"])}`}</span>
-          <span fg={theme.dim}>{"  ·  "}</span>
-          <span fg={theme.warn}>{`deliveries ${fmt(s.deliveries, ["pending", "delivering", "delivered", "dead", "cancelled"])}`}</span>
-          <span fg={theme.dim}>{"  ·  "}</span>
-          <span fg={theme.info}>{`admissions ${fmt(s.admissions, ["queued", "offered", "accepted", "active", "expired", "done", "cancelled"])}`}</span>
+          <span style={{ fg: theme.ok, bold: true }}>{`${glyphs.dot} ENDPOINTS `}</span>
+          <span style={{ fg: theme.muted }}>{fmt(s.endpoints, ["active", "suspect", "disabled"])}</span>
+          <span style={{ fg: theme.dim }}>{"  │  "}</span>
+          <span style={{ fg: theme.warn, bold: true }}>DELIVERIES </span>
+          <span style={{ fg: theme.muted }}>{fmt(s.deliveries, ["pending", "dead", "delivered"])}</span>
+          <span style={{ fg: theme.dim }}>{"  │  "}</span>
+          <span style={{ fg: theme.accentAlt, bold: true }}>ADMISSIONS </span>
+          <span style={{ fg: theme.muted }}>{fmt(s.admissions, ["queued", "offered", "active"])}</span>
         </text>
       </box>
     );
@@ -53,8 +56,8 @@ export function DispatchView(props: any) {
     }
     return (
       <ScrollList selectedId={selected() ? `dispatch-row-${selected().key}` : null} focused={props.focus === "list" && !props.overlay}>
-        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelAlt}>
-          <text fg={theme.dim}>{"STATE       TOPIC/ID                      HARNESS        FAIL"}</text>
+        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelHeader}>
+          <text fg={theme.dim} attributes={TextAttributes.BOLD}>{"STATE       TOPIC/ID                      HARNESS        FAIL"}</text>
         </box>
         <For each={rows()}>
           {(row) => {
@@ -65,15 +68,16 @@ export function DispatchView(props: any) {
                 id={`dispatch-row-${row.key}`}
                 selected={isSelected()}
                 activeFocus={props.focus === "list" && !props.overlay}
+                accent={row.state === "suspect" || row.state === "disabled" ? theme.warn : theme.accent}
                 onSelect={() => props.onSelectRow?.(row.key, rows().indexOf(row))}
               >
                 <box flexDirection="row" gap={1} width="100%">
                   <text fg={statusColor(row.state)}>{`${statusGlyph(row.state)} ${row.state}`}</text>
-                  <text fg={theme.accent}>{truncate(`${row.topic}/${row.id}`, 28)}</text>
+                  <text fg={theme.accent} attributes={TextAttributes.BOLD}>{truncate(`${row.topic}/${row.id}`, 28)}</text>
                   <text fg={theme.muted}>{truncate(row.harness ?? "—", 12)}</text>
                   <text fg={row.failureCount ? theme.warn : theme.dim}>{String(row.failureCount ?? 0)}</text>
                   <box flexGrow={1} />
-                  <text fg={theme.dim}>{truncate(row.lastError ?? lease(), Math.max(8, listWidth() / 4))}</text>
+                  <text fg={row.lastError ? theme.danger : theme.dim}>{truncate(row.lastError ?? lease(), Math.max(8, listWidth() / 4))}</text>
                 </box>
               </SelectRow>
             );
@@ -94,8 +98,8 @@ export function DispatchView(props: any) {
     }
     return (
       <ScrollList selectedId={selected() ? `dispatch-row-${selected().key}` : null} focused={props.focus === "list" && !props.overlay}>
-        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelAlt}>
-          <text fg={theme.dim}>{"STATUS        TOPIC/CONSUMER          ADM#     TRY  LAST"}</text>
+        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelHeader}>
+          <text fg={theme.dim} attributes={TextAttributes.BOLD}>{"STATUS        TOPIC/CONSUMER          ADM#     TRY  LAST"}</text>
         </box>
         <For each={rows()}>
           {(row) => {
@@ -105,11 +109,12 @@ export function DispatchView(props: any) {
                 id={`dispatch-row-${row.key}`}
                 selected={isSelected()}
                 activeFocus={props.focus === "list" && !props.overlay}
+                accent={row.status === "dead" ? theme.danger : theme.accent}
                 onSelect={() => props.onSelectRow?.(row.key, rows().indexOf(row))}
               >
                 <box flexDirection="row" gap={1} width="100%">
                   <text fg={statusColor(row.status)}>{`${statusGlyph(row.status)} ${row.status}`}</text>
-                  <text fg={theme.accent}>{truncate(row.consumerId ?? "—", 22)}</text>
+                  <text fg={theme.accent} attributes={TextAttributes.BOLD}>{truncate(row.consumerId ?? "—", 22)}</text>
                   <text fg={theme.muted}>{truncate(row.admissionId ?? "—", 12)}</text>
                   <text fg={theme.muted}>{`#${row.attemptNo ?? "—"}`}</text>
                   <text fg={theme.muted}>{`${row.attempts ?? 0}×`}</text>
@@ -136,8 +141,8 @@ export function DispatchView(props: any) {
     }
     return (
       <ScrollList selectedId={selected() ? `dispatch-row-${selected().key}` : null} focused={props.focus === "list" && !props.overlay}>
-        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelAlt}>
-          <text fg={theme.dim}>{"STATUS        KIND      ITEM                  PAIR              OFFERS  ATTEMPT"}</text>
+        <box flexDirection="row" gap={1} paddingX={1} backgroundColor={theme.panelHeader}>
+          <text fg={theme.dim} attributes={TextAttributes.BOLD}>{"STATUS        KIND      ITEM                  PAIR              OFFERS  ATTEMPT"}</text>
         </box>
         <For each={rows()}>
           {(row) => {
@@ -147,6 +152,7 @@ export function DispatchView(props: any) {
                 id={`dispatch-row-${row.key}`}
                 selected={isSelected()}
                 activeFocus={props.focus === "list" && !props.overlay}
+                accent={theme.accentAlt}
                 onSelect={() => props.onSelectRow?.(row.key, rows().indexOf(row))}
               >
                 <box flexDirection="row" gap={1} width="100%">
@@ -186,7 +192,7 @@ export function DispatchView(props: any) {
       const matchingAdmissions = () => (props.snapshots.dispatch?.admissions ?? []).filter((a: any) => a.harness === row.harness).slice(0, 5);
       return (
         <DetailScroll>
-          <DetailHeader kicker={`ENDPOINT ${row.topic}/${row.id}`} title={row.executorId ?? row.id} right={`${statusGlyph(row.state)} ${row.state}`} />
+          <DetailHeader kicker={`ENDPOINT ${row.topic}/${row.id}`} title={row.executorId ?? row.id} right={`${statusGlyph(row.state)} ${row.state}`} rightColor={statusColor(row.state)} accent={row.state === "suspect" ? theme.warn : theme.accent} />
           <DetailLine label="state" color={statusColor(row.state)}>{`${statusGlyph(row.state)} ${row.state} · harness ${row.harness ?? "—"} · executor ${row.executorId ?? "—"}`}</DetailLine>
           <DetailLine label="url">{row.url}</DetailLine>
           <DetailLine label="host/path">{row.hostPath}</DetailLine>
@@ -220,7 +226,7 @@ export function DispatchView(props: any) {
     if (subTab() === "deliveries") {
       return (
         <DetailScroll>
-          <DetailHeader kicker={`DELIVERY ${row.id}`} title={row.consumerId ?? "consumer"} right={`${statusGlyph(row.status)} ${row.status}`} />
+          <DetailHeader kicker={`DELIVERY ${row.id}`} title={row.consumerId ?? "consumer"} right={`${statusGlyph(row.status)} ${row.status}`} rightColor={statusColor(row.status)} accent={row.status === "dead" ? theme.danger : theme.accent} />
           <DetailLine label="status" color={statusColor(row.status)}>{statusGlyph(row.status) + " " + row.status}</DetailLine>
           <DetailLine label="admission">{`${row.admissionId} · attempt #${row.attemptNo} · event ${row.eventId ?? "—"}`}</DetailLine>
           <DetailLine label="attempts">{`${row.attempts ?? 0}`}</DetailLine>
@@ -231,7 +237,7 @@ export function DispatchView(props: any) {
           <DetailLine label="settledAt">{row.settledAt ? formatClock(row.settledAt) : "—"}</DetailLine>
           <DetailLine label="deadAt">{row.deadAt ? formatClock(row.deadAt) : "—"}</DetailLine>
           <Show when={row.lastError}>
-            <DetailSection title="ERROR">
+            <DetailSection title="ERROR" accent={theme.danger}>
               <text fg={theme.danger} wrapMode="word">{row.lastError}</text>
             </DetailSection>
           </Show>
@@ -242,7 +248,7 @@ export function DispatchView(props: any) {
     }
     return (
       <DetailScroll>
-        <DetailHeader kicker={`ADMISSION ${row.id}`} title={row.itemTitle ?? row.itemId} right={`${statusGlyph(row.status)} ${row.status}`} />
+        <DetailHeader kicker={`ADMISSION ${row.id}`} title={row.itemTitle ?? row.itemId} right={`${statusGlyph(row.status)} ${row.status}`} rightColor={statusColor(row.status)} accent={theme.accentAlt} />
         <DetailLine label="status" color={statusColor(row.status)}>{statusGlyph(row.status) + " " + row.status}</DetailLine>
         <DetailLine label="kind/item">{`${row.kind} · ${row.itemId}${row.itemTitle ? ` ${row.itemTitle}` : ""}`}</DetailLine>
         <DetailLine label="pair">{formatPair(row.harness, row.agentId)}</DetailLine>
@@ -257,13 +263,26 @@ export function DispatchView(props: any) {
     );
   }
 
+  const detailTitle = () => (subTab() === "endpoints" ? "ENDPOINT DETAIL" : subTab() === "deliveries" ? "DELIVERY DETAIL" : "ADMISSION DETAIL");
+  const listTitle = () => (subTab() === "endpoints" ? "ENDPOINT LIST" : subTab() === "deliveries" ? "DELIVERY LIST" : "ADMISSION LIST");
+
   return (
     <box flexDirection="column" flexGrow={1} width="100%">
       <SubTabs tabs={tabs()} current={subTab()} activeFilters={props.activeFilters} onSelect={(id) => props.onSelectSubTab?.(id)} />
       {summaryStrip()}
       <Show when={props.loading}><box paddingX={1}><Spinner label="refreshing dispatch…" /></box></Show>
       <Show when={props.error}><box paddingX={1}><text fg={theme.danger}>{`fetch error: ${props.error} · Ctrl+R retry`}</text></box></Show>
-      <MasterDetail wide={Boolean(props.wide)} overlay={Boolean(props.overlay)} focus={props.focus} renderList={list} renderDetail={detail} />
+      <MasterDetail
+        wide={Boolean(props.wide)}
+        overlay={Boolean(props.overlay)}
+        focus={props.focus}
+        listTitle={listTitle()}
+        listMeta={`${rows().length} shown`}
+        detailTitle={detailTitle()}
+        detailMeta={selected()?.id ?? "no selection"}
+        renderList={list}
+        renderDetail={detail}
+      />
     </box>
   );
 }

@@ -80,7 +80,7 @@ import {
 } from "./state/palette.ts";
 import { keymap, normalizeKey } from "./state/keymap.ts";
 import { createToastQueue } from "./state/toasts.ts";
-import { theme } from "./ui/theme.ts";
+import { theme, glyphs } from "./ui/theme.ts";
 import { Header } from "./ui/molecules/Header.tsx";
 import { TopTabs } from "./ui/molecules/TopTabs.tsx";
 import { Footer } from "./ui/molecules/Footer.tsx";
@@ -1499,7 +1499,7 @@ export function App(props: any) {
     const n = nav();
     const ids: string[] = [];
     if (n.focus === "detail" || n.overlay) {
-      ids.push("detail.back", "app.palette", "app.help");
+      ids.push("detail.back");
     } else if (n.view === "queues") {
       ids.push("queue.resolve", "queue.resume", "queue.assign", "queue.capability", "filter.open", "filter.status", "filter.clear", "focus.detail");
     } else if (n.view === "backlog") {
@@ -1512,7 +1512,7 @@ export function App(props: any) {
     } else if (n.view === "events") {
       ids.push("events.pause", "events.follow", "filter.open", "filter.clear", "open.detail");
     }
-    ids.push("history.back", "app.palette");
+    ids.push("history.back");
     const descriptors = n.view === "queues" || n.view === "backlog" ? actionDescriptors(n, snapshots()) : [];
     const unavailable = new Set(descriptors.filter((d: any) => !d.available).map((d: any) => {
       if (d.id === "hitl-resolve") return "queue.resolve";
@@ -1523,11 +1523,12 @@ export function App(props: any) {
     }));
     const disabled = (id: string) => (unavailable.has(id) ? "unavailable" : null);
     const seen = new Set<string>();
-    return keymap.footerHints(ids, { disabled }).filter((h: any) => {
+    const hints = keymap.footerHints(ids, { disabled }).filter((h: any) => {
       if (seen.has(h.id)) return false;
       seen.add(h.id);
       return true;
     }).map((h: any) => ({ key: h.key, label: h.label, disabled: h.disabled }));
+    return width() < 100 ? hints.slice(0, 5) : hints;
   };
 
   const paletteEntries = () => paletteContents(topModal()).entries;
@@ -1544,24 +1545,41 @@ export function App(props: any) {
           <Show
             when={bootState() === "loading"}
             fallback={
-              <box flexGrow={1} flexDirection="column" alignItems="center" justifyContent="center" paddingX={4} gap={1}>
-                <text fg={theme.danger} attributes={TextAttributes.BOLD}>{bootError()?.title ?? "Startup failed"}</text>
-                <text fg={theme.text} wrapMode="word">{bootError()?.message ?? ""}</text>
-                <text fg={theme.muted} wrapMode="word">{bootError()?.hint ?? ""}</text>
-                <Show when={bootError()?.code}>
-                  <text fg={theme.dim}>{`code ${bootError()?.code}${bootError()?.status ? ` · HTTP ${bootError()?.status}` : ""}`}</text>
-                </Show>
-                <box marginTop={1} flexDirection="row" gap={2}>
-                  <text fg={theme.muted}><span fg={theme.accent}>Enter</span> / <span fg={theme.accent}>r</span> retry</text>
-                  <text fg={theme.muted}><span fg={theme.accent}>q</span> / <span fg={theme.accent}>Ctrl+C</span> quit</text>
+              <box flexGrow={1} flexDirection="column" alignItems="center" justifyContent="center" paddingX={2}>
+                <box width={Math.max(30, Math.min(72, width() - 2))} border borderStyle="rounded" borderColor={theme.danger} backgroundColor={theme.panel} paddingX={2} paddingY={1} gap={1} flexDirection="column">
+                  <box flexDirection="row" justifyContent="space-between" alignItems="center" width="100%" gap={2}>
+                    <text>
+                      <span style={{ fg: theme.accent, bold: true }}>◆ WINCH</span>
+                      <span style={{ fg: theme.dim }}> / </span>
+                      <span style={{ fg: theme.muted }}>operator console</span>
+                    </text>
+                    <text fg={theme.danger} bg={theme.dangerSoft} attributes={TextAttributes.BOLD}> STARTUP BLOCKED </text>
+                  </box>
+                  <box width="100%" height={1} backgroundColor={theme.borderSoft} />
+                  <text fg={theme.textStrong} attributes={TextAttributes.BOLD}>{bootError()?.title ?? "Startup failed"}</text>
+                  <text fg={theme.text} wrapMode="word">{bootError()?.message ?? ""}</text>
+                  <box width="100%" border borderStyle="rounded" borderColor={theme.border} backgroundColor={theme.panelAlt} paddingX={1}>
+                    <text fg={theme.muted} wrapMode="word">{bootError()?.hint ?? ""}</text>
+                  </box>
+                  <Show when={bootError()?.code}>
+                    <text fg={theme.dim}>{`code ${bootError()?.code}${bootError()?.status ? ` · HTTP ${bootError()?.status}` : ""}`}</text>
+                  </Show>
+                  <box flexDirection="row" gap={2} flexWrap="wrap">
+                    <text fg={theme.muted}><span style={{ fg: theme.accent, bold: true }}>Enter</span> / <span style={{ fg: theme.accent, bold: true }}>r</span> retry</text>
+                    <text fg={theme.muted}><span style={{ fg: theme.accent, bold: true }}>q</span> / <span style={{ fg: theme.accent, bold: true }}>Ctrl+C</span> quit</text>
+                  </box>
+                  <text fg={theme.dim}>{`daemon ${cfg().baseUrl}`}</text>
                 </box>
-                <text fg={theme.dim}>{`daemon ${cfg().baseUrl}`}</text>
               </box>
             }
           >
             <box flexGrow={1} flexDirection="column" alignItems="center" justifyContent="center" gap={1}>
-              <text fg={theme.accent} attributes={TextAttributes.BOLD}>winch-tui</text>
-              <text fg={theme.muted}>{`connecting to ${cfg().baseUrl}…`}</text>
+              <text>
+                <span style={{ fg: theme.accent, bold: true }}>◆ WINCH</span>
+                <span style={{ fg: theme.dim }}> / </span>
+                <span style={{ fg: theme.muted }}>operator console</span>
+              </text>
+              <text fg={theme.muted}>{`${glyphs.half} connecting to ${cfg().baseUrl}…`}</text>
               <text fg={theme.dim}>{`agent ${cfg().agent} · session ${cfg().session}`}</text>
             </box>
           </Show>
@@ -1571,9 +1589,11 @@ export function App(props: any) {
           baseUrl={cfg().baseUrl}
           status={streamState().status}
           cursor={Math.max(Number(streamState().cursor ?? 0), Number(streamState().serverCursor ?? 0))}
+          agent={cfg().agent}
+          compact={width() < 100}
         />
         <TopTabs currentView={nav().view} badges={tabBadgeMap()} onSelect={(view: string) => switchView(view)} />
-        <box width="100%" height={banner() ? undefined : 0} flexShrink={0} paddingX={banner() ? 1 : 0} backgroundColor={banner() ? (banner()?.tone === "error" ? "#3a1519" : "#3a3015") : undefined} onMouseUp={() => setBanner(null)}>
+        <box width="100%" height={banner() ? undefined : 0} flexShrink={0} paddingX={banner() ? 1 : 0} backgroundColor={banner() ? (banner()?.tone === "error" ? theme.dangerSoft : theme.warnSoft) : undefined} onMouseUp={() => setBanner(null)}>
           <Show when={banner()}>
             <text fg={banner()?.tone === "error" ? theme.danger : theme.warning} wrapMode="word">
               {`${banner()?.tone === "error" ? "×" : "!"} ${banner()?.text ?? ""}  · Esc dismiss`}

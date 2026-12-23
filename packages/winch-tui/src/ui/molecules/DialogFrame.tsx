@@ -1,7 +1,7 @@
 import { Show } from "solid-js";
 import { TextAttributes } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
-import { theme } from "../theme.ts";
+import { theme, glyphs } from "../theme.ts";
 
 export type DialogSize = "medium" | "large" | "xlarge";
 
@@ -16,11 +16,13 @@ export function DialogFrame(props: {
   size?: DialogSize;
   zIndex?: number;
   width?: number;
+  accent?: string;
   children?: any;
   footer?: any;
 }) {
   const dimensions = useTerminalDimensions();
   const width = () => props.width ?? dialogWidth(props.size, dimensions().width);
+  const accent = () => props.accent ?? theme.accent;
   return (
     <box
       position="absolute"
@@ -37,20 +39,22 @@ export function DialogFrame(props: {
         width={width()}
         border
         borderStyle="rounded"
-        borderColor={theme.accent}
+        borderColor={accent()}
         backgroundColor={theme.panel}
         paddingX={2}
         paddingY={1}
         gap={1}
       >
-        <box flexDirection="row" justifyContent="space-between" width="100%" gap={2}>
-          <text attributes={TextAttributes.BOLD} fg={theme.accent}>
+        <box flexDirection="row" justifyContent="space-between" width="100%" gap={2} alignItems="center">
+          <text attributes={TextAttributes.BOLD} fg={theme.textStrong}>
+            <span style={{ fg: accent() }}>{`${glyphs.brand} `}</span>
             {props.title}
           </text>
           <Show when={props.subtitle}>
-            <text fg={theme.muted}>{props.subtitle}</text>
+            <text fg={theme.muted} bg={theme.chipBg}>{` ${props.subtitle} `}</text>
           </Show>
         </box>
+        <box width="100%" height={1} backgroundColor={theme.borderSoft} />
         <box width="100%">{props.children}</box>
         <Show when={props.footer}>
           <box width="100%" marginTop={0}>
@@ -67,7 +71,7 @@ export function DialogFooterHints(props: { hints: Array<{ key: string; label: st
     <box flexDirection="row" flexWrap="wrap" gap={2}>
       {props.hints.map((hint) => (
         <text fg={hint.disabled ? theme.dim : theme.muted}>
-          <span fg={hint.disabled ? theme.dim : theme.accent}>{hint.key}</span>
+          <span style={{ fg: hint.disabled ? theme.dim : theme.accent, bold: true }}>{hint.key}</span>
           {` ${hint.label}${hint.disabled && hint.reason ? ` (${hint.reason})` : ""}`}
         </text>
       ))}
