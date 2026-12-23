@@ -616,6 +616,17 @@ export function actionDescriptors(nav, snapshots) {
     else if (row.status === "in_progress") add("assign", "Assign / unassign", "a", dis("in_progress tasks cannot be reassigned"));
     else add("assign", "Assign / unassign", "a", dis("select a task in Queues"));
     add("capability-verb", "Run capability verb", "c", avail());
+  } else if (view === "backlog") {
+    // Blocked gate tasks live in the backlog tree, not in the ready/HITL queues.
+    const canResume = row?.kind === "task" && row.status === "blocked";
+    add("hitl-resolve", "Resolve HITL", "r", dis("select a HITL child in Queues › HITL"), null);
+    if (canResume) add("resume", "Resume gate", "g", avail());
+    else {
+      const reason = !row ? "no row selected" : row.kind !== "task" ? "select a blocked task in Backlog" : "selected task is not blocked";
+      add("resume", "Resume gate", "g", dis(reason), null);
+    }
+    add("assign", "Assign / unassign", "a", dis("select a task in Queues"), null);
+    add("capability-verb", "Run capability verb", "c", dis("select a row in Queues"), null);
   } else {
     const reason = view === "queues" ? "no row selected" : "select a task in Queues";
     add("hitl-resolve", "Resolve HITL", "r", dis(view === "queues" ? "no row selected" : "select a HITL child in Queues › HITL"), null);

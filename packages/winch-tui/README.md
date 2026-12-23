@@ -80,7 +80,7 @@ with selection intact.
 | Global (root) | `Ctrl+P` command palette (fuzzy view/sub-tab/action/utility/item jumps via `/operator/search`), `?` help, `q` quit, `Ctrl+C` cancel dialog/input (quit only at root), `Ctrl+R` retry failed fetches/reconnect stream |
 | Navigation | `1`–`5` views, `[`/`]` cycle sub-tabs, `j`/`k` or arrows move, `PgUp`/`PgDn`/`Home`/`End`, `Tab` focus/detail, `Enter` open detail, `Alt+←`/`Alt+→` jump history (cap 50), `/` filter, `s` cycle status filter, `x` clear filters |
 | Queues | `r` resolve HITL (optional note), `g` resume gate (confirm), `a` assign/unassign task (tags), `c` run a capability verb (repo/plugin) |
-| Backlog | `h`/`l` or left/right fold/expand, `e` epic picker, `t` toggle terminal items |
+| Backlog | `h`/`l` or left/right fold/expand, `e` epic picker, `t` toggle terminal items, `g` resume the selected blocked gate task |
 | Dispatch | `w` test selected endpoint (per-target results; failures offer revoke), `W` revoke with confirmation |
 | Activity | Inspect live attempts, attempts/history, usage totals |
 | Events | `p` pause/resume ingestion (pause buffers), `f` follow tail, `Enter` event detail; item links jump to Backlog with history |

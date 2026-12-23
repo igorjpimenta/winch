@@ -151,7 +151,7 @@ export const KEY_DEFINITIONS: KeyDefinition[] = [
   { id: "filter.status", layer: "root", keys: ["s"], display: "s", label: "status", description: "Cycle status filter", group: "Navigation", hint: true },
 
   { id: "queue.resolve", layer: "root", keys: ["r"], display: "r", label: "resolve", description: "Resolve the selected HITL child", group: "Queues", hint: true },
-  { id: "queue.resume", layer: "root", keys: ["g"], display: "g", label: "resume", description: "Resume a blocked gate", group: "Queues", hint: true },
+  { id: "queue.resume", layer: "root", keys: ["g"], display: "g", label: "resume", description: "Resume a blocked gate in Queues or Backlog", group: "Queues", hint: true },
   { id: "queue.assign", layer: "root", keys: ["a"], display: "a", label: "assign", description: "Assign or unassign the selected task", group: "Queues", hint: true },
   { id: "queue.capability", layer: "root", keys: ["c"], display: "c", label: "capability", description: "Run a capability verb (repo, plugins)", group: "Queues", hint: true },
 

@@ -231,6 +231,36 @@ test("resume gate confirm posts resume for selected blocked task", async () => {
   }
 });
 
+test("resume gate is reachable from Backlog for blocked gate tasks absent from Queues", async () => {
+  const server = createFakeServer({
+    mutate: (s: any) => {
+      s.queues.hitl = [];
+      s.queues.hitlTotal = 0;
+      s.backlog.epics[0].stories[0].tasks.push({
+        id: "T-30", kind: "task", title: "Release gate", status: "blocked", priority: 1,
+        description: "Awaiting release", acceptance: "", assigneeAgent: "builder", assigneeHarness: "codex",
+        gateType: "release", capabilities: ["release"], attemptCount: 1, artifacts: [], recentEvents: [],
+        deps: { outgoing: [], incoming: [] }, children: [],
+      });
+    },
+  });
+  const app = await renderApp({ server });
+  try {
+    await app.key("2");
+    await app.wait("Epic one");
+    for (let i = 0; i < 4; i++) await app.key("j");
+    await app.wait("Awaiting release");
+    await app.key("g");
+    await app.wait("Resume gate");
+    expect(app.frame()).toContain("Resume this blocked gate for T-30?");
+    await app.enter();
+    await app.wait("Resumed gate T-30");
+    expect(server.calls.actions[0]).toEqual({ action: "resume", body: { taskId: "T-30" } });
+  } finally {
+    await app.dispose();
+  }
+});
+
 test("capability verb validates required fields and JSON args before posting", async () => {
   const server = createFakeServer({ mutate: (s: any) => { s.queues.hitl = []; s.queues.hitlTotal = 0; } });
   const app = await renderApp({ server });

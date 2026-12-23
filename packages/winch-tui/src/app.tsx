@@ -1381,7 +1381,7 @@ export function App(props: any) {
         openActionFromSelection("hitl-resolve");
         return;
       case "queue.resume":
-        if (n.view !== "queues") return;
+        if (n.view !== "queues" && n.view !== "backlog") return;
         openActionFromSelection("resume");
         return;
       case "queue.assign":
@@ -1503,7 +1503,7 @@ export function App(props: any) {
     } else if (n.view === "queues") {
       ids.push("queue.resolve", "queue.resume", "queue.assign", "queue.capability", "filter.open", "filter.status", "filter.clear", "focus.detail");
     } else if (n.view === "backlog") {
-      ids.push("backlog.toggleFold", "backlog.epic", "backlog.terminal", "filter.status", "filter.open", "filter.clear", "focus.detail");
+      ids.push("backlog.toggleFold", "queue.resume", "backlog.epic", "backlog.terminal", "filter.status", "filter.open", "filter.clear", "focus.detail");
     } else if (n.view === "dispatch") {
       if (n.subTabs.dispatch === "endpoints") ids.push("dispatch.test", "dispatch.revoke");
       ids.push("subtabs.prev", "filter.status", "filter.open", "filter.clear", "focus.detail");
@@ -1513,7 +1513,7 @@ export function App(props: any) {
       ids.push("events.pause", "events.follow", "filter.open", "filter.clear", "open.detail");
     }
     ids.push("history.back", "app.palette");
-    const descriptors = n.view === "queues" ? actionDescriptors(n, snapshots()) : [];
+    const descriptors = n.view === "queues" || n.view === "backlog" ? actionDescriptors(n, snapshots()) : [];
     const unavailable = new Set(descriptors.filter((d: any) => !d.available).map((d: any) => {
       if (d.id === "hitl-resolve") return "queue.resolve";
       if (d.id === "resume") return "queue.resume";

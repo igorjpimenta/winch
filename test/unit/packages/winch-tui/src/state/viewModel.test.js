@@ -250,6 +250,29 @@ test("action descriptors gate HITL resolve, resume, assign, capability-verb and 
   assert.equal(descs.find((d) => d.id === "webhook-test").available, false);
 });
 
+test("backlog action descriptors enable resume only on a selected blocked task", () => {
+  const snaps = snapshot();
+  snaps.backlog.epics[0].stories[0].tasks.push({
+    id: "T-31", kind: "task", title: "Release gate", status: "blocked", priority: 1,
+    assigneeAgent: "builder", assigneeHarness: "codex", gateType: "release", capabilities: [], attemptCount: 1, children: [],
+  });
+  let nav = selectKey(setView(createNavState(), "backlog"), "T-31", 0);
+  let byId = Object.fromEntries(actionDescriptors(nav, snaps).map((d) => [d.id, d]));
+  assert.equal(byId.resume.available, true);
+  assert.equal(byId.resume.target.id, "T-31");
+  assert.equal(byId["hitl-resolve"].available, false);
+  assert.equal(byId.assign.available, false);
+  assert.equal(byId["capability-verb"].available, false);
+  nav = selectKey(setView(createNavState(), "backlog"), "T-1", 0);
+  byId = Object.fromEntries(actionDescriptors(nav, snaps).map((d) => [d.id, d]));
+  assert.equal(byId.resume.available, false);
+  assert.match(byId.resume.reason, /not blocked/);
+  nav = selectKey(setView(createNavState(), "backlog"), "S-1", 0);
+  byId = Object.fromEntries(actionDescriptors(nav, snaps).map((d) => [d.id, d]));
+  assert.equal(byId.resume.available, false);
+  assert.match(byId.resume.reason, /blocked task/);
+});
+
 test("findBacklogItem locates nested items and returns ancestors", () => {
   const snaps = snapshot();
   const found = findBacklogItem(snaps.backlog, "T-1");
