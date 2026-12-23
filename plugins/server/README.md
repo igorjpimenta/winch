@@ -21,6 +21,10 @@ background server tasks.
 |---|---|---|---|---|
 | `github` | `@igorjpimenta/winch-github` | `repo` `prepare` verbs `create`, `push`, `pr_open`, `sync`; local-only `github` block in the `repo` read | `winch-github-<calver>` | [GitHub plugin](github/winch/README.md) |
 
+The standalone operator console `@igorjpimenta/winch-tui` lives beside the
+server plugins in [`tui/winch/`](tui/winch/README.md). It is a client package
+launched with `winch tui`, not a manifest-loaded server plugin.
+
 ## Manifest
 
 The manifest is fixed at `~/.winch/plugins.json`. It is a JSON object with a

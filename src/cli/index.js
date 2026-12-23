@@ -12,6 +12,7 @@ import { runServe } from "./serve.js";
 import { runWebhook } from "./webhook.js";
 import { runCapability } from "./capability.js";
 import { runDoctorCommand, runPluginsCommand } from "./plugins.js";
+import { runTui } from "./tui.js";
 
 export { resolveDbPath };
 
@@ -35,6 +36,10 @@ export async function runCli(argv) {
   }
   if (cmd === "doctor") {
     await runDoctorCommand({ rest });
+    return;
+  }
+  if (cmd === "tui") {
+    await runTui({ rest });
     return;
   }
   let plan;

@@ -8,6 +8,7 @@ publish by hand.
 | --- | --- | --- |
 | `YYYY.MM.DD` (bare) | `@igorjpimenta/winch` | `latest` |
 | `YYYY.MM.DD-beta.N` | `@igorjpimenta/winch` | `beta` |
+| `winch-tui-<calver>` | `@igorjpimenta/winch-tui` | `beta`, or `latest` for a stable |
 | `winch-openclaw-<calver>` | `@igorjpimenta/winch-openclaw` | `beta`, or `latest` for a stable |
 | `winch-opencode-<calver>` | `@igorjpimenta/winch-opencode` | `beta`, or `latest` for a stable |
 | `winch-github-<calver>` | `@igorjpimenta/winch-github` | `beta`, or `latest` for a stable |
@@ -19,10 +20,17 @@ Tag admission (enforced by the workflow, per package):
 3. the tag's date must equal the UTC publish date;
 4. a version the registry has ever held is refused — a live version skips the
    publish (re-runs stay green), an unpublished tombstone fails hard;
-5. core runs `npm ci` and `npm test` before publishing, so a tag whose tests
-   fail publishes nothing.
+5. core runs `npm ci` and `npm test` before publishing; the TUI runs its
+   package tests, build and `--version` check; a tag whose tests fail publishes
+   nothing.
 
 Every tag gets an idempotent GitHub release with the npm link in its notes.
+
+### TUI package
+
+`@igorjpimenta/winch-tui` is an independent release line with its own
+trusted-publisher entry (`publish.yml`, job `tui`) and first-publish
+bootstrap in `plugins/server/tui/winch`.
 
 ### Plugin package order
 
@@ -45,10 +53,11 @@ stored token. Each package needs its entry created once on npmjs.com — package
 a freshly created entry can take hours before the exchange accepts it, and the
 first publish within two days or the entry expires uneditable.
 
-A package that has never been on npmjs — including `@igorjpimenta/winch-github`
-on its first beta — needs one interactive publish before any of that: the
-exchange answers `package not found`, so the tag workflow cannot create it.
-Run `npm publish --tag beta` from the package directory (repo root for core,
+A package that has never been on npmjs — including `@igorjpimenta/winch-tui`
+and `@igorjpimenta/winch-github` on their first beta — needs one interactive
+publish before any of that: the exchange answers `package not found`, so the
+tag workflow cannot create it. Run `npm publish --tag beta` from the package
+directory (repo root for core, `plugins/server/tui/winch` for the TUI,
 `plugins/server/github/winch` for the GitHub plugin) with 2FA, then
 `npm trust github <pkg> --repo igorjpimenta/winch --file publish.yml
 --allow-publish`. npm also tags a package's first publish `latest`, so point

@@ -1,6 +1,7 @@
 // check-unit-mirrors.mjs — enforce the unit-test mirror policy from
 // test/AGENTS.md: test/unit/<path>.test.js covers <path>.js (or <path>.mjs),
-// with test/unit/package.test.js covering package.json.
+// with TypeScript sources accepted for the TUI package and
+// test/unit/package.test.js covering package.json.
 // Usage: node scripts/check-unit-mirrors.mjs
 
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -29,7 +30,9 @@ export function findMirrorViolations(root = process.cwd()) {
       continue;
     }
     const stem = relative.slice(0, -".test.js".length);
-    const candidates = [`${stem}.js`, `${stem}.mjs`];
+    const candidates = stem.startsWith("plugins/server/tui/winch/")
+      ? [`${stem}.ts`, `${stem}.tsx`, `${stem}.js`, `${stem}.mjs`]
+      : [`${stem}.js`, `${stem}.mjs`];
     if (!candidates.some((candidate) => existsSync(path.join(root, candidate)))) {
       violations.push({ test: file, source: candidates.join(" or ") });
     }
