@@ -23,6 +23,15 @@ overrides starts with dispatch enabled.
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
 | MCP HTTP proxied Host allowlist (comma-separated hostnames) | `WINCH_ALLOWED_HOSTS` | unset (loopback, IP literals and the bound host only) |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
+| Operator bearer (`/operator/*`) | `WINCH_OPERATOR_TOKEN` | unset (operator routes disabled) |
+| Operator audit log | `WINCH_OPERATOR_AUDIT_LOG` | `operator-audit.jsonl` beside `WINCH_DB` |
+
+`WINCH_OPERATOR_TOKEN` enables the operator REST + SSE surface on
+`serve --mcp http`; when unset those routes return `503 operator_disabled`
+while `/mcp` remains unchanged. `WINCH_OPERATOR_AUDIT_LOG` overrides the audit
+JSONL path; otherwise `operator-audit.jsonl` is written beside the resolved
+store DB. Operator identity headers, route limits, action contracts and the
+TUI runtime are documented in [Operator TUI](operator-tui.md).
 | Scan limits | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
