@@ -1,0 +1,39 @@
+{
+  "name": "@igorjpimenta/winch-tui",
+  "version": "0.1.0",
+  "description": "Operator console for winch over the token-gated operator REST and SSE surface",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/igorjpimenta/winch.git"
+  },
+  "homepage": "https://github.com/igorjpimenta/winch",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "README.md"
+  ],
+  "bin": {
+    "winch-tui": "bin/winch-tui.js"
+  },
+  "scripts": {
+    "build": "bun scripts/build.mjs",
+    "prepack": "bun run build",
+    "test": "node --test test/*.test.js && bun test test/*.spec.tsx",
+    "start": "bun src/cli.tsx"
+  },
+  "engines": {
+    "bun": ">=1.3.14",
+    "node": ">=26.4.0"
+  },
+  "dependencies": {
+    "@opentui/core": "0.9.18",
+    "@opentui/solid": "0.9.18",
+    "solid-js": "^1.9.12"
+  }
+}
