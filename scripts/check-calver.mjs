@@ -1,6 +1,5 @@
-// check-calver.mjs — the CalVer contract as CI, mirroring
-// scripts/check-release-tag.sh, scanned across every package.json in the
-// repo: valid CalVer pin, real UTC date never in the future, same-day
+// check-calver.mjs — the CalVer contract as CI, scanned across every
+// package.json in the repo: valid CalVer pin, real UTC date never in the future, same-day
 // rebuilds start at beta.1 with contiguous numbering, no package moves
 // backward against the base, and any dependency on the core
 // (@igorjpimenta/winch) is pinned to the core's exact version. A package
@@ -11,7 +10,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { MANIFEST_VERSION_RE } from "../src/plugins/manifest.js";
+import { calverVersionProblems } from "./calver.mjs";
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".migrations"]);
 
@@ -44,6 +43,40 @@ function betaOf(version) {
   return m ? Number(m[1]) : 0;
 }
 
+function checkLocalDeps({ pkg, byName, failures, where }) {
+  for (const dep of pkg.localDeps ?? []) {
+    const current = byName.get(dep.name);
+    if (!current || dep.specified === current) continue;
+    failures.push(
+      `${where} drift: ${dep.name} pinned to ${dep.specified}, ${dep.name} is ${current} — align the pin`
+    );
+  }
+}
+
+function checkVersionMovement({ pkg, baseVersion, touched, today, failures, where }) {
+  if (baseVersion && rank(pkg.version) < rank(baseVersion)) {
+    failures.push(`${where} version moved backward: ${pkg.version} < base ${baseVersion}`);
+  }
+  if (!baseVersion || pkg.version === baseVersion) return;
+  if (!touched.includes(pkg.file)) {
+    failures.push(`${where} is untouched by the PR but its version moved ${baseVersion} -> ${pkg.version}`);
+    return;
+  }
+  const todayDate = today.replaceAll("-", ".");
+  if (pkg.version.split("-")[0] !== todayDate) {
+    failures.push(`${where} changed to ${pkg.version} but its date is not UTC today (${todayDate}) — re-cut with today's date`);
+  }
+  const baseBeta = betaOf(baseVersion);
+  const nextBeta = betaOf(pkg.version);
+  if (pkg.version.split("-")[0] === baseVersion.split("-")[0]) {
+    if (baseBeta + 1 !== nextBeta) {
+      failures.push(`${where} skipped a beta number: ${baseVersion} -> ${pkg.version} (same-day rebuilds increment the beta by one)`);
+    }
+  } else if (nextBeta > 1) {
+    failures.push(`${where} starts a new day at -beta.${nextBeta} — a fresh day's train starts at beta.1`);
+  }
+}
+
 export function checkCalver({ packages, base = {}, touched = [], today }) {
   const failures = [];
   const root = packages.find((p) => p.file === "package.json");
@@ -51,64 +84,16 @@ export function checkCalver({ packages, base = {}, touched = [], today }) {
     failures.push("no root package.json found");
     return failures;
   }
-  const coreVersion = root.version;
-
   // In-repo dependencies pin the current version exactly.
   const byName = new Map(packages.filter((p) => p.name).map((p) => [p.name, p.version]));
-
   for (const pkg of packages) {
     const where = `package.json ${pkg.file}`;
-    if (!MANIFEST_VERSION_RE.test(pkg.version)) {
-      failures.push(`${where} version "${pkg.version}" is not a valid CalVer pin (YYYY.M.D or YYYY.M.D-beta.N)`);
+    for (const problem of calverVersionProblems(pkg.version, { today })) {
+      failures.push(`${where} ${problem}`);
     }
-    if (/-beta\.0$/.test(pkg.version)) {
-      failures.push(`${where} version "${pkg.version}" uses beta.0 — same-day rebuilds start at beta.1`);
-    }
-    const date = pkg.version.split("-")[0];
-    const [y, m, d] = date.split(".").map(Number);
-    const parsed = new Date(Date.UTC(y, m - 1, d));
-    const roundTrips = !Number.isNaN(parsed.getTime())
-      && parsed.toISOString().slice(0, 10) === `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    if (!roundTrips) {
-      failures.push(`${where} date "${date}" is not a real calendar date`);
-    } else if (date > today.replaceAll("-", ".")) {
-      failures.push(`${where} date "${date}" is in the future (UTC today is ${today})`);
-    }
-
-    const baseVersion = base[pkg.file];
-    if (baseVersion && rank(pkg.version) < rank(baseVersion)) {
-      failures.push(`${where} version moved backward: ${pkg.version} < base ${baseVersion}`);
-    }
-    const touchedThis = touched.includes(pkg.file);
-    if (baseVersion && pkg.version !== baseVersion) {
-      if (touchedThis) {
-        const todayDate = today.replaceAll("-", ".");
-        if (pkg.version.split("-")[0] !== todayDate) {
-          failures.push(`${where} changed to ${pkg.version} but its date is not UTC today (${todayDate}) — re-cut with today's date`);
-        }
-        const baseBeta = betaOf(baseVersion);
-        const nextBeta = betaOf(pkg.version);
-        if (pkg.version.split("-")[0] === baseVersion.split("-")[0]) {
-          if (baseBeta + 1 !== nextBeta) {
-            failures.push(`${where} skipped a beta number: ${baseVersion} -> ${pkg.version} (same-day rebuilds increment the beta by one)`);
-          }
-        } else if (nextBeta > 1) {
-          failures.push(`${where} starts a new day at -beta.${nextBeta} — a fresh day's train starts at beta.1`);
-        }
-      } else {
-        failures.push(`${where} is untouched by the PR but its version moved ${baseVersion} -> ${pkg.version}`);
-      }
-    }
-
-    for (const dep of pkg.localDeps ?? []) {
-      const current = byName.get(dep.name);
-      if (!current || dep.specified === current) continue;
-      failures.push(
-        `${where} drift: ${dep.name} pinned to ${dep.specified}, ${dep.name} is ${current} — align the pin`
-      );
-    }
+    checkVersionMovement({ pkg, baseVersion: base[pkg.file], touched, today, failures, where });
+    checkLocalDeps({ pkg, byName, failures, where });
   }
-
   return failures;
 }
 

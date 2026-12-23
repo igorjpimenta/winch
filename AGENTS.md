@@ -24,19 +24,21 @@ and releases; the capability contract lives beside its code.
 
 | path | holds |
 |---|---|
-| `bin/winch.js` | CLI entry point |
-| `src/mcp/` | MCP stdio/HTTP servers and tool schemas |
+| `bin/winch.js` | CLI shim that calls `src/cli/index.js` |
+| `src/cli/` | CLI dispatch and subcommands (`serve`, `items`, `capability`, `plugins`, `webhook`, `usage`) |
+| `src/identity/` | caller identity validation, reserved assignment layers and usage-line helpers |
+| `src/mcp/` | MCP stdio/HTTP servers and the JSON Schema→zod bridge |
 | `src/store/` | SQLite schema, migrations ledger and store modules |
-| `src/tools/` | MCP tool handlers |
+| `src/tools/` | MCP tool handlers and `TOOL_DEFS` schemas in `definitions.js` |
 | `src/dispatch/` | webhook dispatch server and queue pump |
-| `src/capabilities/` | capability registry and layers (`repo`, `workspace`) |
-| `src/plugins/` | server-plugin loader and CLI/doctor |
+| `src/capabilities/` | capability registry, facts loader and layers (`repo`, `workspace`) |
+| `src/plugins/` | server-plugin loader, manifest, migrations and `winch doctor` |
 | `plugins/adapters/` | OpenCode and OpenClaw harness adapters |
 | `plugins/server/` | server plugins (GitHub) |
-| `.migrations/` | generated Drizzle SQL migrations and snapshots |
+| `.migrations/` | generated Drizzle SQL migrations, journal and snapshots |
 | `test/unit/` | unit tests mirrored to their source path |
 | `test/e2e/` | deterministic end-to-end suites named by surface |
-| `scripts/` | opt-in harness roundtrips and release-tag checks outside `npm test` |
+| `scripts/` | CI gates (`check-calver.mjs`, `check-unit-mirrors.mjs`, `release-tag.mjs`), real-keyring `custody-selftest.mjs`, and opt-in harness roundtrips |
 
 ## Commands
 
@@ -44,6 +46,10 @@ and releases; the capability contract lives beside its code.
 |---|---|
 | full deterministic suite | `npm test` |
 | schema migration | `npm run db:generate -- --name <tag>` (commit the generated files) |
+| apply schema migrations | `npm run db:migrate` |
+| CalVer contract | `node scripts/check-calver.mjs --base origin/main` |
+| unit-test mirror policy | `node scripts/check-unit-mirrors.mjs` |
+| real-keyring custody selftest | `node scripts/custody-selftest.mjs` |
 | opt-in OpenCode roundtrip | `npm run test:e2e:opencode` |
 | CLI help | `node bin/winch.js --help` |
 
@@ -59,8 +65,10 @@ and releases; the capability contract lives beside its code.
   test with its source in the same change. E2E suites name the surface they
   drive and stay offline by stubbing only network or third-party binaries.
 - A schema change appends a generated migration under `.migrations/`; never
-  edit an already-applied migration.
-- Update `README.md` and `docs/` when behaviour, configuration, CLI, MCP tool
-  contracts, manifest or package files change.
+  edit an already-applied migration. Server-plugin schema migrations live under
+  that plugin package's `.migrations/` and follow `plugins/server/AGENTS.md`.
+- Update `README.md`, `docs/`, and the owning package or capability `README.md`
+  when behaviour, configuration, CLI, MCP tool contracts, manifest or package
+  files change.
 - Do not publish packages, push tags, or merge product PRs without explicit
   approval.

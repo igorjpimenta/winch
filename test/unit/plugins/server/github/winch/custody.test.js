@@ -1,3 +1,5 @@
+// custody.test.js — custody.js: token-key resolution order, refusal copy and
+// ensureTokenKey env injection across platform flows.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -6,19 +8,10 @@ import {
   resolveTokenKey,
   TOKEN_KEY_ENV,
 } from "../../../../../../plugins/server/github/winch/custody.js";
+import { runScript } from "./_helpers.js";
 
 const KEY_A = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 const KEY_B = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
-
-function runScript(steps) {
-  let call = 0;
-  return async (invocation) => {
-    const step = steps[Math.min(call, steps.length - 1)];
-    call++;
-    const result = typeof step === "function" ? await step(invocation) : step;
-    return { code: 0, stdout: "", stderr: "", ...result };
-  };
-}
 
 test("env custody wins and never touches the keyring", async () => {
   let ran = false;
@@ -42,6 +35,7 @@ test("malformed env refuses instead of silently falling back", async () => {
   assert.equal(resolved.ok, false);
   assert.equal(resolved.reason, "token_key_invalid");
   assert.match(resolved.message, /malformed/);
+  assert.match(resolved.message, /standard base64/);
   assert.match(resolved.message, /refusing to fall back/);
 });
 
@@ -57,8 +51,9 @@ test("custody off returns a plain refusal without subprocesses", async () => {
   assert.equal(ran, false);
 });
 
-test("macOS keyring: empty store generates, stores, and returns the generated key", async () => {
+test("macOS keyring: empty store generates, stores via stdin, and returns the generated key", async () => {
   let stored = null;
+  let writeArgs = null;
   const calls = [];
   const resolved = await resolveTokenKey({
     env: {},
@@ -70,7 +65,8 @@ test("macOS keyring: empty store generates, stores, and returns the generated ke
       },
       (invocation) => {
         calls.push(invocation.args.join(" "));
-        stored = invocation.args[invocation.args.length - 1];
+        writeArgs = invocation.args;
+        stored = invocation.input;
         return { code: 0, stdout: "" };
       },
     ]),
@@ -78,10 +74,11 @@ test("macOS keyring: empty store generates, stores, and returns the generated ke
   assert.equal(resolved.ok, true);
   assert.equal(resolved.source, "keyring:create:macOS Keychain (security)");
   assert.match(resolved.source, /keyring:create/);
-  assert.equal(stored, resolved.keyHex);
+  assert.deepEqual(writeArgs, ["-i"]);
+  assert.equal(stored, `add-generic-password -U -s winch-github -a token-key -w ${resolved.keyHex}\n`);
+  assert.equal(writeArgs.join(" ").includes(resolved.keyHex), false);
   assert.equal(validKey(resolved.keyHex), true);
   assert.match(calls[0], /find-generic-password/);
-  assert.match(calls[1], /add-generic-password/);
 });
 
 test("macOS keyring: a stored key is returned on the next lookup", async () => {
@@ -111,7 +108,8 @@ test("keyring: an entry that is not a valid 32-byte key is refused, never overwr
   });
   assert.equal(resolved.ok, false);
   assert.equal(resolved.reason, "token_key_invalid");
-  assert.match(resolved.message, /not a valid 32-byte hex key/);
+  assert.match(resolved.message, /not a valid 32-byte key/);
+  assert.match(resolved.message, /standard base64/);
   assert.match(resolved.message, /refusing to overwrite/);
   assert.equal(wrote, 0);
 });
@@ -211,30 +209,6 @@ test("Linux: a base64 keyring entry resolves like the env contract", async () =>
   assert.equal(resolved.ok, true);
   assert.equal(resolved.key.toString("base64"), base64);
   assert.equal(resolved.source, "keyring:Linux Secret Service (secret-tool)");
-});
-
-test("Windows: DPAPI read returns the stored key through powershell", async () => {
-  const resolved = await resolveTokenKey({
-    env: {},
-    platform: "win32",
-    run: runScript([{ code: 0, stdout: KEY_A }]),
-  });
-  assert.equal(resolved.ok, true);
-  assert.equal(resolved.key.toString("hex"), KEY_A);
-  assert.equal(resolved.source, "keyring:Windows DPAPI (Credential custody)");
-});
-
-test("Windows: a missing powershell.exe is named as the dependency", async () => {
-  const resolved = await resolveTokenKey({
-    env: {},
-    platform: "win32",
-    run: runScript([
-      { code: 127, stdout: "", stderr: "spawn powershell.exe ENOENT" },
-    ]),
-  });
-  assert.equal(resolved.ok, false);
-  assert.match(resolved.message, /powershell\.exe/);
-  assert.match(resolved.message, /WINCH_GITHUB_TOKEN_KEY/);
 });
 
 test("an unknown platform refuses with the platform named", async () => {

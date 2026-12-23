@@ -95,12 +95,17 @@ derives an item's capability list. `src/store/capabilities.js` stores the
 toggles and is the single choke point: `get`, `enabled`, `names`, `set`,
 `list`, `read`, `provision`.
 
-Adding a capability is a folder with its `index.js` and `README.md`, a
-`CAPABILITIES` entry, a layer table and its migration if it owns per-item data,
-and a `capabilities` row only when it must ship off — a missing row reads as on.
-It also needs its creation hooks where the layer must exist before it is
-announced — the places an item is created, claimed or delivered a wake. The
-registry needs no change: `set()` drains or promotes whatever layer the module
+Adding a capability is a folder with its `capability.json`, `index.js` and
+`README.md`, a `CAPABILITIES` entry and runtime construction in
+`src/capabilities/index.js`, a layer table and its migration if it owns per-item
+data, and a `capabilities` row only when it must ship off — a missing row reads
+as on. It also needs its creation hooks where the layer must exist before it is
+announced — the places an item is created, claimed or delivered a wake. Wiring
+is static, not discovered from folders: `CAPABILITIES` and
+`createCapabilityRegistry` must name the module explicitly, and the loader
+cross-check test in `test/unit/src/capabilities/index.test.js` verifies every
+folder is wired with its required exports. The generic store registry needs no
+capability-specific change: `set()` drains or promotes whatever layer the module
 exposes. `src/capabilities/AGENTS.md` carries the build procedure and the
 invariants behind it.
 

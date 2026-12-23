@@ -10,15 +10,19 @@ never part of `npm test`.
 
 Every `*.test.js` under `test/unit/` belongs to one existing source file and
 carries the same path. Strip `test/unit/` and `.test.js`, then the remainder
-must name a file at the repository root.
+must name a `.js` or `.mjs` file at the repository root. `package.json` is the
+one non-JS exception, covered by `test/unit/package.test.js`.
 
 | test path | source it covers |
 |---|---|
-| `test/unit/src/<path>.test.js` | `src/<path>.js` |
-| `test/unit/plugins/<path>.test.js` | `plugins/<path>.js` |
+| `test/unit/src/<path>.test.js` | `src/<path>.js` or `src/<path>.mjs` |
+| `test/unit/plugins/<path>.test.js` | `plugins/<path>.js` or `plugins/<path>.mjs` |
+| `test/unit/scripts/<path>.test.js` | `scripts/<path>.js` or `scripts/<path>.mjs` |
 | `test/unit/package.test.js` | `package.json` |
 
-- A unit test file with no source file is a violation.
+- A unit test file with no matching `.js`/`.mjs` source file is a violation.
+  `node scripts/check-unit-mirrors.mjs` enforces the policy; CI runs it on every
+  push and pull request.
 - Name a test after the module that owns the behaviour, never after a
   scenario, a feature or a directory summary. Behaviour that spans modules goes
   in the owning module's test file.

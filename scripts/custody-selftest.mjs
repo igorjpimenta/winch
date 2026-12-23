@@ -82,7 +82,7 @@ async function main() {
       let diag;
       try {
         diag = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-          `Add-Type -AssemblyName System.Security; if (-not (Test-Path '${file}')) { 'MISS' } else { $b=[IO.File]::ReadAllBytes('${file}'); 'bytes=' + $b.Length; try { $c=[Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($b,$null,'CurrentUser')); 'len=' + $c.Length + ' head=' + $c.Substring(0,8) } catch { 'UNPROTECT-ERR: ' + $_.Exception.Message } }`], { encoding: "utf8" });
+          "Add-Type -AssemblyName System.Security; $file = $env:WINCH_SELFTEST_KEYRING_FILE; if (-not (Test-Path -LiteralPath $file)) { 'MISS' } else { $b=[IO.File]::ReadAllBytes($file); 'bytes=' + $b.Length; try { $c=[Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($b,$null,'CurrentUser')); 'len=' + $c.Length + ' head=' + $c.Substring(0,8) } catch { 'UNPROTECT-ERR: ' + $_.Exception.Message } }"], { encoding: "utf8", env: { ...process.env, WINCH_SELFTEST_KEYRING_FILE: file } });
       } catch (err) { diag = String(err?.stdout ?? err); }
       console.log("windows read diag:", JSON.stringify(diag).slice(0, 400), "| resolve result:", JSON.stringify({ ok: back.ok, reason: back.reason, message: back.message }));
     }

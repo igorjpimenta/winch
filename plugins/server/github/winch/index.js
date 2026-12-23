@@ -51,7 +51,7 @@ const plugin = {
     }
     if (api.coreVersion !== VERSION) {
       throw new Error(
-        `github: requires @igorjpimenta/winch ${api.coreVersion}, imported core is ${VERSION} — align the core and plugin versions`
+        `github: requires @igorjpimenta/winch ${api.coreVersion}, imported core is ${VERSION} — core dependency differs from running core`
       );
     }
     parsePollMs(process.env);

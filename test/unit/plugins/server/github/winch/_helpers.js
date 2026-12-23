@@ -85,6 +85,16 @@ export function bindGithubTask(store, task, { owner = "acme", repo = "site", bra
   return store.repo.get(task.id);
 }
 
+export function runScript(steps) {
+  let call = 0;
+  return async (invocation) => {
+    const step = steps[Math.min(call, steps.length - 1)];
+    call++;
+    const result = typeof step === "function" ? await step(invocation) : step;
+    return { code: 0, stdout: "", stderr: "", ...result };
+  };
+}
+
 export function response(status, body = null, headers = {}) {
   const h = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
   const text = body === null ? "" : (typeof body === "string" ? body : JSON.stringify(body));
