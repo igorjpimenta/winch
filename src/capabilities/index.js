@@ -16,17 +16,36 @@ const FACT_KEYS = new Set([
 // folder name is the capability name, so a manifest states no name of its
 // own — a stray "name" key refuses as unknown. A typo must refuse at load,
 // not surface as a half-working capability.
+function assertFactTypes(facts, name) {
+  if (!Array.isArray(facts.kinds)) throw new Error(`winch: capability.json (${name}) kinds must be a list of item kinds`);
+  if (facts.kinds.some((kind) => typeof kind !== "string" || kind.trim() === "")) {
+    throw new Error(`winch: capability.json (${name}) kinds must contain non-empty strings`);
+  }
+  if (facts.requires !== undefined) {
+    if (!Array.isArray(facts.requires)) throw new Error(`winch: capability.json (${name}) requires must be a list`);
+    if (facts.requires.some((dep) => typeof dep !== "string" || dep.trim() === "")) {
+      throw new Error(`winch: capability.json (${name}) requires must contain non-empty strings`);
+    }
+  }
+}
+
+function assertOptionalFactTypes(facts, name) {
+  if (facts.lazy !== undefined && typeof facts.lazy !== "boolean") throw new Error(`winch: capability.json (${name}) lazy must be a boolean`);
+  for (const key of ["summary", "satisfiedBy"]) {
+    if (facts[key] !== undefined && (typeof facts[key] !== "string" || facts[key].trim() === "")) {
+      throw new Error(`winch: capability.json (${name}) ${key} must be a non-empty string`);
+    }
+  }
+  validateEnginesSpec(facts.engines, name);
+}
+
 export function loadCapabilityFacts(dir, name) {
   const facts = parseJsonStrict(readFileSync(path.join(fileURLToPath(dir), "capability.json"), "utf8"), `capability.json (${name})`);
   for (const key of Object.keys(facts)) {
     if (!FACT_KEYS.has(key)) throw new Error(`winch: capability.json (${name}) has an unknown field ${JSON.stringify(key)} (known: ${[...FACT_KEYS].join(", ")})`);
   }
-  if (!Array.isArray(facts.kinds)) throw new Error(`winch: capability.json (${name}) kinds must be a list of item kinds`);
-  for (const key of ["requires"]) {
-    if (facts[key] !== undefined && !Array.isArray(facts[key])) throw new Error(`winch: capability.json (${name}) ${key} must be a list`);
-  }
-  if (facts.lazy !== undefined && typeof facts.lazy !== "boolean") throw new Error(`winch: capability.json (${name}) lazy must be a boolean`);
-  validateEnginesSpec(facts.engines, name);
+  assertFactTypes(facts, name);
+  assertOptionalFactTypes(facts, name);
   return facts;
 }
 

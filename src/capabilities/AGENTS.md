@@ -33,7 +33,7 @@ Facts are split on purpose:
 | `src/store/schema.js` | the layer table, plus any shared table the capability keeps |
 | `.migrations/` | one schema change; while unreleased, edit the open file |
 | `test/unit/src/capabilities/<name>/index.test.js` | the capability's own tests |
-| `test/e2e/capabilities/<name>/` | the same capability through real processes: CLI, git, disk |
+| `test/e2e/capabilities/<name>.test.js` | the same capability through real processes: CLI, git, disk, where present |
 
 A module may split when `index.js` stops reading as one layer: `repo` keeps the
 exports and wiring in `index.js`, and gives each concern its own factory —
@@ -170,7 +170,7 @@ not resurrect a capability that is disabled, and a read must never provision.
 5. Add the creation hooks above wherever the layer must exist before
    announcement.
 6. Declarations need no new code: `validateDeclarations` and the assign gate
-   read `meta.kinds` and `meta.layer`.
+   read `meta.kinds`; the layer is the module's `layer` export.
 7. Add a row to the "Available capabilities" table in
    `src/capabilities/README.md`.
 8. A README in the nine sections, linking the shared contract instead of
