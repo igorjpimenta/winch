@@ -527,4 +527,53 @@ export const TOOL_DEFS = [
         },
       },
     },
+    {
+      name: "backlog_poll_list",
+      description:
+        "List pending approval polls assigned to THIS agent as epic owner. A poll wake carries a carrier `itemId`; " +
+        "call this to see every open owner/mirror poll with tool name, args, target, confidence threshold and expiry. " +
+        "Read-only; answer with backlog_poll_answer.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {},
+      },
+    },
+    {
+      name: "backlog_poll_get",
+      description:
+        "Read one pending approval poll by `approvalId` or its carrier `itemId` (the wake payload's itemId). " +
+        "Only the epic owner named on the poll may read it. Returns the gated tool and args, origin, target, " +
+        "stage (`owner` or `mirror`), confidence threshold, expiry and human verdict when mirroring.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          approvalId: { type: "string", description: "Approval id from a previous poll result or backlog_poll_list." },
+          itemId: { type: "string", description: "Carrier item id from the poll wake payload." },
+        },
+      },
+    },
+    {
+      name: "backlog_poll_answer",
+      description:
+        "Answer a pending approval poll assigned to THIS agent. Owner stage: pass decision `approve` or `deny` and " +
+        "`confidence` between 0 and 1; below the poll's threshold the poll escalates to a human, otherwise the verdict " +
+        "is final. Mirror stage: a human already decided, so pass their exact `decision` to mirror it as final. " +
+        "Escalated polls appear in `winch hitl`; a human resolves them with `winch hitl resolve` and the owner is " +
+        "re-woken in mirror stage. Low-confidence and mirror verdicts finalize the caller's blocked HTTP call.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["decision"],
+        properties: {
+          approvalId: { type: "string", description: "Approval id from backlog_poll_get or backlog_poll_list." },
+          itemId: { type: "string", description: "Carrier item id from the poll wake payload." },
+          decision: { type: "string", enum: ["approve", "deny"], description: "Verdict to cast (approve/deny)." },
+          confidence: { type: "number", minimum: 0, maximum: 1, description: "Confidence 0..1 for an owner-stage poll; below threshold escalates to a human." },
+          note: { type: "string", description: "Optional short rationale recorded on the poll and audit event." },
+        },
+      },
+    },
+
 ];

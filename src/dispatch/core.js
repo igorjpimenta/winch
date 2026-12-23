@@ -125,7 +125,15 @@ function trimOffers(store, harness, at, config) {
 // must still be the item's assignee harness (reassignment leaves stale rows)
 // and the item must not be parked on a gate — otherwise a consumer keeps
 // waking for work its harness can never claim, or work a human now owns.
-function startEligible(store, itemId, harness) {
+// Poll wakes ride a backlog carrier assigned to the owner, so they are
+// eligible while the approval is still in owner/mirror stage.
+function startEligible(store, itemId, harness, kind = "task") {
+  if (kind === "poll") {
+    const approval = store.approval?.getByHitlItemId?.(itemId);
+    if (!approval || approval.status !== "pending") return false;
+    if (approval.stage !== "owner" && approval.stage !== "mirror") return false;
+    return approval.ownerHarness === harness || approval.ownerHarness === "*" || harness === "*";
+  }
   const item = store.task.get(itemId);
   return Boolean(item) && item.assignee_harness === harness && item.status !== "blocked";
 }
@@ -149,6 +157,10 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
       LEFT JOIN attempts a ON a.item_id=s.item_id AND a.ended_at IS NULL
       LEFT JOIN work_sessions ws ON ws.id=a.session_id
      WHERE s.status='in_progress' AND s.deleted_at IS NULL AND s.assignee_harness=?
+       AND EXISTS (
+         SELECT 1 FROM items i
+          WHERE i.id=s.item_id AND i.kind='task' AND i.execution_kind != 'approval'
+       )
        AND (? IS NULL OR a.consumer_id = ?)
      ORDER BY a.claimed_at ASC, s.updated_at ASC
   `).all(harness, consumerId, consumerId).map((r) => ({
@@ -227,7 +239,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
   for (const live of keptOffers) {
     if (consumerId && live.active_consumer_id && live.active_consumer_id !== consumerId) continue;
     if (running.has(live.id)) continue;
-    if (!startEligible(store, live.item_id, harness)) continue;
+    if (!startEligible(store, live.item_id, harness, live.kind)) continue;
     if (consumerId) {
       if (windowFree <= 0) continue;
       windowFree--;
@@ -261,7 +273,7 @@ export function recover(store, { harness, consumerId = null, at = Date.now(), co
   ));
   if (mutate) for (const row of store.admission.queued(harness, at)) {
     if (free <= 0 || (consumerId && windowFree <= 0)) break;
-    if (!startEligible(store, row.item_id, harness)) continue;
+    if (!startEligible(store, row.item_id, harness, row.kind)) continue;
     const next = store.admission.markOffered(row.id, at, {
       pickActive: (attemptNo) => pickConsumer(store, { ...row, attempt_no: attemptNo }),
       leaseMs: config.dispatchConsumerTtlMs,

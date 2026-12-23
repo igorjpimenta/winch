@@ -376,3 +376,150 @@ test("runHitl resolve warns and exits nonzero when notify fails after committing
     close();
   }
 });
+
+test("runHitl hides owner polls, lists human escalations and expires stale owner TTL", (t) => {
+  const { logs } = capture(t);
+  const store = tempStore(t);
+  const epic = store.epic.create({ title: "E", status: "in_progress", createdBy: "planner" });
+  store.webhook.upsert({
+    topic: "dispatch", id: "wh-test", harness: "test",
+    url: "http://127.0.0.1:1/wake", bearer: "tok",
+  });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const target = store.task.create({
+    storyId: story.id, title: "Target", status: "ready",
+    assigned: "builder", assigneeHarness: "test",
+  });
+  store.task.claim({ id: target.id, agentId: "builder", harness: "test", session: "s1" });
+  const origin = { harness: "test", agent: "builder", session: "s1" };
+  const old = store.approval.createPending({
+    toolName: "backlog_update",
+    args: { taskId: target.id, comment: "old" },
+    origin, targetItemId: target.id, serverId: "SRV-1",
+    at: Date.now() - 700000,
+  });
+  const fresh = store.approval.createPending({
+    toolName: "backlog_update",
+    args: { taskId: target.id, comment: "fresh" },
+    origin, targetItemId: target.id, serverId: "SRV-1",
+    at: Date.now(),
+  });
+  assert.equal(old.stage, "owner");
+  assert.equal(fresh.stage, "owner");
+  const realClose = store.close.bind(store);
+  store.close = () => {};
+  try {
+    runHitl({ rest: [], openStore: () => store });
+    let rows = JSON.parse(logs.at(-1));
+    assert.deepEqual(rows.map((r) => r.taskId), [old.hitlItemId]);
+    assert.equal(rows[0].stage, "human");
+    assert.equal(rows[0].status, "ready");
+    assert.equal(rows[0].ownerAgent, "planner");
+    assert.equal(rows[0].approval.stage, "human");
+    assert.equal(rows[0].approval.ownerAgent, "planner");
+    assert.equal(rows[0].approval.ownerHarness, "*");
+    assert.equal(rows[0].approval.escalationReason, "ttl");
+    assert.equal(store.approval.get(old.id).stage, "human");
+
+    runHitl({ rest: ["--status", "owner"], openStore: () => store });
+    rows = JSON.parse(logs.at(-1));
+    assert.deepEqual(rows.map((r) => r.taskId), [fresh.hitlItemId]);
+    assert.equal(rows[0].stage, "owner");
+    assert.equal(rows[0].approval.stage, "owner");
+    assert.ok(rows[0].approval.expiresAt > Date.now());
+
+    runHitl({ rest: ["--status", "human"], openStore: () => store });
+    rows = JSON.parse(logs.at(-1));
+    assert.deepEqual(rows.map((r) => r.taskId), [old.hitlItemId]);
+  } finally {
+    realClose();
+  }
+});
+
+test("runHitl resolve refuses non-human stages and a mirror decision is re-woken without notify", async (t) => {
+  const { logs, errors } = capture(t);
+  const store = tempStore(t);
+  const epic = store.epic.create({ title: "E", status: "in_progress", createdBy: "planner" });
+  store.webhook.upsert({
+    topic: "dispatch", id: "wh-test", harness: "test",
+    url: "http://127.0.0.1:1/wake", bearer: "tok",
+  });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const target = store.task.create({
+    storyId: story.id, title: "Target", status: "ready",
+    assigned: "builder", assigneeHarness: "test",
+  });
+  store.task.claim({ id: target.id, agentId: "builder", harness: "test", session: "s1" });
+  const pending = store.approval.createPending({
+    toolName: "backlog_update",
+    args: { taskId: target.id, comment: "mirror me" },
+    origin: { harness: "test", agent: "builder", session: "s1" },
+    targetItemId: target.id, serverId: "SRV-1",
+    at: Date.now(),
+  });
+  const realClose = store.close.bind(store);
+  store.close = () => {};
+  try {
+    await assert.rejects(
+      () => runHitlResolve({ rest: [pending.hitlItemId, "--approve"], openStore: () => store }),
+      /exit:1/,
+    );
+    assert.match(errors.at(-1), /not_human_stage/);
+    assert.equal(store.approval.get(pending.id).stage, "owner");
+    assert.equal(store.approval.get(pending.id).status, "pending");
+
+    store.approval.answer({
+      approvalId: pending.id, agent: "planner",
+      decision: "deny", confidence: 0.2, note: "unsure",
+    });
+    assert.equal(store.approval.get(pending.id).stage, "human");
+
+    await runHitlResolve({
+      rest: [pending.hitlItemId, "--deny", "--note", "human deny"],
+      openStore: () => store,
+    });
+    const mirror = JSON.parse(logs.at(-1));
+    assert.equal(mirror.ok, true);
+    assert.equal(mirror.approvalId, pending.id);
+    assert.equal(mirror.taskId, pending.hitlItemId);
+    assert.equal(mirror.decision, "denied");
+    assert.equal(mirror.status, "pending");
+    assert.equal(mirror.stage, "mirror");
+    assert.equal(mirror.decider, "operator");
+    assert.equal(mirror.note, "human deny");
+    assert.equal(mirror.task.status, "backlog");
+    assert.equal(mirror.targetRestored, false);
+    assert.equal(mirror.mirrorRequired, true);
+    assert.equal(mirror.rewoken.agent, "planner");
+    assert.equal(mirror.rewoken.harness, "*");
+    assert.ok(mirror.rewoken.admissionId);
+    assert.equal(mirror.notified, false);
+    assert.equal(mirror.notify, null);
+    assert.equal(store.task.get(target.id).status, "blocked");
+    const row = store.approval.get(pending.id);
+    assert.equal(row.stage, "mirror");
+    assert.equal(row.status, "pending");
+    assert.equal(row.humanDecision, "denied");
+    assert.equal(row.humanDecider, "operator");
+    assert.equal(row.humanNote, "human deny");
+    const queued = store.admission.queued("test").find((r) => r.item_id === pending.hitlItemId);
+    assert.ok(queued);
+    assert.equal(queued.kind, "poll");
+    assert.equal(queued.id, mirror.rewoken.admissionId);
+
+    runHitl({ rest: ["--status", "mirror"], openStore: () => store });
+    const listed = JSON.parse(logs.at(-1));
+    assert.deepEqual(listed.map((r) => r.taskId), [pending.hitlItemId]);
+    assert.equal(listed[0].stage, "mirror");
+    assert.equal(listed[0].approval.humanDecision, "denied");
+
+    await assert.rejects(
+      () => runHitlResolve({ rest: [pending.hitlItemId, "--approve"], openStore: () => store }),
+      /exit:1/,
+    );
+    assert.match(errors.at(-1), /not_human_stage/);
+    assert.equal(store.approval.get(pending.id).stage, "mirror");
+  } finally {
+    realClose();
+  }
+});

@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { makeStore, seedHierarchy } from "./_helpers.js";
+import { rmSync } from "node:fs";
+import { makeStore, seedHierarchy, tempDb } from "./_helpers.js";
+import { createStore } from "../../../../src/store/index.js";
 import {
   approvalFingerprint,
   argsHash,
@@ -287,4 +289,417 @@ test("runtime endpoint rows upsert, list and remove by id", (t) => {
   assert.equal(store.runtimeEndpoint.remove("SRV-1"), true);
   assert.equal(store.runtimeEndpoint.get("SRV-1"), null);
   assert.equal(store.runtimeEndpoint.remove("SRV-1"), false);
+});
+
+
+function configuredStore(t, config) {
+  const { dir, dbPath } = tempDb();
+  const store = createStore({ dbPath, config });
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return store;
+}
+
+function seedOwnerTarget(store, { route = "opencode", owner = "planner" } = {}) {
+  const epic = store.epic.create({ title: "Owned epic", createdBy: owner });
+  if (route) {
+    store.db.prepare("UPDATE item_state SET assignee_harness=?, assignee_agent=? WHERE item_id=?")
+      .run(route, owner, epic.id);
+    store.webhook.upsert({
+      topic: "dispatch", id: `wh-${route}`, harness: route,
+      url: "http://127.0.0.1:1/wake", bearer: "tok",
+    });
+  }
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const task = store.task.create({
+    storyId: story.id, title: "T", status: "ready",
+    assigned: "agent-a", assigneeHarness: "test",
+  });
+  store.task.claim({ id: task.id, agentId: "agent-a", harness: "test", session: "s1" });
+  return { epic, story, task };
+}
+
+function createOwnerApproval(store, task, { at = 1000, comment = "need approval" } = {}) {
+  return store.approval.createPending({
+    toolName: "backlog_update",
+    args: { taskId: task.id, comment },
+    origin: ORIGIN,
+    targetItemId: task.id,
+    serverId: "SRV-1",
+    at,
+  });
+}
+
+test("owner-stage approval queues a poll wake, keeps the carrier internal and needs owner confidence to finalize", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  const approval = createOwnerApproval(store, task, { at: 1000 });
+  assert.equal(approval.stage, "owner");
+  assert.equal(approval.ownerAgent, "planner");
+  assert.equal(approval.ownerHarness, "opencode");
+  assert.equal(approval.confidenceThreshold, 0.8);
+  assert.equal(approval.expiresAt, 601000);
+  const carrier = store.task.get(approval.hitlItemId);
+  assert.equal(carrier.status, "backlog");
+  assert.equal(carrier.assignee_agent, "planner");
+  assert.equal(carrier.assignee_harness, "opencode");
+  assert.equal(carrier.parent_id, task.id);
+  const queued = store.admission.queued("opencode", 1000);
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].kind, "poll");
+  assert.equal(queued[0].item_id, approval.hitlItemId);
+  assert.equal(queued[0].agent_id, "planner");
+  const events = store.event.listFor(approval.hitlItemId).map((e) => e.kind);
+  assert.ok(events.includes("approval.polled"));
+
+  assert.throws(
+    () => store.approval.answer({
+      approvalId: approval.id, agent: "agent-a", decision: "approve", confidence: 0.9, at: 1500,
+    }),
+    (err) => err.code === "approval_not_owner",
+  );
+  assert.throws(
+    () => store.approval.decide({ approvalId: approval.id, decision: "approved", decider: "operator", at: 1500 }),
+    (err) => err.code === "approval_not_human_stage",
+  );
+
+  const decided = store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "approve",
+    confidence: 0.8, note: "owner ok", at: 2000,
+  });
+  assert.equal(decided.final, true);
+  assert.equal(decided.escalated, false);
+  assert.equal(decided.outcome, "approved");
+  assert.equal(decided.reason, "owner_decision");
+  assert.equal(decided.targetRestored, false);
+  assert.equal(decided.approval.status, "approved");
+  assert.equal(decided.approval.stage, "resolved");
+  assert.equal(decided.approval.decider, "planner");
+  assert.equal(decided.approval.decisionNote, "owner ok");
+  assert.equal(decided.approval.ownerDecision, "approved");
+  assert.equal(decided.approval.ownerConfidence, 0.8);
+  assert.equal(decided.approval.ownerAnsweredAt, 2000);
+  assert.equal(decided.approval.expiresAt, null);
+  assert.equal(decided.task.status, "in_progress");
+  assert.equal(store.task.get(task.id).status, "blocked");
+  const admissions = store.db.prepare("SELECT * FROM admission_queue WHERE item_id=?").all(approval.hitlItemId);
+  assert.equal(admissions.length, 1);
+  assert.ok(admissions[0].ended_at != null);
+  assert.equal(admissions[0].status, "done");
+
+  const consumed = store.approval.consume({
+    approvalId: approval.id,
+    fingerprint: approvalFingerprint({
+      toolName: "backlog_update", args: { taskId: task.id, comment: "need approval" }, origin: ORIGIN,
+    }),
+    at: 3000,
+  });
+  assert.equal(consumed.ok, true);
+  assert.equal(store.task.get(task.id).status, "in_progress");
+  assert.equal(store.task.get(approval.hitlItemId).status, "done");
+});
+
+test("owner deny at or above threshold is final and restores the target", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  const approval = createOwnerApproval(store, task, { at: 1000 });
+  const decided = store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "deny",
+    confidence: 0.85, note: "not safe", at: 2000,
+  });
+  assert.equal(decided.final, true);
+  assert.equal(decided.outcome, "denied");
+  assert.equal(decided.targetRestored, true);
+  assert.equal(decided.approval.status, "denied");
+  assert.equal(decided.approval.stage, "resolved");
+  assert.equal(decided.approval.decider, "planner");
+  assert.equal(decided.task.status, "cancelled");
+  assert.equal(store.task.get(task.id).status, "in_progress");
+  assert.equal(store.task.get(task.id).state_json.wait, undefined);
+  assert.equal(store.approval.consume({ approvalId: approval.id }).reason, "denied");
+  assert.throws(
+    () => store.approval.answer({
+      approvalId: approval.id, agent: "planner", decision: "approve", confidence: 0.9, at: 3000,
+    }),
+    (err) => err.code === "approval_already_decided",
+  );
+});
+
+test("low confidence escalates to a human; the human decision returns to the owner in mirror stage", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  const approval = createOwnerApproval(store, task, { at: 1000 });
+  const low = store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "approve",
+    confidence: 0.5, note: "unsure", at: 2000,
+  });
+  assert.equal(low.final, false);
+  assert.equal(low.escalated, true);
+  assert.equal(low.outcome, "escalated");
+  assert.equal(low.reason, "low_confidence");
+  assert.equal(low.approval.status, "pending");
+  assert.equal(low.approval.stage, "human");
+  assert.equal(low.approval.ownerDecision, "approved");
+  assert.equal(low.approval.ownerConfidence, 0.5);
+  assert.equal(low.approval.escalationReason, "low_confidence");
+  assert.equal(low.approval.escalatedAt, 2000);
+  assert.equal(low.approval.expiresAt, null);
+  assert.equal(low.approval.humanDecision, null);
+  const carrier = store.task.get(approval.hitlItemId);
+  assert.equal(carrier.status, "ready");
+  assert.equal(carrier.assignee_agent, "human");
+  assert.equal(carrier.assignee_harness, "human_in_the_loop");
+  assert.equal(store.task.get(task.id).status, "blocked");
+  const firstAdmission = store.db.prepare("SELECT * FROM admission_queue WHERE item_id=?").get(approval.hitlItemId);
+  assert.ok(firstAdmission.ended_at != null);
+  assert.equal(firstAdmission.status, "done");
+  assert.throws(
+    () => store.approval.answer({
+      approvalId: approval.id, agent: "planner", decision: "approve", confidence: 0.9, at: 2500,
+    }),
+    (err) => err.code === "approval_not_owner_stage",
+  );
+
+  const human = store.approval.decide({
+    approvalId: approval.id, decision: "approved", decider: "operator", note: "human yes", at: 4000,
+  });
+  assert.equal(human.mirrorRequired, true);
+  assert.equal(human.reWoken.agent, "planner");
+  assert.equal(human.reWoken.harness, "opencode");
+  assert.ok(human.reWoken.admissionId);
+  assert.equal(human.approval.status, "pending");
+  assert.equal(human.approval.stage, "mirror");
+  assert.equal(human.approval.humanDecision, "approved");
+  assert.equal(human.approval.humanDecider, "operator");
+  assert.equal(human.approval.humanNote, "human yes");
+  assert.equal(human.approval.humanDecidedAt, 4000);
+  assert.equal(human.approval.expiresAt, 604000);
+  assert.equal(human.targetRestored, false);
+  const mirroredCarrier = store.task.get(approval.hitlItemId);
+  assert.equal(mirroredCarrier.status, "backlog");
+  assert.equal(mirroredCarrier.assignee_agent, "planner");
+  assert.equal(mirroredCarrier.assignee_harness, "opencode");
+  const queued = store.admission.queued("opencode", 4000);
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].kind, "poll");
+  assert.equal(queued[0].item_id, approval.hitlItemId);
+  assert.equal(queued[0].agent_id, "planner");
+  assert.equal(queued[0].id, human.reWoken.admissionId);
+
+  assert.throws(
+    () => store.approval.answer({
+      approvalId: approval.id, agent: "planner", decision: "deny", confidence: 0.9, at: 5000,
+    }),
+    (err) => err.code === "approval_decision_conflict" && err.expected === "approved",
+  );
+  assert.equal(store.approval.get(approval.id).stage, "mirror");
+
+  const mirrored = store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "approve",
+    note: "mirrored", at: 5100,
+  });
+  assert.equal(mirrored.final, true);
+  assert.equal(mirrored.humanMirror, true);
+  assert.equal(mirrored.outcome, "approved");
+  assert.equal(mirrored.reason, "human_mirror");
+  assert.equal(mirrored.approval.status, "approved");
+  assert.equal(mirrored.approval.stage, "resolved");
+  assert.equal(mirrored.approval.decider, "operator");
+  assert.equal(mirrored.approval.decisionNote, "human yes");
+  assert.equal(mirrored.approval.ownerDecision, "approved");
+  assert.equal(mirrored.approval.ownerConfidence, null);
+  assert.equal(mirrored.approval.ownerNote, "mirrored");
+  assert.equal(mirrored.approval.ownerAnsweredAt, 5100);
+  assert.equal(store.task.get(approval.hitlItemId).status, "in_progress");
+  assert.equal(store.task.get(task.id).status, "blocked");
+  const mirrorAdmission = store.admission.get(human.reWoken.admissionId);
+  assert.ok(mirrorAdmission.ended_at != null);
+  assert.equal(mirrorAdmission.status, "done");
+  assert.equal(store.approval.consume({
+    approvalId: approval.id,
+    fingerprint: approvalFingerprint({
+      toolName: "backlog_update", args: { taskId: task.id, comment: "need approval" }, origin: ORIGIN,
+    }),
+  }).ok, true);
+  assert.equal(store.task.get(task.id).status, "in_progress");
+});
+
+test("mirror TTL expiry finalizes with the human decision and releases the poll", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  const approval = createOwnerApproval(store, task, { at: 1000 });
+  store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "approve", confidence: 0.4, at: 2000,
+  });
+  const human = store.approval.decide({
+    approvalId: approval.id, decision: "denied", decider: "operator", note: "human no", at: 3000,
+  });
+  assert.equal(human.mirrorRequired, true);
+  assert.equal(store.approval.expireStale({ at: human.approval.expiresAt - 1 }).length, 0);
+  const expired = store.approval.expireStale({ at: human.approval.expiresAt });
+  assert.equal(expired.length, 1);
+  assert.equal(expired[0].changed, true);
+  assert.equal(expired[0].final, true);
+  assert.equal(expired[0].reason, "ttl");
+  assert.equal(expired[0].outcome, "denied");
+  assert.equal(expired[0].targetRestored, true);
+  const final = store.approval.get(approval.id);
+  assert.equal(final.status, "denied");
+  assert.equal(final.stage, "resolved");
+  assert.equal(final.decider, "operator");
+  assert.equal(final.decisionNote, "human no");
+  assert.equal(final.ownerDecision, "approved");
+  assert.equal(final.ownerConfidence, 0.4);
+  assert.equal(store.task.get(approval.hitlItemId).status, "cancelled");
+  assert.equal(store.task.get(task.id).status, "in_progress");
+  const admission = store.admission.get(human.reWoken.admissionId);
+  assert.ok(admission.ended_at != null);
+  assert.equal(store.approval.expire({ approvalId: approval.id, at: human.approval.expiresAt }).changed, false);
+  assert.throws(
+    () => store.approval.answer({
+      approvalId: approval.id, agent: "planner", decision: "deny", at: human.approval.expiresAt + 1,
+    }),
+    (err) => err.code === "approval_already_decided",
+  );
+});
+
+test("owner TTL expiry escalates to a human and can still mirror after the human decides", (t) => {
+  const store = configuredStore(t, { approvalPollTtlMs: 1000 });
+  const { task } = seedOwnerTarget(store);
+  const approval = createOwnerApproval(store, task, { at: 1000 });
+  assert.equal(approval.expiresAt, 2000);
+  assert.equal(store.approval.expireStale({ at: 1999 }).length, 0);
+  const escalated = store.approval.expireStale({ at: 2000 });
+  assert.equal(escalated.length, 1);
+  assert.equal(escalated[0].changed, true);
+  assert.equal(escalated[0].final, false);
+  assert.equal(escalated[0].escalated, true);
+  assert.equal(escalated[0].reason, "ttl");
+  const row = store.approval.get(approval.id);
+  assert.equal(row.status, "pending");
+  assert.equal(row.stage, "human");
+  assert.equal(row.escalationReason, "ttl");
+  assert.equal(row.escalatedAt, 2000);
+  assert.equal(row.expiresAt, null);
+  assert.equal(store.task.get(approval.hitlItemId).status, "ready");
+  assert.equal(store.task.get(approval.hitlItemId).assignee_agent, "human");
+  assert.equal(store.task.get(task.id).status, "blocked");
+  const admission = store.db.prepare("SELECT * FROM admission_queue WHERE item_id=?").get(approval.hitlItemId);
+  assert.ok(admission.ended_at != null);
+  assert.equal(store.approval.expire({ approvalId: approval.id, at: 2000 }).changed, false);
+
+  const human = store.approval.decide({
+    approvalId: approval.id, decision: "approved", decider: "operator", note: "unblock", at: 3000,
+  });
+  assert.equal(human.mirrorRequired, true);
+  assert.equal(human.approval.expiresAt, 4000);
+  const mirrored = store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "approve", at: 3500,
+  });
+  assert.equal(mirrored.final, true);
+  assert.equal(mirrored.outcome, "approved");
+  assert.equal(store.approval.consume({
+    approvalId: approval.id,
+    fingerprint: approvalFingerprint({
+      toolName: "backlog_update", args: { taskId: task.id, comment: "need approval" }, origin: ORIGIN,
+    }),
+  }).ok, true);
+  assert.equal(store.task.get(task.id).status, "in_progress");
+});
+
+test("no owner route at creation or decision falls back to a final human decision", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  store.webhook.disable({ topic: "dispatch", id: "wh-opencode" });
+  const noRoute = createOwnerApproval(store, task, { at: 1000 });
+  assert.equal(noRoute.stage, "human");
+  assert.equal(noRoute.ownerAgent, "planner");
+  assert.equal(noRoute.ownerHarness, "opencode");
+  assert.equal(noRoute.escalationReason, "no_route");
+  assert.equal(noRoute.escalatedAt, 1000);
+  assert.equal(noRoute.expiresAt, null);
+  assert.equal(store.task.get(noRoute.hitlItemId).status, "ready");
+  assert.equal(store.task.get(noRoute.hitlItemId).assignee_agent, "human");
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM admission_queue WHERE item_id=?").get(noRoute.hitlItemId).n, 0);
+  const denied = store.approval.decide({
+    approvalId: noRoute.id, decision: "denied", decider: "operator", note: "no route no", at: 2000,
+  });
+  assert.equal(denied.mirrorRequired, false);
+  assert.equal(denied.reWoken, null);
+  assert.equal(denied.targetRestored, true);
+  assert.equal(denied.approval.status, "denied");
+  assert.equal(denied.approval.stage, "resolved");
+  assert.equal(store.task.get(task.id).status, "in_progress");
+  assert.equal(store.task.get(noRoute.hitlItemId).status, "cancelled");
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM admission_queue WHERE item_id=?").get(noRoute.hitlItemId).n, 0);
+});
+
+test("a routed owner that loses its route before the human decision finalizes without mirror", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  const approval = createOwnerApproval(store, task, { at: 1000 });
+  store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "deny", confidence: 0.2, at: 2000,
+  });
+  store.webhook.disable({ topic: "dispatch", id: "wh-opencode" });
+  const human = store.approval.decide({
+    approvalId: approval.id, decision: "approved", decider: "operator", note: "override", at: 3000,
+  });
+  assert.equal(human.mirrorRequired, false);
+  assert.equal(human.reWoken, null);
+  assert.equal(human.approval.status, "approved");
+  assert.equal(human.approval.stage, "resolved");
+  assert.equal(human.approval.decider, "operator");
+  assert.equal(human.approval.ownerDecision, "denied");
+  assert.equal(store.task.get(approval.hitlItemId).status, "in_progress");
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM admission_queue WHERE item_id=?").get(approval.hitlItemId).n, 1);
+});
+
+test("ownerless approvals escalate to a human and configured threshold/TTL are applied", (t) => {
+  const store = configuredStore(t, { approvalConfidenceThreshold: 0.65, approvalPollTtlMs: 1000 });
+  const origin = ORIGIN;
+  const unowned = store.epic.create({ title: "Unowned", status: "in_progress" });
+  const story = store.story.create({ epicId: unowned.id, title: "S", status: "in_progress" });
+  const task = store.task.create({
+    storyId: story.id, title: "T", status: "ready",
+    assigned: "agent-a", assigneeHarness: "test",
+  });
+  store.task.claim({ id: task.id, agentId: "agent-a", harness: "test", session: "s1" });
+  const approval = createOwnerApproval(store, task, { at: 1000 });
+  assert.equal(approval.stage, "human");
+  assert.equal(approval.escalationReason, "owner_missing");
+  assert.equal(approval.ownerAgent, null);
+  assert.equal(approval.confidenceThreshold, 0.65);
+  assert.equal(approval.expiresAt, null);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM admission_queue WHERE item_id=?").get(approval.hitlItemId).n, 0);
+  assert.equal(origin.agent, "agent-a");
+});
+
+test("configured owner threshold and TTL decide finality and expiry", (t) => {
+  const store = configuredStore(t, { approvalConfidenceThreshold: 0.65, approvalPollTtlMs: 1000 });
+  const { task } = seedOwnerTarget(store);
+  const approval = createOwnerApproval(store, task, { at: 1000 });
+  assert.equal(approval.stage, "owner");
+  assert.equal(approval.confidenceThreshold, 0.65);
+  assert.equal(approval.expiresAt, 2000);
+  const decided = store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "approve", confidence: 0.65, at: 1500,
+  });
+  assert.equal(decided.final, true);
+  assert.equal(decided.outcome, "approved");
+
+  const secondTask = store.task.create({
+    storyId: task.story_id ?? store.item.get(task.id).story_id, title: "T2", status: "ready",
+    assigned: "agent-a", assigneeHarness: "test",
+  });
+  store.task.claim({ id: secondTask.id, agentId: "agent-a", harness: "test", session: "s2" });
+  const second = createOwnerApproval(store, secondTask, { at: 3000, comment: "second" });
+  const low = store.approval.answer({
+    approvalId: second.id, agent: "planner", decision: "approve", confidence: 0.64, at: 3500,
+  });
+  assert.equal(low.final, false);
+  assert.equal(low.escalated, true);
+  assert.equal(low.approval.stage, "human");
 });

@@ -269,6 +269,12 @@ epic creator), and `epic.completed` (to the epic creator).
   CAS sets `accepted_at`, renews the execution lease, and is the single-flight
   guard. An unaccepted planner wake requeues at the offer TTL instead of
   disappearing.
+- Ask-gated approvals enter the queue as `kind: "poll"` admissions for the epic
+  owner's harness (or `*`): once in `owner` stage at creation, and again in
+  `mirror` stage after a human decision. The owner answers with
+  `backlog_poll_get` / `backlog_poll_answer`; no claim or `backlog_accept_wake`
+  is required. The carrier task stays internal `backlog` assigned to the owner
+  until a human escalation makes it a ready human task.
 - Each delivery retries independently: one 202 does not hide a peer's 500.
   The delivery row moves `pending → delivering → delivered|dead` (or back to
   `pending` for retry); the admission row becomes `active` when the item is
@@ -336,9 +342,11 @@ once the wake is queued locally. The receiver is the attempt's owner and is the
 only one that starts a session.
 For `task` wakes, the agent wins the work with `backlog_claim`; for
 `story`/`append`/`review`, it must first call `backlog_accept_wake` with the
-payload's `admissionId`, `attemptNo`, and `leaseEpoch`. A non-2xx response
-retries that consumer independently with backoff. The payload is a pointer,
-not a brief: the agent reads the record with `backlog_get`.
+payload's `admissionId`, `attemptNo`, and `leaseEpoch`; for `poll`, it reads the
+approval with `backlog_poll_get` and answers with `backlog_poll_answer` without
+claiming or accepting a lease. A non-2xx response retries that consumer
+independently with backoff. The payload is a pointer, not a brief: the agent
+reads the record with `backlog_get`.
 
 ## Testing
 
@@ -355,8 +363,10 @@ status and exits non-zero if any fails.
 `POST /dispatch/recover` is the restart path. It hands over offered work and,
 when `mutate` is set, fills free capacity — including re-admitting ready
 assigned work for the harness whose last admission expired, so a restart drains
-the backlog instead of leaving it dormant. Both steps stay inside the harness
-and global caps and the consumer's wake window:
+the backlog instead of leaving it dormant. Approval carrier tasks are excluded
+from resume and re-admission, but queued `poll` wakes for pending owner/mirror
+polls are offered and started. Both steps stay inside the harness and global
+caps and the consumer's wake window:
 
     POST /dispatch/recover
     {"harness":"openclaw","consumerId":"openclaw:host","executorId":"openclaw-1"}
@@ -369,7 +379,7 @@ hand-off and withholds the same attempt until the receiver settles it
 delivery lease expires. Resumes share the consumer's wake window, so a restart
 cannot spawn a child for every in_progress item at once.
 
-`resume`: assigned `in_progress` work with `task`, `attemptId`,
+`resume`: assigned `in_progress` non-approval work with `task`, `attemptId`,
   `sessionId`, `sessionKey`, `leaseEpoch`, `ownerInstance`, and
   `leaseExpiresAt`. The winning claim records the consumer on the work
   attempt; only that consumer gets its resume. A claim that never named a
@@ -393,6 +403,9 @@ lease returns the item to `ready`, where normal wake and claim apply.
 - Start when `execution` is `"active"`; treat a missing field as active.
 - For `story`/`append`/`review`, call `backlog_accept_wake` before doing the
   work; a 202 without acceptance is retried, not treated as completed.
+- For `poll`, call `backlog_poll_get` then `backlog_poll_answer` with the
+  owner verdict and confidence (or the exact human verdict in mirror stage);
+  do not claim the carrier or call `backlog_accept_wake`.
 - Register on boot with `fresh: true` and a stable `instanceId`, then
   re-register with `fresh: false` on every reconcile so the lease stays fresh.
   A `409` means another live instance owns this consumer; do not call recover

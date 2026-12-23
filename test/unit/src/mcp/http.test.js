@@ -498,10 +498,19 @@ const ASK_PROFILES = `profiles:
           heartbeat: [true]
     ask:
       backlog_update: true
+  planner:
+    tools:
+      backlog_poll_list: {}
+      backlog_poll_get: {}
+      backlog_poll_answer: {}
 `;
 
-function seedClaimedTask(store, { agent = "agent-a", session = "s1" } = {}) {
-  const epic = store.epic.create({ title: "E", status: "in_progress" });
+function seedClaimedTask(store, { agent = "agent-a", session = "s1", createdBy = null, epicHarness = null } = {}) {
+  const epic = store.epic.create({ title: "E", status: "in_progress", createdBy });
+  if (epicHarness) {
+    store.db.prepare("UPDATE item_state SET assignee_harness=?, assignee_agent=? WHERE item_id=?")
+      .run(epicHarness, createdBy ?? agent, epic.id);
+  }
   const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
   const task = store.task.create({
     storyId: story.id, title: "T", status: "ready",
@@ -694,6 +703,166 @@ test("disconnected HTTP call leaves approval pending and a matching retry consum
   assert.equal(retry.status, 200, retry.text);
   assert.notEqual(retry.message.result.isError, true, retry.text);
   assert.equal(store.approval.get(pending.id).consumedAt != null, true);
+  assert.equal(store.task.get(task.id).status, "in_progress");
+});
+
+test("ask gate polls the epic owner first and an owner verdict at threshold unblocks the HTTP call", async () => {
+  const base = await start({ profiles: ASK_PROFILES });
+  const worker = store.mcpToken.add({ profile: "worker" }).token;
+  const planner = store.mcpToken.add({ profile: "planner" }).token;
+  const { task } = seedClaimedTask(store, { createdBy: "planner", epicHarness: "opencode" });
+  store.webhook.upsert({
+    topic: "dispatch", id: "wh-opencode", harness: "opencode",
+    url: "http://127.0.0.1:1/wake", bearer: "tok",
+  });
+  const workerSession = await openSession(base, worker);
+  const plannerSession = await openSession(base, planner);
+  const args = { taskId: task.id, heartbeat: true, comment: "owner gate", winch_agent: "agent-a", winch_session: "s1" };
+  const callP = callTool(base, { profileToken: worker, sessionId: workerSession, name: "backlog_update", args, id: 111 });
+  assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
+  const pending = store.approval.list({ status: "pending" })[0];
+  assert.equal(pending.stage, "owner");
+  assert.equal(pending.ownerAgent, "planner");
+  assert.equal(pending.ownerHarness, "opencode");
+  assert.equal(pending.confidenceThreshold, 0.8);
+  assert.ok(pending.expiresAt > pending.requestedAt);
+  assert.equal(store.task.get(task.id).status, "blocked");
+  assert.equal(store.task.get(pending.hitlItemId).status, "backlog");
+  assert.equal(store.task.get(pending.hitlItemId).assignee_agent, "planner");
+  const pollAdmission = store.admission.queued("opencode").find((row) => row.item_id === pending.hitlItemId);
+  assert.ok(pollAdmission);
+  assert.equal(pollAdmission.kind, "poll");
+
+  const listed = await callTool(base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_list",
+    args: { winch_agent: "planner", winch_session: "ps1" }, id: 112,
+  });
+  assert.equal(listed.status, 200, listed.text);
+  const listBody = JSON.parse(listed.message.result.content[0].text);
+  assert.deepEqual(listBody.polls.map((p) => p.approvalId), [pending.id]);
+
+  const got = await callTool(base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_get",
+    args: { itemId: pending.hitlItemId, winch_agent: "planner", winch_session: "ps1" }, id: 113,
+  });
+  assert.equal(got.status, 200, got.text);
+  assert.equal(JSON.parse(got.message.result.content[0].text).poll.stage, "owner");
+
+  const answered = await callTool(base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: pending.id, decision: "approve", confidence: 0.95, note: "owner yes",
+      winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 114,
+  });
+  assert.equal(answered.status, 200, answered.text);
+  assert.notEqual(answered.message.result.isError, true, answered.text);
+  const answerBody = JSON.parse(answered.message.result.content[0].text);
+  assert.equal(answerBody.final, true);
+  assert.equal(answerBody.outcome, "approved");
+  assert.equal(answerBody.humanMirror, false);
+  assert.equal(answerBody.notify.ok, true);
+  assert.equal(answerBody.notify.notified, true);
+
+  const first = await callP;
+  assert.equal(first.status, 200, first.text);
+  assert.notEqual(first.message.result.isError, true, first.text);
+  assert.equal(JSON.parse(first.message.result.content[0].text).task.id, task.id);
+  const settled = store.approval.get(pending.id);
+  assert.equal(settled.status, "approved");
+  assert.equal(settled.stage, "resolved");
+  assert.equal(settled.decider, "planner");
+  assert.equal(settled.ownerDecision, "approved");
+  assert.equal(settled.ownerConfidence, 0.95);
+  assert.equal(settled.ownerNote, "owner yes");
+  assert.ok(settled.consumedAt > 0);
+  assert.equal(store.task.get(pending.hitlItemId).status, "done");
+  assert.equal(store.task.get(task.id).status, "in_progress");
+});
+
+test("low-confidence owner poll escalates, human resolve mirrors to the owner, and the mirror unblocks HTTP", async () => {
+  const base = await start({ profiles: ASK_PROFILES });
+  const worker = store.mcpToken.add({ profile: "worker" }).token;
+  const planner = store.mcpToken.add({ profile: "planner" }).token;
+  const { task } = seedClaimedTask(store, { createdBy: "planner", epicHarness: "opencode" });
+  store.webhook.upsert({
+    topic: "dispatch", id: "wh-opencode", harness: "opencode",
+    url: "http://127.0.0.1:1/wake", bearer: "tok",
+  });
+  const workerSession = await openSession(base, worker);
+  const plannerSession = await openSession(base, planner);
+  const args = { taskId: task.id, heartbeat: true, comment: "escalate me", winch_agent: "agent-a", winch_session: "s1" };
+  const callP = callTool(base, { profileToken: worker, sessionId: workerSession, name: "backlog_update", args, id: 121 });
+  assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
+  const pending = store.approval.list({ status: "pending" })[0];
+  let settled = false;
+  callP.then(() => { settled = true; });
+
+  const low = await callTool(base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: pending.id, decision: "approve", confidence: 0.3, note: "not sure",
+      winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 122,
+  });
+  assert.equal(low.status, 200, low.text);
+  const lowBody = JSON.parse(low.message.result.content[0].text);
+  assert.equal(lowBody.final, false);
+  assert.equal(lowBody.escalated, true);
+  assert.equal(lowBody.stage, "human");
+  assert.equal("notify" in lowBody, false);
+  assert.equal(await waitFor(() => store.approval.get(pending.id).stage === "human"), true);
+  assert.equal(store.task.get(pending.hitlItemId).status, "ready");
+  assert.equal(store.task.get(pending.hitlItemId).assignee_agent, "human");
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(settled, false, "low confidence must not resolve the HTTP call");
+
+  const human = store.approval.decide({
+    approvalId: pending.id, decision: "approved", decider: "operator", note: "human yes",
+  });
+  assert.equal(human.mirrorRequired, true);
+  assert.equal(store.approval.get(pending.id).stage, "mirror");
+  assert.equal(store.task.get(pending.hitlItemId).status, "backlog");
+  assert.equal(store.task.get(pending.hitlItemId).assignee_agent, "planner");
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(settled, false, "a human decision with a routable owner waits for the mirror");
+
+  const mirrored = await callTool(base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: pending.id, decision: "approve", confidence: 0.99, note: "mirrored",
+      winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 123,
+  });
+  assert.equal(mirrored.status, 200, mirrored.text);
+  const mirrorBody = JSON.parse(mirrored.message.result.content[0].text);
+  assert.equal(mirrorBody.final, true);
+  assert.equal(mirrorBody.humanMirror, true);
+  assert.equal(mirrorBody.outcome, "approved");
+  assert.equal(mirrorBody.decider, "operator");
+  assert.equal(mirrorBody.note, "human yes");
+  assert.equal(mirrorBody.notify.ok, true);
+  assert.equal(mirrorBody.notify.notified, true);
+
+  const first = await callP;
+  assert.equal(first.status, 200, first.text);
+  assert.notEqual(first.message.result.isError, true, first.text);
+  assert.equal(JSON.parse(first.message.result.content[0].text).task.id, task.id);
+  const final = store.approval.get(pending.id);
+  assert.equal(final.status, "approved");
+  assert.equal(final.stage, "resolved");
+  assert.equal(final.humanDecision, "approved");
+  assert.equal(final.humanDecider, "operator");
+  assert.equal(final.humanNote, "human yes");
+  assert.equal(final.ownerDecision, "approved");
+  assert.equal(final.ownerConfidence, 0.99);
+  assert.equal(final.decider, "operator");
+  assert.equal(final.decisionNote, "human yes");
+  assert.ok(final.consumedAt > 0);
+  assert.equal(store.task.get(pending.hitlItemId).status, "done");
   assert.equal(store.task.get(task.id).status, "in_progress");
 });
 

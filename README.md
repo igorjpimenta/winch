@@ -293,6 +293,7 @@ loopback endpoint and starts a claimable session with `opencode run`.
 | `backlog_accept_wake` | take the single-flight execution lease for a story/append/review wake before planning |
 | `backlog_done` | close a claimed task with a result; refuses while deps are unmet (`deps_unmet`) or when a HITL artifact is only now being attached (`hitl_at_done`); closing the last task closes its story, and the last story closes the epic and wakes the agent that planned it |
 | `backlog_block` / `backlog_resume` | open a human gate (with optional `gateType` and `blockedBy` dep edge) and resolve it (`actor` optional) |
+| `backlog_poll_list` / `backlog_poll_get` / `backlog_poll_answer` | list or read approval polls assigned to this epic owner and answer with `approve`/`deny` + confidence (owner stage) or echo the human verdict (mirror stage) |
 
 ## Task lifecycle
 
@@ -330,17 +331,22 @@ run `winch hitl resolve <childId> --note "reviewed"` for non-PR kinds. `winch hi
 lists the human queue; `winch next` excludes it.
 
 MCP profiles can also gate tools or dispatched actions with an `ask` map. An
-ask-marked HTTP call creates a pending human approval task (`execution_kind:
-approval`, reserved `human`/`human_in_the_loop` pair), parks its target with an
-exact-state snapshot, and blocks until `winch hitl resolve <itemId> --approve`
-or `--deny` decides. Duplicate pending calls return `approval_pending` without
-creating another task; denial returns `approval_denied` and restores the target;
-approval consumes once, restores the exact prior target state and runs the
-handler. Pending waits have no timeout, approvals stay as an audit ledger, and
-decisions wake the waiting HTTP request through an authenticated loopback notify
-endpoint with no polling. Approvals are CLI-only — no MCP approval tools exist
-and top-level `winch resolve` was removed. See [Profiles and tokens](src/profiles/README.md)
-and [Lifecycle](docs/lifecycle.md#ask-gated-mcp-approvals).
+ask-marked HTTP call parks its target with an exact-state snapshot and polls
+the epic owner first through `backlog_poll_list` / `backlog_poll_get` /
+`backlog_poll_answer`. The owner is the epic's non-human `created_by` on the
+epic's assigned harness (or `*`); an owner verdict at or above the confidence
+threshold (default 0.8) is final, while low confidence, poll TTL expiry, a
+missing owner or an unroutable owner harness escalates to a human. `winch hitl`
+lists escalated human polls; `winch hitl resolve <itemId> --approve` or `--deny`
+decides them and, when the owner is routable, re-wakes the owner in mirror stage
+to echo the human verdict via `backlog_poll_answer`; without a route it
+finalizes immediately. Duplicate pending calls return `approval_pending`
+without creating another task; denial returns `approval_denied` and restores
+the target; approval consumes once, restores the exact prior target state and
+runs the handler. Pending rows stay as an audit ledger; final decisions wake
+the waiting HTTP request through the authenticated loopback notify endpoint
+rather than polling. See [Profiles and tokens](src/profiles/README.md) and
+[Lifecycle](docs/lifecycle.md#ask-gated-mcp-approvals).
 
 ```mermaid
 flowchart LR
@@ -392,8 +398,8 @@ directory. [Capabilities](src/capabilities/README.md).
 | `watch` | one watcher tick (JSON manifest on stdout) |
 | `resume <taskId> [--actor <name>]` | resolve a human gate: blocked to ready |
 | `next` | list the current ready queue (agent work only — human HITL children are excluded) |
-| `hitl [--status S]` | list the human-in-the-loop queue (review children and approval tasks with approval details) |
-| `hitl resolve <itemId> [--approve\|--deny] [--note N]` | decide an approval task (exactly one flag) or close an artifact HITL child (`--note` only) |
+| `hitl [--status S]` | list the human-in-the-loop queue (review children and escalated approval polls); `--status` filters task status, approval status or approval stage |
+| `hitl resolve <itemId> [--approve\|--deny] [--note N]` | decide a `human`-stage approval poll (mirroring to the owner when routable) or close an artifact HITL child (`--note` only) |
 | `doctor [--fix]` | diagnose plugin manifest pins/installed versions; `--fix` installs exact pinned packages |
 | `plugins <namespace> <subcommand> …` | plugin-provided commands, e.g. `plugins github login\|status\|logout` |
 | `webhook bearer` | generate a dispatch bearer |
@@ -547,6 +553,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps (progress / result / reason / artifact) | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
 | Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
+| Approval owner confidence threshold / poll TTL | `WINCH_APPROVAL_CONFIDENCE_THRESHOLD` / `WINCH_APPROVAL_POLL_TTL_MS` | 0.8 (0..1) / 600000 ms (10m) |
 
 ## Troubleshooting
 

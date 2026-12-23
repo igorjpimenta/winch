@@ -39,6 +39,14 @@ function parseInt(raw) {
   return Number(s);
 }
 
+function parseRatio(raw) {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  const s = String(raw ?? "").trim();
+  if (!/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : null;
+}
+
 function parseKindList(raw) {
   const toks = Array.isArray(raw) ? raw : String(raw ?? "").split(",");
   return toks.map((t) => String(t ?? "").trim()).filter(Boolean);
@@ -80,6 +88,8 @@ const SPEC = {
   noteArtifactLimit:  { env: "WINCH_NOTE_ARTIFACT_LIMIT", parse: parseInt, check: (v) => v > 0 },
   maxArtifacts:       { env: "WINCH_MAX_ARTIFACTS",       parse: parseInt, check: (v) => v > 0 },
   hitlArtifactKinds:  { env: "WINCH_HITL_ARTIFACT_KINDS", parse: parseKindList, check: (v) => Array.isArray(v) },
+  approvalConfidenceThreshold: { env: "WINCH_APPROVAL_CONFIDENCE_THRESHOLD", parse: parseRatio, check: (v) => v !== null && v >= 0 && v <= 1 },
+  approvalPollTtlMs: { env: "WINCH_APPROVAL_POLL_TTL_MS", parse: parseInt, check: (v) => v > 0 },
 };
 
 export const CONFIG_DEFAULTS = {
@@ -115,6 +125,8 @@ export const CONFIG_DEFAULTS = {
   noteArtifactLimit: 500,
   maxArtifacts: 50,
   hitlArtifactKinds: ["pr", "release", "design"],
+  approvalConfidenceThreshold: 0.8,
+  approvalPollTtlMs: 600000,
 };
 
 export const CONFIG_ENV = Object.fromEntries(
@@ -129,7 +141,12 @@ function parseKey(key, raw, what) {
   const spec = SPEC[key];
   const parsed = spec.parse(raw);
   if (parsed === null || !spec.check(parsed)) {
-    refused(what, key, `Expected ${key === "gateWaitLevels" ? "a duration list like \"24h,72h\"" : "a positive integer"} — got ${JSON.stringify(raw) ?? "nothing"}.`);
+    const hint = key === "gateWaitLevels"
+      ? "a duration list like \"24h,72h\""
+      : key === "approvalConfidenceThreshold"
+        ? "a number between 0 and 1"
+        : "a positive integer";
+    refused(what, key, `Expected ${hint} — got ${JSON.stringify(raw) ?? "nothing"}.`);
   }
   return parsed;
 }

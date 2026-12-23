@@ -91,6 +91,22 @@ test("receiver rejects a bad bearer and accepts a wake", async (t) => {
   await handler(standbyReq, standbyRes);
   assert.equal(standbyRes.statusCode, 202);
   assert.equal(calls.length, 1, "a standby delivery does not start a session");
+
+  const pollReq = Readable.from([JSON.stringify({ type: "wake", admissionId: "ADM-3", itemId: "TASK-3", agent: "planner", kind: "poll" })]);
+  pollReq.method = "POST";
+  pollReq.headers = { authorization: "Bearer secret" };
+  const pollRes = { statusCode: 0, body: "", setHeader() {}, end(body) { this.body = body; } };
+  await handler(pollReq, pollRes);
+  assert.equal(pollRes.statusCode, 202);
+  for (let i = 0; i < 50 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].kind, "poll");
+  assert.equal(calls[1].agent, "planner");
+  assert.equal(calls[1].itemId, "TASK-3");
+  assert.match(calls[1].message, /Call backlog_poll_get with itemId "TASK-3"/);
+  assert.match(calls[1].message, /follow its instructions with backlog_poll_answer/);
+  assert.match(calls[1].message, /approve or deny plus confidence/);
+  assert.match(calls[1].message, /mirror the human verdict/);
 });
 
 test("resume prompt carries the attempt fence", () => {
@@ -98,6 +114,42 @@ test("resume prompt carries the attempt fence", () => {
   assert.match(text, /TASK-9/);
   assert.match(text, /a9/);
   assert.match(text, /backlog_update/);
+});
+
+test("recoverOnce prompts a poll start to read and answer the approval poll", async () => {
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url?.startsWith("/capabilities/workspace")) {
+      res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-2", since: 1, exists: true } }));
+      return;
+    }
+    res.end(JSON.stringify({
+      resume: [],
+      start: [{ admissionId: "ADM-POLL", itemId: "TASK-POLL", agent: "planner", kind: "poll", attemptNo: 1, capabilities: [] }],
+    }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const started = new Map();
+    await recoverOnce({
+      baseUrl: `http://127.0.0.1:${server.address().port}`,
+      harness: "openclaw",
+      executorId: "e1",
+      wake: (frame) => { calls.push(frame); },
+      started,
+      logger: null,
+    });
+    for (let i = 0; i < 50 && calls.length < 1; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].kind, "poll");
+    assert.equal(calls[0].admissionId, "ADM-POLL");
+    assert.equal(calls[0].agent, "planner");
+    assert.match(calls[0].message, /Call backlog_poll_get with itemId "TASK-POLL"/);
+    assert.match(calls[0].message, /backlog_poll_answer/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test("resume prompt repairs a missing attempt without fencing on unknown", () => {

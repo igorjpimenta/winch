@@ -49,7 +49,7 @@ test("broker registers waiters, notifies all of them once, counts and closes", a
   assert.equal(broker.waiterCount(), 0);
 });
 
-test("extractApprovalTarget checks top-level keys in order and ignores nested args", (t) => {
+test("extractApprovalTarget checks top-level keys in order then nested args", (t) => {
   const store = makeStore(t);
   const { epic, story, task } = seedHierarchy(store);
   assert.equal(extractApprovalTarget(store, {
@@ -61,9 +61,14 @@ test("extractApprovalTarget checks top-level keys in order and ignores nested ar
   assert.equal(extractApprovalTarget(store, { id: epic.id, storyId: story.id }), epic.id);
   assert.equal(extractApprovalTarget(store, { storyId: story.id, epicId: epic.id }), story.id);
   assert.equal(extractApprovalTarget(store, { epicId: epic.id }), epic.id);
+  assert.equal(extractApprovalTarget(store, { args: { taskId: task.id } }), task.id);
+  assert.equal(extractApprovalTarget(store, {
+    epicId: "ITM-missing", args: { epicId: epic.id },
+  }), epic.id);
   assert.equal(extractApprovalTarget(store, {
     args: { taskId: task.id }, capability: { taskId: task.id },
-  }), null);
+  }), task.id);
+  assert.equal(extractApprovalTarget(store, { args: { taskId: "ITM-missing" } }), null);
   assert.equal(extractApprovalTarget(store, { taskId: 42 }), null);
   assert.equal(extractApprovalTarget(store, null), null);
 });

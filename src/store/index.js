@@ -96,7 +96,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   apis.usage = createUsageApi({ core });
   apis.mcpToken = createMcpTokenApi({ core });
   apis.toolUse = createToolEventApi({ core });
-  apis.approval = createApprovalApi({ core });
+  apis.approval = createApprovalApi({ core, apis, getStore: () => store });
   apis.runtimeEndpoint = createRuntimeEndpointApi({ core });
 
   const notifyBase = process.env.WINCH_DISPATCH_URL ?? `http://127.0.0.1:${cfg.dispatchPort}`;
@@ -140,6 +140,14 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
       ensure: core.ensureSession,
       get(id) { return db.prepare("SELECT * FROM work_sessions WHERE id=?").get(id) ?? null; },
       forItem(itemId) { return db.prepare("SELECT * FROM work_sessions WHERE item_id=? ORDER BY created_at DESC").all(itemId); },
+      boundItem({ harness, agent, session } = {}) {
+        const row = db.prepare(`
+          SELECT item_id FROM work_sessions
+           WHERE harness=? AND agent_id=? AND external_session_id=?
+           ORDER BY created_at DESC LIMIT 1
+        `).get(String(harness ?? ""), String(agent ?? ""), String(session ?? ""));
+        return row?.item_id ?? null;
+      },
     },
     artifact: apis.artifact,
     event: apis.event,

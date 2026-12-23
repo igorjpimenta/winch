@@ -1,21 +1,27 @@
-// In-memory waiter broker, target extraction, gate flow and loopback notify
-// helper for ask-gated HTTP MCP calls. No polling timer exists here: a waiter
-// only resolves from the notify endpoint, request abort or server close.
+// In-memory waiter broker, gate flow and loopback notify helper for ask-gated
+// HTTP MCP calls. Poll TTLs are enforced by the waiting gate and durable
+// expireStale sweeps; a waiter resolves from notify, timeout, abort or close.
 
 import { approvalFingerprint, canonicalArgs } from "../store/approvals.js";
+import { extractApprovalTarget, resolveApprovalOwner, ownerRouteAvailable } from "./owner.js";
+
+export { extractApprovalTarget, resolveApprovalOwner, ownerRouteAvailable };
 
 export function createApprovalBroker() {
   const waiters = new Map();
 
-  function register(approvalId, { signal = null } = {}) {
+  function register(approvalId, { signal = null, timeoutMs = null } = {}) {
     const id = String(approvalId);
     let settled = false;
     let settle;
+    let timer = null;
     const promise = new Promise((resolve) => { settle = resolve; });
     const entry = {
       resolve(payload) {
         if (settled) return;
         settled = true;
+        if (timer) clearTimeout(timer);
+        timer = null;
         settle(payload);
       },
     };
@@ -36,6 +42,22 @@ export function createApprovalBroker() {
       if (signal.aborted) onAbort();
       else signal.addEventListener("abort", onAbort, { once: true });
     }
+    if (timeoutMs != null) {
+      const ms = Math.max(0, Number(timeoutMs));
+      if (Number.isFinite(ms)) {
+        if (ms === 0) {
+          remove();
+          entry.resolve({ type: "timeout", approvalId: id });
+        } else {
+          timer = setTimeout(() => {
+            timer = null;
+            remove();
+            entry.resolve({ type: "timeout", approvalId: id });
+          }, ms);
+          timer.unref?.();
+        }
+      }
+    }
     return {
       promise,
       cancel() {
@@ -44,6 +66,8 @@ export function createApprovalBroker() {
       },
       dispose() {
         if (signal) signal.removeEventListener("abort", onAbort);
+        if (timer) clearTimeout(timer);
+        timer = null;
         remove();
       },
     };
@@ -79,17 +103,6 @@ export function createApprovalBroker() {
   return { register, notify, close, waiterCount };
 }
 
-export function extractApprovalTarget(store, args) {
-  if (!args || typeof args !== "object" || Array.isArray(args)) return null;
-  for (const key of ["taskId", "itemId", "id", "storyId", "epicId"]) {
-    const value = args[key];
-    if (typeof value !== "string" || value.trim() === "") continue;
-    const item = store.item.get(value);
-    if (item) return item.id;
-  }
-  return null;
-}
-
 function rejectionResult(payload) {
   return {
     content: [{ type: "text", text: JSON.stringify(payload) }],
@@ -108,6 +121,10 @@ function pendingPayload(row, extra = {}) {
     fingerprint: row.fingerprint,
     toolName: row.toolName,
     targetItemId: row.targetItemId ?? null,
+    stage: row.stage ?? null,
+    ownerAgent: row.ownerAgent ?? null,
+    confidenceThreshold: row.confidenceThreshold ?? null,
+    expiresAt: row.expiresAt ?? null,
     requestedAt: row.requestedAt,
     ...extra,
   };
@@ -210,7 +227,17 @@ export async function processApprovalGate({
   let row = store.approval.get(created.id);
   while (row && row.status === "pending") {
     if (signal?.aborted) return { action: "reject", result: rejectionResult(abortedPayload(row)) };
-    const waiter = broker.register(row.id, { signal });
+    let timeoutMs = null;
+    if (row.expiresAt != null && (row.stage === "owner" || row.stage === "mirror")) {
+      const remaining = Number(row.expiresAt) - Date.now();
+      if (remaining <= 0) {
+        store.approval.expire({ approvalId: row.id, at: Date.now() });
+        row = store.approval.get(row.id);
+        continue;
+      }
+      timeoutMs = remaining;
+    }
+    const waiter = broker.register(row.id, { signal, timeoutMs });
     try {
       const recheck = store.approval.get(row.id);
       if (recheck && recheck.status !== "pending") {
@@ -233,6 +260,11 @@ export async function processApprovalGate({
       }
       if (wake?.type === "aborted" || signal?.aborted) {
         return { action: "reject", result: rejectionResult(abortedPayload(row)) };
+      }
+      if (wake?.type === "timeout") {
+        store.approval.expire({ approvalId: row.id, at: Date.now() });
+        row = store.approval.get(row.id);
+        continue;
       }
       row = store.approval.get(row.id);
     } finally {

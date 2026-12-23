@@ -30,14 +30,19 @@ overrides starts with dispatch enabled.
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
 | Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
+| Approval owner confidence threshold / poll TTL | `WINCH_APPROVAL_CONFIDENCE_THRESHOLD` / `WINCH_APPROVAL_POLL_TTL_MS` | 0.8 (0..1) / 600000 ms (10m) |
 
 Capability settings are not tuning knobs and have no env form: they live in
 `config_json` on the capability row, written with `winch capability set`, which
 refuses settings the capability cannot honor (an unknown key, a relative root).
 See [capabilities](../src/capabilities/README.md).
 
-Ask-gated MCP approvals have no tuning knobs: there is no poll interval or
-timeout, no cleanup command, and no new env var. Runtime endpoint rows in
-`mcp_runtime_endpoints` are written when the HTTP server starts and removed when
-it closes; decisions use the fixed loopback path
+Ask-gated MCP approvals read two knobs: the owner confidence threshold
+(`WINCH_APPROVAL_CONFIDENCE_THRESHOLD`, 0..1, default 0.8) and the poll TTL for
+owner and mirror stages (`WINCH_APPROVAL_POLL_TTL_MS`, default 10m). Owner
+polls below the threshold, TTL expiry, a missing owner or an unroutable owner
+harness escalate to a human; mirror TTL expiry finalizes with the human
+decision. Runtime endpoint rows in `mcp_runtime_endpoints` are written when the
+HTTP server starts and removed when it closes; final approval decisions wake
+the waiting HTTP call through the fixed loopback path
 `POST /internal/approvals/notify`.

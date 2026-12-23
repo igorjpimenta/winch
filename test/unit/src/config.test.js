@@ -39,6 +39,8 @@ test("resolveConfig with nothing declared returns the documented defaults", () =
   assert.equal(cfg.eventHistoryLimit, 200);
   assert.equal(cfg.dispatchWakeMax, 8);
   assert.equal(cfg.candidates, 5);
+  assert.equal(cfg.approvalConfidenceThreshold, 0.8);
+  assert.equal(cfg.approvalPollTtlMs, 600000);
   assert.ok(Object.keys(CONFIG_DEFAULTS).length >= 15, "defaults table covers every knob");
 });
 
@@ -48,6 +50,40 @@ test("precedence is explicit > env > default", () => {
   assert.equal(cfg.maxAttempts, 4, "explicit wins over env");
   assert.equal(cfg.mcpHttpPort, 40000, "env wins over default");
   assert.equal(cfg.scanLimit, 50, "untouched knob stays default");
+});
+
+test("approval threshold and poll TTL read env, explicit config and refuse malformed values", () => {
+  const env = {
+    WINCH_APPROVAL_CONFIDENCE_THRESHOLD: "0.65",
+    WINCH_APPROVAL_POLL_TTL_MS: "900000",
+  };
+  const fromEnv = resolveConfig({ explicit: {}, env });
+  assert.equal(fromEnv.approvalConfidenceThreshold, 0.65);
+  assert.equal(fromEnv.approvalPollTtlMs, 900000);
+  const explicit = resolveConfig({
+    explicit: { approvalConfidenceThreshold: 1, approvalPollTtlMs: 5000 },
+    env,
+  });
+  assert.equal(explicit.approvalConfidenceThreshold, 1);
+  assert.equal(explicit.approvalPollTtlMs, 5000);
+
+  for (const bad of ["high", "-0.1", "1.1", "NaN"]) {
+    assert.throws(
+      () => resolveConfig({ explicit: {}, env: { WINCH_APPROVAL_CONFIDENCE_THRESHOLD: bad } }),
+      /bad approvalConfidenceThreshold.*number between 0 and 1/,
+    );
+  }
+  for (const bad of ["0", "-1", "soon", "1.5"]) {
+    assert.throws(
+      () => resolveConfig({ explicit: {}, env: { WINCH_APPROVAL_POLL_TTL_MS: bad } }),
+      /bad approvalPollTtlMs.*positive integer/,
+    );
+  }
+  const base = resolveConfig({ explicit: {}, env: {} });
+  assert.throws(
+    () => resolveRequestConfig(base, { winch: { config: { approvalConfidenceThreshold: 2 } } }),
+    /bad approvalConfidenceThreshold/,
+  );
 });
 
 test("malformed config refuses, naming the key", () => {

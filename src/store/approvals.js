@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { newApprovalId, newItemId } from "./ids.js";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "../identity/reserved.js";
+import { resolveApprovalOwner, ownerRouteAvailable } from "../approvals/owner.js";
 import {
   assertApprovalTargetParkable,
   parkForApprovalTx,
@@ -76,6 +77,21 @@ function rowView(row) {
     hitlItemId: row.hitl_item_id,
     serverId: row.server_id,
     status: row.status,
+    stage: row.stage,
+    ownerAgent: row.owner_agent ?? null,
+    ownerHarness: row.owner_harness ?? null,
+    ownerDecision: row.owner_decision ?? null,
+    ownerConfidence: row.owner_confidence ?? null,
+    ownerNote: row.owner_note ?? null,
+    ownerAnsweredAt: row.owner_answered_at ?? null,
+    confidenceThreshold: row.confidence_threshold,
+    humanDecision: row.human_decision ?? null,
+    humanDecider: row.human_decider ?? null,
+    humanNote: row.human_note ?? null,
+    humanDecidedAt: row.human_decided_at ?? null,
+    escalationReason: row.escalation_reason ?? null,
+    escalatedAt: row.escalated_at ?? null,
+    expiresAt: row.expires_at ?? null,
     requestedAt: row.requested_at,
     decidedAt: row.decided_at ?? null,
     decider: row.decider ?? null,
@@ -97,8 +113,18 @@ function normalizeDecision(decision) {
   throw approvalError("approval_invalid_decision", `invalid approval decision: ${decision}`);
 }
 
-export function createApprovalApi({ core }) {
-  const { db, now, appendEvent, jsonOut } = core;
+function normalizeConfidence(confidence) {
+  if (typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+    throw approvalError("approval_invalid_confidence", "confidence must be a number between 0 and 1");
+  }
+  return confidence;
+}
+
+export function createApprovalApi({ core, apis, getStore }) {
+  const { db, cfg, now, appendEvent } = core;
+  const store = () => getStore();
+  const pollTtlMs = () => cfg?.approvalPollTtlMs ?? 600000;
+  const confidenceThreshold = () => cfg?.approvalConfidenceThreshold ?? 0.8;
 
   function raw(id) {
     return db.prepare("SELECT * FROM tool_approvals WHERE id=?").get(String(id)) ?? null;
@@ -125,13 +151,83 @@ export function createApprovalApi({ core }) {
                             updated_at=?
        WHERE item_id=?
     `).run(toStatus, toStatus, at, at, taskId);
-    appendEvent({
-      itemId: taskId,
-      fromStatus,
-      toStatus,
-      kind,
-      actor,
-      note,
+    appendEvent({ itemId: taskId, fromStatus, toStatus, kind, actor, note, at });
+  }
+
+  function updateCarrierAssignment(taskId, { fromStatus, status, harness, agent, kind, actor, note, at }) {
+    db.prepare(`
+      UPDATE item_state SET revision=revision+1, status=?, assignee_harness=?, assignee_agent=?,
+                            closed_at=CASE WHEN ? IN ('done','cancelled') THEN COALESCE(closed_at, ?) ELSE NULL END,
+                            updated_at=?
+       WHERE item_id=?
+    `).run(status, harness, agent, status, at, at, taskId);
+    appendEvent({ itemId: taskId, fromStatus, toStatus: status, kind, actor, note, at });
+  }
+
+  function appendHumanInstruction(row, at) {
+    const line = `Decide with: winch hitl resolve ${row.hitl_item_id} --approve|--deny [--note <text>]`;
+    const current = db.prepare("SELECT description FROM items WHERE id=?").get(row.hitl_item_id)?.description ?? "";
+    if (current.includes(line)) return;
+    db.prepare("UPDATE items SET description=? WHERE id=?")
+      .run(`${current}\n${line}`.trim(), row.hitl_item_id);
+  }
+
+  function escalateToHumanTx({ row, reason, actor, note, at }) {
+    db.prepare(`
+      UPDATE tool_approvals SET stage='human', escalation_reason=?, escalated_at=COALESCE(escalated_at, ?), expires_at=NULL
+       WHERE id=? AND status='pending'
+    `).run(reason, at, row.id);
+    const task = core.getRow(row.hitl_item_id, { includeDeleted: true });
+    if (task && task.status !== "cancelled" && task.status !== "done") {
+      updateCarrierAssignment(row.hitl_item_id, {
+        fromStatus: task.status, status: "ready", harness: HUMAN_HARNESS, agent: HUMAN_AGENT,
+        kind: "approval.escalated", actor, note: note ?? `approval ${row.id} escalated: ${reason}`, at,
+      });
+      appendHumanInstruction(row, at);
+    }
+  }
+
+  function finalizeTx({ row, decision, decider, note, at }) {
+    const targetBefore = row.target_item_id
+      ? core.getRow(row.target_item_id, { includeDeleted: true })
+      : null;
+    db.prepare(`
+      UPDATE tool_approvals SET status=?, stage='resolved', decided_at=?, decider=?, decision_note=?, expires_at=NULL
+       WHERE id=? AND status='pending'
+    `).run(decision, at, decider, note, row.id);
+    const task = core.getRow(row.hitl_item_id, { includeDeleted: true });
+    const nextTaskStatus = decision === "approved" ? "in_progress" : "cancelled";
+    if (task && task.status !== nextTaskStatus) {
+      updateTaskStatus(row.hitl_item_id, {
+        fromStatus: task.status, toStatus: nextTaskStatus,
+        kind: decision === "approved" ? "approval.approved" : "approval.denied",
+        actor: decider, note: note ?? `approval ${decision}`, at,
+      });
+    }
+    let targetRestored = false;
+    if (decision === "denied" && row.target_item_id) {
+      restoreApprovalParkTx({
+        core, itemId: row.target_item_id, approvalId: row.id, actor: decider,
+        note: note ?? `approval ${row.id} denied`, at,
+      });
+      const targetAfter = core.getRow(row.target_item_id, { includeDeleted: true });
+      targetRestored = targetBefore?.state_json?.wait?.kind === "approval" &&
+        targetAfter?.state_json?.wait?.kind !== "approval";
+    }
+    return { targetRestored };
+  }
+
+  function releasePoll(approval, at) {
+    try { apis.admission?.release?.(approval.hitlItemId, "done", at); } catch {}
+  }
+
+  function enqueuePoll(approval, at) {
+    if (!approval.ownerAgent || !["owner", "mirror"].includes(approval.stage)) return null;
+    return apis.admission.enqueue({
+      kind: "poll",
+      itemId: approval.hitlItemId,
+      harness: approval.ownerHarness || "*",
+      agentId: approval.ownerAgent,
       at,
     });
   }
@@ -152,8 +248,20 @@ export function createApprovalApi({ core }) {
       const approvalId = newApprovalId();
       const hitlItemId = newItemId();
       const server = serverId == null || serverId === "" ? "local" : String(serverId);
+      const resolution = resolveApprovalOwner(store(), cleanArgs, o);
+      const target = targetItemId ?? resolution.targetItemId ?? null;
+      const route = resolution.ownerAgent ? ownerRouteAvailable(store(), resolution.ownerHarness) : false;
+      const stage = resolution.ownerAgent && route ? "owner" : "human";
+      const escalationReason = stage === "owner" ? null
+        : (resolution.ownerAgent ? "no_route" : "owner_missing");
+      const thresholdValue = confidenceThreshold();
+      const expiresAt = stage === "owner" ? t + pollTtlMs() : null;
+      const carrierStatus = stage === "owner" ? "backlog" : "ready";
+      const assigneeHarness = stage === "owner" ? resolution.ownerHarness : HUMAN_HARNESS;
+      const assigneeAgent = stage === "owner" ? resolution.ownerAgent : HUMAN_AGENT;
 
       db.exec("BEGIN IMMEDIATE");
+      let eventId = null;
       try {
         const duplicate = rawPending(fingerprint);
         if (duplicate) {
@@ -163,50 +271,60 @@ export function createApprovalApi({ core }) {
             { approvalId: duplicate.id, approval: rowView(duplicate) },
           );
         }
-        if (targetItemId) assertApprovalTargetParkable(core, targetItemId);
+        if (target) assertApprovalTargetParkable(core, target);
         const title = `Approval: ${tool}`;
+        const ownerLine = stage === "owner"
+          ? `Owner poll: ${resolution.ownerAgent} (harness ${resolution.ownerHarness}) must answer via backlog_poll_get/backlog_poll_answer with confidence ${thresholdValue} threshold.`
+          : `Escalated to human: ${escalationReason}.`;
         const description = [
           `Tool approval request for ${tool}.`,
           `Origin: ${o.harness}:${o.agent}:${o.session}`,
-          `Target: ${targetItemId ?? "(none)"}`,
+          `Target: ${target ?? "(none)"}`,
           `Args: ${argsJson}`,
-          `Decide with: winch hitl resolve ${hitlItemId} --approve|--deny [--note <text>]`,
+          ownerLine,
+          ...(stage === "human" ? [`Decide with: winch hitl resolve ${hitlItemId} --approve|--deny [--note <text>]`] : []),
         ].join("\n");
         db.prepare(`
           INSERT INTO items(id, kind, parent_id, child_key, visit_seq, title, description, acceptance,
                             priority, size, owner_team, created_by, execution_kind, execution_args, created_at)
           VALUES (?, 'task', ?, NULL, 0, ?, ?, NULL, 50, NULL, NULL, NULL, 'approval', '{}', ?)
-        `).run(hitlItemId, targetItemId ?? null, title, description, t);
+        `).run(hitlItemId, target, title, description, t);
         db.prepare(`
           INSERT INTO item_state(item_id, revision, status, state_json, assignee_harness, assignee_agent,
                                  updated_at, closed_at, deleted_at)
-          VALUES (?, 0, 'ready', '{}', ?, ?, ?, NULL, NULL)
-        `).run(hitlItemId, HUMAN_HARNESS, HUMAN_AGENT, t);
+          VALUES (?, 0, ?, '{}', ?, ?, ?, NULL, NULL)
+        `).run(hitlItemId, carrierStatus, assigneeHarness, assigneeAgent, t);
         db.prepare(`
           INSERT INTO tool_approvals(
             id, fingerprint, tool_name, args_json, args_hash,
             origin_harness, origin_agent, origin_session,
-            target_item_id, hitl_item_id, server_id, status, requested_at,
-            decided_at, decider, decision_note, consumed_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, NULL, NULL)
+            target_item_id, hitl_item_id, server_id, status,
+            stage, owner_agent, owner_harness, confidence_threshold,
+            escalation_reason, escalated_at, expires_at,
+            requested_at, decided_at, decider, decision_note, consumed_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)
         `).run(
           approvalId, fingerprint, tool, argsJson, hash,
           o.harness, o.agent, o.session,
-          targetItemId ?? null, hitlItemId, server, t,
+          target, hitlItemId, server, stage,
+          resolution.ownerAgent ?? null, resolution.ownerAgent ? resolution.ownerHarness : null,
+          thresholdValue, escalationReason, stage === "human" ? t : null, expiresAt, t,
         );
-        appendEvent({
+        eventId = appendEvent({
           itemId: hitlItemId,
           fromStatus: null,
-          toStatus: "ready",
-          kind: "task.created",
+          toStatus: carrierStatus,
+          kind: stage === "owner" ? "approval.polled" : "approval.escalated",
           actor: o.agent,
-          note: `approval requested: ${tool}`,
+          note: stage === "owner"
+            ? `owner poll for approval ${approvalId} (${tool})`
+            : `approval ${approvalId} escalated to human: ${escalationReason}`,
           at: t,
         });
-        if (targetItemId) {
+        if (target) {
           parkForApprovalTx({
             core,
-            itemId: targetItemId,
+            itemId: target,
             approvalTaskId: hitlItemId,
             approvalId,
             actor: o.agent,
@@ -229,7 +347,14 @@ export function createApprovalApi({ core }) {
         }
         throw err;
       }
-      return rowView(raw(approvalId));
+      const created = rowView(raw(approvalId));
+      if (created?.stage === "owner") {
+        apis.admission.enqueue({
+          kind: "poll", itemId: hitlItemId, harness: resolution.ownerHarness,
+          agentId: resolution.ownerAgent, eventId, at: t,
+        });
+      }
+      return created;
     },
 
     get(id) {
@@ -248,13 +373,91 @@ export function createApprovalApi({ core }) {
       return rowView(rawApprovedUnconsumed(String(fingerprint)));
     },
 
-    list({ status = null, toolName = null } = {}) {
+    list({ status = null, toolName = null, stage = null } = {}) {
       const where = [];
       const args = [];
       if (status) { where.push("status=?"); args.push(status); }
       if (toolName) { where.push("tool_name=?"); args.push(toolName); }
+      if (stage) { where.push("stage=?"); args.push(stage); }
       const sql = `SELECT * FROM tool_approvals${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY requested_at ASC, id ASC`;
       return db.prepare(sql).all(...args).map(rowView);
+    },
+
+    answer({ approvalId, agent, decision, confidence = null, note = null, at = null } = {}) {
+      const decided = normalizeDecision(decision);
+      const who = String(agent ?? "").trim();
+      if (!who) throw approvalError("approval_invalid", "poll answer requires the owner agent");
+      const t = at ?? now();
+      const decisionNote = note == null ? null : String(note);
+      let out;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = raw(approvalId);
+        if (!row) throw approvalError("approval_not_found", `approval not found: ${approvalId}`);
+        if (row.status !== "pending") {
+          throw approvalError("approval_already_decided", `approval ${approvalId} is already ${row.status}`, { approval: rowView(row) });
+        }
+        if (row.owner_agent !== who) {
+          throw approvalError("approval_not_owner", `approval poll ${approvalId} belongs to ${row.owner_agent ?? "nobody"}`, { ownerAgent: row.owner_agent });
+        }
+        if (row.stage === "owner") {
+          const conf = normalizeConfidence(confidence);
+          db.prepare(`
+            UPDATE tool_approvals SET owner_decision=?, owner_confidence=?, owner_note=?, owner_answered_at=?
+             WHERE id=? AND status='pending' AND stage='owner'
+          `).run(decided, conf, decisionNote, t, row.id);
+          const thresholdValue = Number(row.confidence_threshold ?? 0);
+          const updated = { ...row, owner_decision: decided, owner_confidence: conf, owner_note: decisionNote, owner_answered_at: t };
+          if (conf < thresholdValue) {
+            escalateToHumanTx({
+              row: updated, reason: "low_confidence", actor: who,
+              note: `owner confidence ${conf} below ${thresholdValue}`,
+              at: t,
+            });
+            db.exec("COMMIT");
+            out = { final: false, escalated: true, outcome: "escalated", reason: "low_confidence", targetRestored: false };
+          } else {
+            const fin = finalizeTx({ row: updated, decision: decided, decider: who, note: decisionNote, at: t });
+            db.exec("COMMIT");
+            out = { final: true, escalated: false, outcome: decided, reason: "owner_decision", targetRestored: fin.targetRestored };
+          }
+        } else if (row.stage === "mirror") {
+          const expected = row.human_decision;
+          if (!expected) throw approvalError("approval_invalid", `approval ${approvalId} has no human decision to mirror`);
+          if (decided !== expected) {
+            throw approvalError(
+              "approval_decision_conflict",
+              `human decided ${expected}; the owner must mirror that verdict`,
+              { expected, decision: decided },
+            );
+          }
+          const conf = confidence == null ? null : normalizeConfidence(confidence);
+          db.prepare(`
+            UPDATE tool_approvals SET owner_decision=?, owner_confidence=?, owner_note=?, owner_answered_at=?
+             WHERE id=? AND status='pending' AND stage='mirror'
+          `).run(decided, conf, decisionNote, t, row.id);
+          const updated = { ...row, owner_decision: decided, owner_confidence: conf, owner_note: decisionNote, owner_answered_at: t };
+          const fin = finalizeTx({
+            row: updated, decision: expected, decider: row.human_decider ?? "operator",
+            note: row.human_note ?? null, at: t,
+          });
+          db.exec("COMMIT");
+          out = { final: true, escalated: false, outcome: expected, reason: "human_mirror", humanMirror: true, targetRestored: fin.targetRestored };
+        } else {
+          throw approvalError("approval_not_owner_stage", `approval ${approvalId} is in stage ${row.stage}, not owner/mirror`);
+        }
+      } catch (err) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw err;
+      }
+      const approval = rowView(raw(approvalId));
+      releasePoll(approval, t);
+      return {
+        ok: true,
+        ...out,
+        approval,
+        task: core.getRow(approval.hitlItemId, { includeDeleted: true }),
+      };
     },
 
     decide({ approvalId, decision, decider = "operator", note = null, at = null } = {}) {
@@ -274,54 +477,120 @@ export function createApprovalApi({ core }) {
             { approval: rowView(row) },
           );
         }
-        const r = db.prepare(`
-          UPDATE tool_approvals SET status=?, decided_at=?, decider=?, decision_note=?
-           WHERE id=? AND status='pending'
-        `).run(decided, t, who, decisionNote, approvalId);
-        if (r.changes === 0) {
-          throw approvalError("approval_already_decided", `approval ${approvalId} is no longer pending`);
+        if (row.stage !== "human") {
+          throw approvalError(
+            "approval_not_human_stage",
+            `approval ${approvalId} is in stage ${row.stage}; only escalated human polls resolve here`,
+            { approval: rowView(row) },
+          );
         }
-        const task = core.getRow(row.hitl_item_id, { includeDeleted: true });
-        let taskRecord = null;
-        if (task) {
-          const nextTaskStatus = decided === "approved" ? "in_progress" : "cancelled";
-          if (task.status !== nextTaskStatus) {
-            updateTaskStatus(row.hitl_item_id, {
-              fromStatus: task.status,
-              toStatus: nextTaskStatus,
-              kind: decided === "approved" ? "approval.approved" : "approval.denied",
-              actor: who,
-              note: decisionNote ?? `approval ${decided}`,
+        const canMirror = Boolean(row.owner_agent) && ownerRouteAvailable(store(), row.owner_harness);
+        db.prepare(`
+          UPDATE tool_approvals SET human_decision=?, human_decider=?, human_note=?, human_decided_at=?
+           WHERE id=? AND status='pending' AND stage='human'
+        `).run(decided, who, decisionNote, t, row.id);
+        const updated = { ...row, human_decision: decided, human_decider: who, human_note: decisionNote, human_decided_at: t };
+        if (canMirror) {
+          const expiresAt = t + pollTtlMs();
+          db.prepare(`
+            UPDATE tool_approvals SET stage='mirror', expires_at=?
+             WHERE id=? AND status='pending' AND stage='human'
+          `).run(expiresAt, row.id);
+          const task = core.getRow(row.hitl_item_id, { includeDeleted: true });
+          if (task) {
+            updateCarrierAssignment(row.hitl_item_id, {
+              fromStatus: task.status, status: "backlog",
+              harness: row.owner_harness, agent: row.owner_agent,
+              kind: "approval.mirror_requested", actor: who,
+              note: `human decided ${decided}; re-waking owner ${row.owner_agent}`,
               at: t,
             });
           }
-          taskRecord = core.getRow(row.hitl_item_id, { includeDeleted: true });
+          const mirrored = { ...updated, stage: "mirror", expires_at: expiresAt };
+          // Enqueue after commit; the previous owner poll (if any) was ended by
+          // the escalation path or is released below.
+          out = { mirrorRequired: true, reWoken: { agent: row.owner_agent, harness: row.owner_harness }, targetRestored: false };
+          db.exec("COMMIT");
+          releasePoll(rowView(mirrored), t);
+          const wake = enqueuePoll(rowView(mirrored), t);
+          out.reWoken.admissionId = wake?.id ?? null;
+          out.targetRestored = false;
+        } else {
+          const fin = finalizeTx({ row: updated, decision: decided, decider: who, note: decisionNote, at: t });
+          db.exec("COMMIT");
+          out = { mirrorRequired: false, reWoken: null, targetRestored: fin.targetRestored };
         }
-        let targetRestored = false;
-        if (decided === "denied" && row.target_item_id) {
-          const targetBefore = core.getRow(row.target_item_id, { includeDeleted: true });
-          restoreApprovalParkTx({
-            core,
-            itemId: row.target_item_id,
-            approvalId,
-            actor: who,
-            note: decisionNote ?? `approval ${approvalId} denied`,
-            at: t,
-          });
-          const targetAfter = core.getRow(row.target_item_id, { includeDeleted: true });
-          targetRestored = targetBefore?.state_json?.wait?.kind === "approval" &&
-            targetAfter?.state_json?.wait?.kind !== "approval";
-        }
-        db.exec("COMMIT");
-        out = {
-          ok: true,
-          approval: rowView(raw(approvalId)),
-          task: taskRecord,
-          targetRestored,
-        };
       } catch (err) {
         try { db.exec("ROLLBACK"); } catch {}
         throw err;
+      }
+      return {
+        ok: true,
+        ...out,
+        approval: rowView(raw(approvalId)),
+        task: core.getRow(raw(approvalId).hitl_item_id, { includeDeleted: true }),
+      };
+    },
+
+    expire({ approvalId, at = null } = {}) {
+      const t = at ?? now();
+      db.exec("BEGIN IMMEDIATE");
+      let out;
+      try {
+        const row = raw(approvalId);
+        if (!row || row.status !== "pending" || !["owner", "mirror"].includes(row.stage) ||
+            row.expires_at == null || row.expires_at > t) {
+          db.exec("ROLLBACK");
+          return { changed: false, approval: rowView(row) };
+        }
+        if (row.stage === "owner") {
+          escalateToHumanTx({
+            row, reason: "ttl", actor: "system",
+            note: `owner poll timed out after ${pollTtlMs()}ms`,
+            at: t,
+          });
+          const approval = rowView(raw(row.id));
+          db.exec("COMMIT");
+          releasePoll(approval, t);
+          return { changed: true, final: false, escalated: true, reason: "ttl", approval };
+        }
+        if (!row.human_decision) {
+          db.exec("ROLLBACK");
+          return { changed: false, approval: rowView(row) };
+        }
+        const fin = finalizeTx({
+          row, decision: row.human_decision, decider: row.human_decider ?? "operator",
+          note: row.human_note ?? null, at: t,
+        });
+        out = {
+          changed: true, final: true, escalated: false, reason: "ttl",
+          outcome: row.human_decision, targetRestored: fin.targetRestored,
+        };
+        db.exec("COMMIT");
+      } catch (err) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw err;
+      }
+      const approval = rowView(raw(approvalId));
+      releasePoll(approval, t);
+      return {
+        ok: true, ...out, approval,
+        task: core.getRow(approval.hitlItemId, { includeDeleted: true }),
+      };
+    },
+
+    expireStale({ at = null } = {}) {
+      const t = at ?? now();
+      const rows = db.prepare(`
+        SELECT id FROM tool_approvals
+         WHERE status='pending' AND stage IN ('owner','mirror')
+           AND expires_at IS NOT NULL AND expires_at <= ?
+         ORDER BY requested_at ASC, id ASC
+      `).all(t);
+      const out = [];
+      for (const row of rows) {
+        const result = api.expire({ approvalId: row.id, at: t });
+        if (result.changed) out.push(result);
       }
       return out;
     },

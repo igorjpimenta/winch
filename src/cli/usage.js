@@ -6,9 +6,9 @@ export const USAGE = `usage: winch <command>
   watch                                  one watcher tick (JSON manifest on stdout)
   resume <taskId> [--actor <name>]       resolve a human gate: blocked → ready
   next                                   list the current ready queue
-  hitl [--status S]                      list the human-in-the-loop queue (review children and approval tasks)
+  hitl [--status S]                      list the human-in-the-loop queue (review children and escalated human approval polls)
   hitl resolve <itemId> [--approve|--deny] [--note N]
-                                         decide an approval task, or close an artifact HITL child (--note only)
+                                         decide an escalated approval poll (mirroring to the owner when routable), or close an artifact HITL child (--note only)
   doctor [--fix]                         diagnose plugin pins and installed package versions; --fix installs exact pins
   plugins <namespace> <subcommand> …     plugin-provided commands (e.g. plugins github login|status|logout)
   webhook serve [--port N] [--host H] [--config JSON|PATH]  serve dispatch registration, recovery and the wake pump

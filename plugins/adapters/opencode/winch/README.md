@@ -63,8 +63,11 @@ either logs a warning and leaves the receiver disabled (identity stamping still
 works). The listener binds `127.0.0.1` on an ephemeral port and registers its
 `/wake` URL with winch.
 
-Wakes carry the opaque item id, or a planner wake carries the admission fields
-that require `backlog_accept_wake`. The adapter spawns
+Wakes carry the opaque item id, a planner wake carries the admission fields
+that require `backlog_accept_wake`, and a `poll` wake carries the approval
+carrier id with a prompt to read and answer it through `backlog_poll_get` /
+`backlog_poll_answer` (owner verdict + confidence, or mirror the human verdict).
+The adapter spawns
 `opencode run --agent <agent> <message>` detached with
 `WINCH_DISPATCH_ENABLED=0`, so the wake child does not start a second listener
 and fan out more wakes. A wake child is deduplicated in flight and its exit

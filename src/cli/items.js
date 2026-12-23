@@ -75,6 +75,7 @@ export function runHitl({ rest, openStore }) {
   const { values } = parsed;
   const store = openStore(loadConfig(values));
   try {
+    try { store.approval?.expireStale?.({ at: Date.now() }); } catch {}
     const want = values.status ?? null;
     const rows = store.item.list({ kind: "task" })
       .map((t) => {
@@ -82,11 +83,14 @@ export function runHitl({ rest, openStore }) {
         return { t, approval };
       })
       .filter(({ t, approval }) => isHitlChild(t) || isApprovalTask(t) || Boolean(approval))
-      .filter(({ t, approval }) => (
-        want
-          ? t.status === want || approval?.status === want
-          : t.status !== "done" && t.status !== "cancelled"
-      ))
+      .filter(({ t, approval }) => {
+        if (approval) {
+          return want
+            ? t.status === want || approval.status === want || approval.stage === want
+            : approval.stage === "human" && approval.status === "pending";
+        }
+        return want ? t.status === want : t.status !== "done" && t.status !== "cancelled";
+      })
       .map(({ t, approval }) => {
         const artifacts = store.artifact.listFor(t.id);
         const parents = store.dep.listIncoming(t.id)
@@ -124,6 +128,21 @@ export function runHitl({ rest, openStore }) {
           targetItemId: approval.targetItemId,
           status: approval.status,
           decision: approval.status,
+          stage: approval.stage,
+          ownerAgent: approval.ownerAgent,
+          ownerHarness: approval.ownerHarness,
+          ownerDecision: approval.ownerDecision,
+          ownerConfidence: approval.ownerConfidence,
+          ownerNote: approval.ownerNote,
+          ownerAnsweredAt: approval.ownerAnsweredAt,
+          confidenceThreshold: approval.confidenceThreshold,
+          humanDecision: approval.humanDecision,
+          humanDecider: approval.humanDecider,
+          humanNote: approval.humanNote,
+          humanDecidedAt: approval.humanDecidedAt,
+          escalationReason: approval.escalationReason,
+          escalatedAt: approval.escalatedAt,
+          expiresAt: approval.expiresAt,
           decider: approval.decider,
           note: approval.decisionNote,
           requestedAt: approval.requestedAt,
@@ -140,6 +159,8 @@ export function runHitl({ rest, openStore }) {
           origin: details.origin,
           target: details.target,
           decision: details.decision,
+          stage: details.stage,
+          ownerAgent: details.ownerAgent,
           decider: details.decider,
           note: details.note,
           requestedAt: details.requestedAt,
@@ -198,6 +219,13 @@ export async function runHitlResolve({ rest, openStore }) {
           1,
         );
       }
+      if (approval.stage !== "human") {
+        failJson(
+          `winch hitl resolve: approval ${approval.id} is in stage ${approval.stage}; only escalated human polls resolve here`,
+          { reason: "not_human_stage", taskId, approvalId: approval.id, stage: approval.stage },
+          1,
+        );
+      }
       let decided;
       try {
         decided = store.approval.decide({
@@ -213,6 +241,25 @@ export async function runHitlResolve({ rest, openStore }) {
           1,
         );
       }
+      if (decided.mirrorRequired) {
+        console.log(JSON.stringify({
+          ok: true,
+          approvalId: approval.id,
+          taskId: task.id,
+          decision: decided.approval?.humanDecision ?? decided.approval?.status,
+          status: decided.approval?.status ?? null,
+          stage: decided.approval?.stage ?? null,
+          decider: decided.approval?.humanDecider ?? "operator",
+          note: decided.approval?.humanNote ?? null,
+          task: { id: task.id, status: decided.task?.status ?? null },
+          targetRestored: false,
+          mirrorRequired: true,
+          rewoken: decided.reWoken ?? null,
+          notified: false,
+          notify: null,
+        }, null, 2));
+        return;
+      }
       const notify = await notifyApprovalDecision({
         store,
         approvalId: approval.id,
@@ -224,10 +271,13 @@ export async function runHitlResolve({ rest, openStore }) {
         taskId: task.id,
         decision: decided.approval?.status ?? decided.approval?.decision,
         status: decided.approval?.status ?? null,
+        stage: decided.approval?.stage ?? null,
         decider: decided.approval?.decider ?? "operator",
         note: decided.approval?.decisionNote ?? null,
         task: { id: task.id, status: decided.task?.status ?? null },
         targetRestored: Boolean(decided.targetRestored),
+        mirrorRequired: false,
+        rewoken: null,
         notified: notify.ok ? Boolean(notify.notified) : false,
         notify,
       }, null, 2));

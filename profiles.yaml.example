@@ -28,8 +28,13 @@
 #   read envelope. Ask entries must reference a granted tool/entity/verb;
 #   invalid or ungranted entries are dropped with a warning comment. Precedence
 #   is deny > ask > allow, so a constraint denial never asks. An ask-marked
-#   HTTP call creates a pending HITL approval task, parks its target and blocks
-#   until an operator runs `winch hitl resolve <itemId> --approve|--deny`.
+#   HTTP call parks its target and polls the epic owner first (via the
+#   dedicated poll tools, which the owner's profile must grant). An owner
+#   verdict at or above the confidence threshold (default 0.8) is final; low
+#   confidence, owner TTL expiry (default 10m), or an unroutable/missing owner
+#   escalates to a human, who resolves with
+#   `winch hitl resolve <itemId> --approve|--deny`. A human decision is then
+#   mirrored back to a routable owner as the final verdict.
 # - Save valid YAML: an invalid edit is moved aside as
 #   profiles.yaml.<UTC-timestamp>.rejected and the server keeps serving the
 #   last accepted snapshot (profiles.yaml.last-good).
@@ -43,6 +48,9 @@ profiles:
     # Reads the backlog, plans and routes work, and reads capability data.
     tools:
       backlog_get: {}
+      backlog_poll_list: {}
+      backlog_poll_get: {}
+      backlog_poll_answer: {}
       backlog_plan:
         allow: [epic, stories]
       backlog_append:

@@ -29,10 +29,11 @@ there. `src/profiles/*` imports no capability registry.
 | `src/tools/tool-surface.js` | composition root: builds the runtime tool surface from tool-owner adapters |
 | `src/tools/ownership.js` | shared ownership precondition and profile bypass check |
 | `src/store/mcp-tokens.js` | hashed token store (`mcp_tokens`) |
-| `src/store/approvals.js` | approval ledger, canonical fingerprint, create/decide/consume transitions |
+| `src/store/approvals.js` | approval ledger, canonical fingerprint, owner/mirror stages, poll answer/expire and consume transitions |
 | `src/store/approval-park.js` | exact-state approval park/restore snapshots for any item kind |
 | `src/store/runtime-endpoints.js` | `mcp_runtime_endpoints` rows for loopback approval wake |
-| `src/approvals/runtime.js` | waiter broker, target extraction, ask gate flow and CLI notify retries |
+| `src/approvals/owner.js` | target extraction, epic-owner resolution and dispatch route availability |
+| `src/approvals/runtime.js` | waiter broker, timeout-bound ask gate flow and CLI/poll notify retries |
 | `src/mcp/http.js` | bearer auth, per-request profile token resolution, HTTP 403 denials, ask gate and loopback notify |
 | `src/tools/capability.js` | capability verb dispatch, ownership gates and the profile grant adapter |
 | `test/unit/src/profiles/index.test.js` | facade exports |
@@ -45,7 +46,9 @@ there. `src/profiles/*` imports no capability registry.
 | `test/unit/src/profiles/lifecycle.test.js` | last-good fallback, rejected copies, warning comments, watcher |
 | `test/unit/src/profiles/access.test.js` | visibility, constraint reasons, ownership bypass and ask predicate |
 | `test/unit/src/store/approvals.test.js` | approval ledger, fingerprint, park/restore and runtime endpoint rows |
-| `test/unit/src/approvals/runtime.test.js` | waiter broker, gate flow, target extraction and notify semantics |
+| `test/unit/src/approvals/owner.test.js` | target extraction, owner lookup and route availability |
+| `test/unit/src/approvals/runtime.test.js` | waiter broker, gate flow and notify semantics |
+| `test/unit/src/tools/poll.test.js` | poll list/get/answer, owner/mirror stages and loopback notify |
 | `test/unit/src/tools/tool-surface.test.js` | runtime tool surface composition and extensions |
 | `test/unit/src/tools/ownership.test.js` | shared ownership gate and bypass semantics |
 | `test/unit/src/store/mcp-tokens.test.js` | token hashing, resolve and revocation |
@@ -85,8 +88,11 @@ there. `src/profiles/*` imports no capability registry.
   applies through the shared ownership gate to direct and dispatched tools.
 - Ask maps compile against compiled grants and fail closed per entry: invalid,
   unknown or ungranted entries warn and drop while the profile keeps loading.
-  Precedence is deny > ask > allow; the gate is HTTP-only and creates no MCP
-  approval tools. Approval identity excludes profile and transport keys.
-- Pending approvals have no timeout or polling. The CLI commits decisions and
-  wakes waiters through the loopback runtime endpoint; duplicate pending calls
+  Precedence is deny > ask > allow; the gate is HTTP-only and answers polls
+  through the granted `backlog_poll_*` tools. Approval identity excludes
+  profile and transport keys.
+- Approvals are owner-first: an ask creates an owner poll (or starts in `human`
+  stage when the owner or route is missing), low confidence or TTL escalates to
+  `human`, a human decision mirrors to a routable owner before finalizing, and
+  mirror TTL expiry finalizes with the human verdict. Duplicate pending calls
   create no task and approval consumes at most once.

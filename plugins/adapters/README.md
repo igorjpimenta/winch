@@ -135,9 +135,11 @@ worker must never receive a hand-written brief: the record is the spec.
 The winch server routes and the plugin receives. On boot the plugin registers
 `POST /api/winch/dispatch` and reconciles once; every
 `dispatchReconcileMs` (default 30s) it calls `POST /dispatch/recover` and
-resumes assigned `in_progress` work. A wake carries the opaque item id, or a
-`resume` wake carries the task id, `attemptId`, `leaseEpoch`, and owner; the
-row's `kind` says whether to claim, break down, or review. The session is
+resumes assigned `in_progress` non-approval work. A wake carries the opaque item
+id, or a `resume` wake carries the task id, `attemptId`, `leaseEpoch`, and
+owner; the row's `kind` says whether to claim, break down, review, or answer an
+approval poll (`poll`: call `backlog_poll_get`, then `backlog_poll_answer` with
+the verdict and confidence, or mirror the human verdict). The session is
 started through the gateway's own CLI entry (`agent --session-key agent:<agent>:winch:<id>`),
 because the host only lets bundled plugins schedule turns in-process.
 
@@ -193,7 +195,9 @@ The admission queue holds an offer until it is claimed, closes, or expires;
 failed deliveries and expired offers requeue with backoff. Story/append/review
 wakes are one-shot only after `backlog_accept_wake`; an unaccepted offer
 requeues. Tasks still use `backlog_claim` as the work-level guard; the accepted
-execution lease is the guard for wakes with no claim.
+execution lease is the guard for wakes with no claim. `poll` wakes use neither:
+the owner reads the poll and answers it with `backlog_poll_get` /
+`backlog_poll_answer`, and approval carrier tasks never appear in `resume`.
 
 ## Restart recovery
 
@@ -239,7 +243,9 @@ identity or bearer disables the receiver.
 
 A wake carries the opaque item id; the plugin starts a claimable `opencode run`
 session after local dedupe by `admissionId + attemptNo`, and only when
-`execution` is `"active"`. Resume wakes carry the task id, `attemptId`,
+`execution` is `"active"`. A `poll` wake carries the approval carrier id and
+prompts the owner to read it with `backlog_poll_get` and answer with
+`backlog_poll_answer`. Resume wakes carry the task id, `attemptId`,
 `leaseEpoch`, and owner, so the prompt fences the session with
 `backlog_update` and `backlog_done` and never re-claims an `in_progress` item.
 `202` is delivery; the task claim or planner acceptance picks the winner.

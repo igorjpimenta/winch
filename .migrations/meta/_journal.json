@@ -169,6 +169,13 @@
       "when": 1797550078817,
       "tag": "0023_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798046753125,
+      "tag": "0024_approvals_owner_polls",
+      "breakpoints": true
     }
   ]
 }

@@ -9,7 +9,8 @@ OpenClaw companion for [winch](https://github.com/igorjpimenta/winch). Five jobs
    executor bearer, deduplicates on
    `admissionId + attemptNo`, and starts a one-shot session. Tasks use
    `backlog_claim`; planner wakes must call `backlog_accept_wake` with the
-   payload lease before working.
+   payload lease before working; `poll` wakes prompt the owner to read and
+   answer the approval poll with `backlog_poll_get` / `backlog_poll_answer`.
 3. **Self-registration and recovery** — registers one wake URL per
    `WINCH_CONSUMER_ID` with `WINCH_WEBHOOK_BEARER`, then reconciles assigned
    `in_progress` work through `POST /dispatch/recover`. The first run is
@@ -101,9 +102,16 @@ needs to know:
   while a review child is open.
 - **Operators** list the human queue with `winch hitl` (not `winch next`,
   which excludes `human`). Resolve a non-PR child with
-  `winch resolve <taskId> --note "…"`. For PR children, merge on GitHub —
-  `winch resolve <taskId>` (or, for PR children, merge on GitHub so the GitHub
-  plugin's sync closes the child and frees the parent on its next poll).
+  `winch hitl resolve <taskId> --note "…"`. For PR children, merge on GitHub so
+  the GitHub plugin's sync closes the child and frees the parent on its next
+  poll.
+- **Approval polls** are owner-first: an ask-gated call wakes the epic owner to
+  answer with `backlog_poll_answer` (approve/deny + confidence); low confidence,
+  owner TTL expiry, a missing owner or an unroutable owner escalates the poll to
+  `winch hitl`. Operators resolve escalated polls with
+  `winch hitl resolve <itemId> --approve|--deny [--note "…"]`; a routable owner
+  is re-woken in mirror stage to echo the verdict. See
+  [Lifecycle](../../../../docs/lifecycle.md#ask-gated-mcp-approvals).
 - **Wakes never target humans**: the reserved `human`/`human_in_the_loop`
   pair is excluded from agent wake lists; the gateway will not start a
-  session for a review child.
+  session for a review child or an escalated human approval.

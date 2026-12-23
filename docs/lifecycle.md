@@ -62,9 +62,11 @@ At `MAX_ATTEMPTS` the sweeper blocks the task instead of requeueing it.
 ## Dispatch execution lifecycle
 
 Delivery fans out to every consumer; execution is single-flight. A task uses
-`backlog_claim`; a story/append/review wake uses `backlog_accept_wake`. Tasks
-stamp owner and epoch on the work attempt; planner acceptance stamps them on
-the admission attempt.
+`backlog_claim`; a story/append/review wake uses `backlog_accept_wake`. A
+`poll` wake reads and answers an approval poll with `backlog_poll_get` /
+`backlog_poll_answer` and does not claim or accept a work lease. Tasks stamp
+owner and epoch on the work attempt; planner acceptance stamps them on the
+admission attempt.
 
 ```mermaid
 flowchart LR
@@ -112,34 +114,76 @@ authorization, schema parsing and identity resolution.
 
 ```mermaid
 flowchart LR
-  A[HTTP tools/call] -->|ask match| B[pending approval + human task]
+  A[HTTP tools/call] -->|ask match| B[approval row + carrier task]
   B --> C[target parked with exact snapshot]
-  C -->|winch hitl resolve --approve| D[approved]
-  C -->|winch hitl resolve --deny| E[denied]
-  D -->|notify waiter, consume once| F[restore target, run handler]
-  E -->|notify waiter, cancel task| G[restore target if last blocker, approval_denied]
+  C -->|no owner or no route| H[human stage]
+  C -->|owner routed| O[owner stage: poll wake + TTL]
+  O -->|owner answer >= threshold| F[final verdict]
+  O -->|low confidence or TTL| H
+  H -->|human resolve, no owner route| F
+  H -->|human resolve, owner routable| M[mirror stage: re-wake owner]
+  M -->|owner echoes human verdict| F
+  F -->|notify waiter, consume once| G[restore target, run handler / approval_denied]
 ```
 
 - The first existing top-level target in `taskId, itemId, id, storyId, epicId`
-  order becomes the approval task's parent and gets a dependency edge plus an
-  approval park snapshot; no target creates a root approval task. Blocked
+  order becomes the carrier task's parent and gets a dependency edge plus an
+  approval park snapshot; no target creates a root carrier task. Blocked
   (outside an approval park), done, cancelled or deleted targets reject the
   ask. Overlapping asks join the existing park and only the last blocker
   restores the saved base state.
+- Owner resolution starts from the target arg (including nested capability
+  `args`), then the origin session's bound item. The owner is the epic's
+  non-human `created_by`; its harness is the epic's assigned harness when set,
+  otherwise `*`. Without an owner or without an enabled `dispatch` subscription
+  matching that owner harness, creation starts in `human` stage
+  (`owner_missing` / `no_route`) with a ready carrier assigned the reserved
+  `human` / `human_in_the_loop` pair. With an owner route, creation starts in
+  `owner` stage: the carrier stays internal `backlog` assigned to the owner,
+  `expiresAt` is set from `WINCH_APPROVAL_POLL_TTL_MS` (default 10m), and a
+  `kind: "poll"` wake is enqueued for the owner harness. The carrier task's
+  `execution_kind` stays `approval`; dispatch `recover` never resumes approval
+  carriers as claims, though it still offers their queued poll wakes.
+- The epic owner answers through `backlog_poll_list`, `backlog_poll_get` and
+  `backlog_poll_answer`; owner profiles must grant those tools. An owner answer
+  requires `decision: approve|deny` plus numeric `confidence` 0..1. The poll
+  snapshots `confidenceThreshold` at creation from
+  `WINCH_APPROVAL_CONFIDENCE_THRESHOLD` (default 0.8). At or above the
+  threshold the owner verdict is final with the owner as decider; self-approval
+  is allowed because each item has its own session/context. Below the threshold
+  the poll escalates to `human` (`low_confidence`), as does an owner TTL expiry
+  (`ttl`); escalation releases the poll wake, moves the carrier to `ready`
+  assigned the reserved human pair and makes it visible in `winch hitl`.
 - Approval identity is `tool + canonical args + origin` (`agent + harness +
   session`); transport keys and profile are excluded. A duplicate pending call
   returns `approval_pending` with the existing id and creates no task.
-- Pending waits have no timeout and rows remain as an audit ledger. A client
-  disconnect leaves the approval pending; if it was approved meanwhile, its task
-  stays `in_progress` until the matching retry consumes it exactly once and
-  closes it `done`. Denial cancels the task and returns `approval_denied` with
-  the approval id, decision, decider and note.
-- Decisions are CLI-only via `winch hitl resolve <itemId> --approve|--deny
-  [--note text]`; there are no MCP approval tools and no top-level `winch
-  resolve`. After committing the decision the CLI posts to the loopback runtime
-  `POST /internal/approvals/notify` endpoint recorded in `mcp_runtime_endpoints`;
-  missing endpoint, refusal or no waiter is a successful no-op, while other
-  notify failures warn and exit nonzero without rolling back the decision.
+- Human escalation is resolved only from `human` stage with
+  `winch hitl resolve <itemId> --approve|--deny [--note text]`; owner/mirror
+  rows refuse with `not_human_stage`. If the owner exists and its route is
+  still enabled, the human decision moves the row to `mirror` stage, sets
+  `humanDecision`, `humanDecider`, `humanNote` and a mirror TTL, moves the
+  carrier back to internal `backlog` and enqueues another `poll` wake for the
+  owner. The CLI reports `mirrorRequired: true` and does not notify the HTTP
+  waiter. The owner answers with `backlog_poll_answer` echoing the exact human
+  verdict; a mismatch refuses with `approval_decision_conflict`, and a match
+  finalizes with the human decider and note (`humanMirror: true`). If the owner
+  route is gone or the human decision has no owner, the decision finalizes
+  immediately (`mirrorRequired: false`). A mirror TTL expiry finalizes with the
+  human decision.
+- Pending waits are bounded by the owner or mirror poll TTL: the waiting gate
+  registers a timeout and the dispatcher server, watcher tick and CLI `hitl`
+  sweep expire stale polls (`expireStale`). Rows remain as an audit ledger. A
+  client disconnect leaves the approval pending; if it was approved meanwhile,
+  its task stays `in_progress` until the matching retry consumes it exactly
+  once and closes it `done`. Denial cancels the task and returns
+  `approval_denied` with the approval id, decision, decider and note.
+- Final decisions notify the waiting HTTP request through
+  `POST /internal/approvals/notify` on the loopback runtime endpoint recorded
+  in `mcp_runtime_endpoints` (authenticated with the runtime bearer; it never
+  mutates approval state). A missing endpoint, connection refusal or no waiter
+  is a successful no-op; other notify failures keep the committed decision,
+  warn and exit nonzero for CLI resolves, or report `notify_failed` in the poll
+  answer result. There is no top-level `winch resolve` command.
 
 ## Gate lifecycle
 

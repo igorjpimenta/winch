@@ -5,13 +5,14 @@ import { CAPABILITY_TOOL_META, TOOL_DEFS } from "../../../../src/tools/definitio
 
 const byName = new Map(TOOL_DEFS.map((d) => [d.name, d]));
 
-test("the surface is exactly the nineteen tools", () => {
+test("the surface is exactly the twenty-two tools", () => {
   assert.deepEqual([...byName.keys()].sort(), [
     "backlog_accept_wake", "backlog_append", "backlog_assign", "backlog_block",
     "backlog_capability_admin", "backlog_capability_bind", "backlog_capability_describe",
     "backlog_capability_list", "backlog_capability_prepare", "backlog_capability_read",
     "backlog_claim", "backlog_delegate", "backlog_done", "backlog_drop", "backlog_get",
-    "backlog_plan", "backlog_restore", "backlog_resume", "backlog_update",
+    "backlog_plan", "backlog_poll_answer", "backlog_poll_get", "backlog_poll_list",
+    "backlog_restore", "backlog_resume", "backlog_update",
   ]);
   assert.equal(byName.size, TOOL_DEFS.length, "names are unique");
 });
