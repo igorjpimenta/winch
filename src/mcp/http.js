@@ -16,7 +16,6 @@
 // that forward the public Host.
 
 import http from "node:http";
-import net from "node:net";
 import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -27,58 +26,8 @@ import { VERSION } from "../version.js";
 import { toolErrorResult } from "./stdio.js";
 import { shapeFromJson as schemaShapeFromJson } from "./schema.js";
 import { toMcpResult } from "../tools/shared.js";
-
-// DNS rebinding: reject non-local Host/Origin before auth so a page served
-// from an attacker domain cannot drive a loopback server. IP literals and the
-// bound host stay allowed so an explicit LAN bind still works.
-function headerHostname(raw) {
-  if (typeof raw !== "string" || !/^[A-Za-z0-9.\-:[\]]+$/.test(raw)) return null;
-  try {
-    return new URL(`http://${raw}`).hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
-  } catch {
-    return null;
-  }
-}
-
-// Exact hostnames from WINCH_ALLOWED_HOSTS; ports and trailing dots normalise
-// away. Empty unless set, so the allowlist only widens the guard on request.
-function allowedHostnames(raw) {
-  const hosts = new Set();
-  for (const entry of String(raw ?? "").split(",")) {
-    const host = headerHostname(entry.trim());
-    if (host) hosts.add(host);
-  }
-  return hosts;
-}
-
-function localHostname(hostname, boundHost, { anyIp = true, allowedHosts } = {}) {
-  if (!hostname) return false;
-  if (hostname === "localhost" || hostname.endsWith(".localhost")) return true;
-  if (hostname === "127.0.0.1" || hostname === "::1") return true;
-  if (allowedHosts?.has(hostname)) return true;
-  if (anyIp && net.isIP(hostname)) return true;
-  const bound = String(boundHost ?? "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  return bound !== "" && bound !== "0.0.0.0" && bound !== "::" && hostname === bound;
-}
-
-function localRequest(req, boundHost, allowedHosts) {
-  const host = headerHostname(req.headers.host);
-  if (!localHostname(host, boundHost, { allowedHosts })) return false;
-  const origin = req.headers.origin;
-  if (origin === undefined || origin === "") return true;
-  if (typeof origin !== "string" || origin === "null") return false;
-  try {
-    const url = new URL(origin);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-    return localHostname(
-      url.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, ""),
-      boundHost,
-      { anyIp: false, allowedHosts },
-    );
-  } catch {
-    return false;
-  }
-}
+import { allowedHostnames, localRequest } from "../local-guard.js";
+import { createOperatorServer } from "../operator/http.js";
 
 function shapeFromJson(schema) {
   const shape = schemaShapeFromJson(schema);
@@ -106,7 +55,7 @@ function readBody(req) {
   });
 }
 
-export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1", logger } = {}) {
+export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1", logger, operator = {} } = {}) {
   const bearer = process.env.WINCH_BEARER;
   if (!bearer || bearer.trim() === "") {
     throw new Error("winch: serve --mcp http refuses without WINCH_BEARER (local, but with auth). Set a bearer token in the environment.");
@@ -115,6 +64,14 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
   const listenPort = port ?? cfg.mcpHttpPort ?? 38292;
   const allowedHosts = allowedHostnames(process.env.WINCH_ALLOWED_HOSTS);
   const sessions = new Map();
+  const operatorServer = createOperatorServer({
+    store,
+    logger,
+    env: operator.env ?? process.env,
+    boundHost: host,
+    actionOptions: operator.actionOptions ?? {},
+    streamOptions: operator.streamOptions ?? {},
+  });
 
   async function sessionFor(req, base) {
     const sid = req.headers["mcp-session-id"];
@@ -156,6 +113,10 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
       if (url.pathname === "/health") {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (url.pathname === "/operator" || url.pathname.startsWith("/operator/")) {
+        await operatorServer.handle(req, res, url);
         return;
       }
       if (url.pathname !== "/mcp") {
@@ -203,7 +164,10 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
       resolve({
         port: httpServer.address().port,
         host,
-        close: () => new Promise((res) => httpServer.close(() => res())),
+        close: () => new Promise((res) => {
+          operatorServer.close();
+          httpServer.close(() => res());
+        }),
       });
     });
   });
