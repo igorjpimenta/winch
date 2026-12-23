@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "bf672c95-deb4-4958-93a5-60d96018b4f7",
+  "id": "33a426e9-7b49-44c3-97e6-b1d195692f68",
   "prevId": "cc0f546f-1001-497c-a541-45e7e457892c",
   "tables": {
     "admission_attempts": {
@@ -247,7 +247,7 @@
       "checkConstraints": {
         "admission_kind": {
           "name": "admission_kind",
-          "value": "\"admission_queue\".\"kind\" IN ('task', 'story', 'append', 'review', 'unblocked')"
+          "value": "\"admission_queue\".\"kind\" IN ('task', 'story', 'append', 'review', 'unblocked', 'poll')"
         },
         "admission_status": {
           "name": "admission_status",
@@ -1429,13 +1429,58 @@
         },
         "items_execution_kind": {
           "name": "items_execution_kind",
-          "value": "\"items\".\"execution_kind\" IN ('gate', 'manual')"
+          "value": "\"items\".\"execution_kind\" IN ('approval', 'gate', 'manual')"
         },
         "items_root": {
           "name": "items_root",
-          "value": "(\"items\".\"kind\" = 'epic' AND \"items\".\"parent_id\" IS NULL) OR (\"items\".\"kind\" <> 'epic' AND \"items\".\"parent_id\" IS NOT NULL)"
+          "value": "(\"items\".\"kind\" = 'epic' AND \"items\".\"parent_id\" IS NULL) OR (\"items\".\"kind\" = 'task' AND \"items\".\"execution_kind\" = 'approval' AND \"items\".\"parent_id\" IS NULL) OR (\"items\".\"kind\" <> 'epic' AND \"items\".\"parent_id\" IS NOT NULL)"
         }
       }
+    },
+    "mcp_runtime_endpoints": {
+      "name": "mcp_runtime_endpoints",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "base_url": {
+          "name": "base_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "pid": {
+          "name": "pid",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "mcp_tokens": {
       "name": "mcp_tokens",
@@ -1876,6 +1921,328 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
+    },
+    "tool_approvals": {
+      "name": "tool_approvals",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tool_name": {
+          "name": "tool_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "args_json": {
+          "name": "args_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "args_hash": {
+          "name": "args_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "origin_harness": {
+          "name": "origin_harness",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "origin_agent": {
+          "name": "origin_agent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "origin_session": {
+          "name": "origin_session",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_item_id": {
+          "name": "target_item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "hitl_item_id": {
+          "name": "hitl_item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "server_id": {
+          "name": "server_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'pending'"
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'owner'"
+        },
+        "owner_agent": {
+          "name": "owner_agent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "owner_harness": {
+          "name": "owner_harness",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "owner_decision": {
+          "name": "owner_decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "owner_confidence": {
+          "name": "owner_confidence",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "owner_note": {
+          "name": "owner_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "owner_answered_at": {
+          "name": "owner_answered_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "confidence_threshold": {
+          "name": "confidence_threshold",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0.8
+        },
+        "human_decision": {
+          "name": "human_decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "human_decider": {
+          "name": "human_decider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "human_note": {
+          "name": "human_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "human_decided_at": {
+          "name": "human_decided_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "escalation_reason": {
+          "name": "escalation_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "escalated_at": {
+          "name": "escalated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "decider": {
+          "name": "decider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "decision_note": {
+          "name": "decision_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "uq_tool_approvals_pending_fingerprint": {
+          "name": "uq_tool_approvals_pending_fingerprint",
+          "columns": [
+            "fingerprint"
+          ],
+          "isUnique": true,
+          "where": "\"tool_approvals\".\"status\" = 'pending'"
+        },
+        "idx_tool_approvals_hitl": {
+          "name": "idx_tool_approvals_hitl",
+          "columns": [
+            "hitl_item_id"
+          ],
+          "isUnique": false
+        },
+        "idx_tool_approvals_fingerprint": {
+          "name": "idx_tool_approvals_fingerprint",
+          "columns": [
+            "fingerprint",
+            "status"
+          ],
+          "isUnique": false
+        },
+        "idx_tool_approvals_stage": {
+          "name": "idx_tool_approvals_stage",
+          "columns": [
+            "stage",
+            "status",
+            "expires_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "tool_approvals_target_item_id_items_id_fk": {
+          "name": "tool_approvals_target_item_id_items_id_fk",
+          "tableFrom": "tool_approvals",
+          "tableTo": "items",
+          "columnsFrom": [
+            "target_item_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "tool_approvals_hitl_item_id_items_id_fk": {
+          "name": "tool_approvals_hitl_item_id_items_id_fk",
+          "tableFrom": "tool_approvals",
+          "tableTo": "items",
+          "columnsFrom": [
+            "hitl_item_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "tool_approvals_status": {
+          "name": "tool_approvals_status",
+          "value": "\"tool_approvals\".\"status\" IN ('pending', 'approved', 'denied')"
+        },
+        "tool_approvals_stage": {
+          "name": "tool_approvals_stage",
+          "value": "\"tool_approvals\".\"stage\" IN ('owner', 'human', 'mirror', 'resolved')"
+        },
+        "tool_approvals_owner_decision": {
+          "name": "tool_approvals_owner_decision",
+          "value": "\"tool_approvals\".\"owner_decision\" IS NULL OR \"tool_approvals\".\"owner_decision\" IN ('approved', 'denied')"
+        },
+        "tool_approvals_human_decision": {
+          "name": "tool_approvals_human_decision",
+          "value": "\"tool_approvals\".\"human_decision\" IS NULL OR \"tool_approvals\".\"human_decision\" IN ('approved', 'denied')"
+        },
+        "tool_approvals_threshold": {
+          "name": "tool_approvals_threshold",
+          "value": "\"tool_approvals\".\"confidence_threshold\" >= 0 AND \"tool_approvals\".\"confidence_threshold\" <= 1"
+        },
+        "tool_approvals_owner_confidence": {
+          "name": "tool_approvals_owner_confidence",
+          "value": "\"tool_approvals\".\"owner_confidence\" IS NULL OR (\"tool_approvals\".\"owner_confidence\" >= 0 AND \"tool_approvals\".\"owner_confidence\" <= 1)"
+        }
+      }
     },
     "tool_events": {
       "name": "tool_events",

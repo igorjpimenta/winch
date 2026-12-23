@@ -222,125 +222,65 @@ test("reopens an already migrated store with an older journal entry", (t) => {
   }
 });
 
-function beforeApprovalOwnerPolls(t) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "winch-migrations-owner-polls-"));
+function beforeApprovalMigration(t) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "winch-migrations-approvals-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dbPath = path.join(dir, "db.sqlite");
   const migrationsFolder = path.join(dir, "migrations");
   cpSync(migrations, migrationsFolder, { recursive: true });
   const journalPath = path.join(migrationsFolder, journalName);
   const journal = JSON.parse(readFileSync(journalPath, "utf8"));
-  journal.entries = journal.entries.filter(({ tag }) => tag < "0024_approvals_owner_polls");
+  journal.entries = journal.entries.filter(({ tag }) => tag < "0022_approvals");
   writeFileSync(journalPath, JSON.stringify(journal, null, 2));
 
   const sqlite = new Database(dbPath);
   try {
     migrate(drizzle(sqlite), { migrationsFolder });
-    const wait = JSON.stringify({
-      wait: { kind: "approval", approvalId: "APR-pending", blockers: ["APR-pending"] },
-    });
     sqlite.prepare(
       "INSERT INTO items(id, kind, parent_id, title, execution_kind, created_at) VALUES ('ITM-epic', 'epic', NULL, 'E', 'manual', 1000)",
     ).run();
     sqlite.prepare(
-      "INSERT INTO item_state(item_id, revision, status, state_json, assignee_harness, assignee_agent, updated_at) VALUES ('ITM-epic', 1, 'blocked', ?, 'test', 'worker', 1000)",
-    ).run(wait);
-    const approvals = [
-      { id: "APR-pending", hitl: "ITM-hitl-pending", status: "pending", requested: 1000, decided: null, decider: null, note: null, consumed: null, taskStatus: "ready", harness: "human_in_the_loop", agent: "human" },
-      { id: "APR-approved", hitl: "ITM-hitl-approved", status: "approved", requested: 1100, decided: 1200, decider: "operator", note: "ok", consumed: 1300, taskStatus: "done", harness: null, agent: null },
-      { id: "APR-denied", hitl: "ITM-hitl-denied", status: "denied", requested: 1400, decided: 1500, decider: "operator", note: "no", consumed: null, taskStatus: "cancelled", harness: null, agent: null },
-    ];
-    for (const row of approvals) {
-      sqlite.prepare(
-        "INSERT INTO items(id, kind, parent_id, title, execution_kind, created_at) VALUES (?, 'task', 'ITM-epic', ?, 'approval', 1000)",
-      ).run(row.hitl, `Approval ${row.id}`);
-      sqlite.prepare(
-        "INSERT INTO item_state(item_id, revision, status, state_json, assignee_harness, assignee_agent, updated_at) VALUES (?, 0, ?, '{}', ?, ?, ?)",
-      ).run(row.hitl, row.taskStatus, row.harness, row.agent, row.requested);
-      sqlite.prepare(`
-        INSERT INTO tool_approvals(
-          id, fingerprint, tool_name, args_json, args_hash,
-          origin_harness, origin_agent, origin_session,
-          target_item_id, hitl_item_id, server_id, status, requested_at,
-          decided_at, decider, decision_note, consumed_at
-        ) VALUES (?, ?, 'backlog_update', ?, ?, 'test', 'worker', 's1', 'ITM-epic', ?, 'SRV-1', ?, ?, ?, ?, ?, ?)
-      `).run(
-        row.id, `fp-${row.id}`, JSON.stringify({ comment: row.id }), `hash-${row.id}`,
-        row.hitl, row.status, row.requested, row.decided, row.decider, row.note, row.consumed,
-      );
-    }
+      "INSERT INTO item_state(item_id, revision, status, state_json, assignee_harness, assignee_agent, updated_at) VALUES ('ITM-epic', 1, 'blocked', '{\"wait\":{\"kind\":\"gate\"}}', 'test', 'worker', 1000)",
+    ).run();
+    sqlite.prepare(`
+      INSERT INTO admission_queue(id, kind, item_id, harness, agent_id, status, event_id, created_at)
+      VALUES ('ADM-legacy', 'task', 'ITM-epic', 'test', 'worker', 'queued', 7, 1000)
+    `).run();
   } finally {
     sqlite.close();
   }
   return dbPath;
 }
 
-test("owner-poll migration backfills legacy approval stages and preserves legacy rows", (t) => {
-  const dbPath = beforeApprovalOwnerPolls(t);
+test("approvals migration preserves pre-existing items and admissions while adding the new tables and kinds", (t) => {
+  const dbPath = beforeApprovalMigration(t);
   const { sqlite } = openDatabase({ dbPath });
   try {
-    const rows = Object.fromEntries(
-      sqlite.prepare("SELECT * FROM tool_approvals").all().map((row) => [row.id, row]),
+    for (const name of ["mcp_tokens", "mcp_runtime_endpoints", "tool_approvals"]) {
+      assert.ok(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name), `${name} exists`);
+    }
+    const epic = sqlite.prepare("SELECT id, kind, title, execution_kind FROM items WHERE id='ITM-epic'").get();
+    assert.deepEqual(epic, { id: "ITM-epic", kind: "epic", title: "E", execution_kind: "manual" });
+    const state = sqlite.prepare("SELECT status, state_json, assignee_harness, assignee_agent FROM item_state WHERE item_id='ITM-epic'").get();
+    assert.deepEqual(state, { status: "blocked", state_json: '{"wait":{"kind":"gate"}}', assignee_harness: "test", assignee_agent: "worker" });
+    const admission = sqlite.prepare("SELECT id, kind, item_id, status, event_id FROM admission_queue WHERE id='ADM-legacy'").get();
+    assert.deepEqual(admission, { id: "ADM-legacy", kind: "task", item_id: "ITM-epic", status: "queued", event_id: 7 });
+
+    sqlite.prepare(
+      "INSERT INTO items(id, kind, parent_id, title, execution_kind, created_at) VALUES ('ITM-approval', 'task', NULL, 'Approval', 'approval', 2000)",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO admission_queue(id, kind, item_id, harness, agent_id, status, created_at) VALUES ('ADM-poll', 'poll', 'ITM-epic', 'planner', 'planner', 'queued', 2000)",
+    ).run();
+    assert.equal(sqlite.prepare("SELECT execution_kind FROM items WHERE id='ITM-approval'").get().execution_kind, "approval");
+    assert.equal(sqlite.prepare("SELECT kind FROM admission_queue WHERE id='ADM-poll'").get().kind, "poll");
+    assert.throws(
+      () => sqlite.prepare(
+        "INSERT INTO admission_queue(id, kind, item_id, harness, agent_id, status, created_at) VALUES ('ADM-bad', 'bogus', 'ITM-epic', 'test', 'planner', 'queued', 2000)",
+      ).run(),
+      /CHECK constraint failed/,
     );
-    assert.deepEqual(Object.keys(rows).sort(), ["APR-approved", "APR-denied", "APR-pending"]);
-
-    const pending = rows["APR-pending"];
-    assert.equal(pending.status, "pending");
-    assert.equal(pending.stage, "human");
-    assert.equal(pending.tool_name, "backlog_update");
-    assert.equal(pending.args_json, JSON.stringify({ comment: "APR-pending" }));
-    assert.equal(pending.args_hash, "hash-APR-pending");
-    assert.equal(pending.origin_harness, "test");
-    assert.equal(pending.origin_agent, "worker");
-    assert.equal(pending.origin_session, "s1");
-    assert.equal(pending.target_item_id, "ITM-epic");
-    assert.equal(pending.hitl_item_id, "ITM-hitl-pending");
-    assert.equal(pending.server_id, "SRV-1");
-    assert.equal(pending.requested_at, 1000);
-    assert.equal(pending.owner_agent, null);
-    assert.equal(pending.owner_harness, null);
-    assert.equal(pending.owner_decision, null);
-    assert.equal(pending.owner_confidence, null);
-    assert.equal(pending.owner_note, null);
-    assert.equal(pending.owner_answered_at, null);
-    assert.equal(pending.confidence_threshold, 0.8);
-    assert.equal(pending.human_decision, null);
-    assert.equal(pending.human_decider, null);
-    assert.equal(pending.human_note, null);
-    assert.equal(pending.human_decided_at, null);
-    assert.equal(pending.escalation_reason, null);
-    assert.equal(pending.escalated_at, null);
-    assert.equal(pending.expires_at, null);
-    assert.equal(pending.decided_at, null);
-    assert.equal(pending.decider, null);
-    assert.equal(pending.decision_note, null);
-    assert.equal(pending.consumed_at, null);
-
-    const approved = rows["APR-approved"];
-    assert.equal(approved.status, "approved");
-    assert.equal(approved.stage, "resolved");
-    assert.equal(approved.requested_at, 1100);
-    assert.equal(approved.decided_at, 1200);
-    assert.equal(approved.decider, "operator");
-    assert.equal(approved.decision_note, "ok");
-    assert.equal(approved.consumed_at, 1300);
-    assert.equal(approved.confidence_threshold, 0.8);
-
-    const denied = rows["APR-denied"];
-    assert.equal(denied.status, "denied");
-    assert.equal(denied.stage, "resolved");
-    assert.equal(denied.requested_at, 1400);
-    assert.equal(denied.decided_at, 1500);
-    assert.equal(denied.decider, "operator");
-    assert.equal(denied.decision_note, "no");
-    assert.equal(denied.consumed_at, null);
-
-    const epicState = sqlite.prepare("SELECT status, state_json FROM item_state WHERE item_id='ITM-epic'").get();
-    assert.equal(epicState.status, "blocked");
-    assert.equal(JSON.parse(epicState.state_json).wait.kind, "approval");
-    const carrier = sqlite.prepare("SELECT status, assignee_harness, assignee_agent FROM item_state WHERE item_id='ITM-hitl-pending'").get();
-    assert.deepEqual(carrier, { status: "ready", assignee_harness: "human_in_the_loop", assignee_agent: "human" });
-    assert.equal(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='__new_tool_approvals'").get(), undefined);
+    assert.equal(sqlite.prepare("SELECT name FROM sqlite_master WHERE name IN ('__new_items','__new_admission_queue')").get(), undefined);
   } finally {
     sqlite.close();
   }

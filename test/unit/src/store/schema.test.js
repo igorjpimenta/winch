@@ -29,13 +29,13 @@ test("fresh store creates the schema and records the Drizzle migrations", (t) =>
     rmSync(dir, { recursive: true, force: true });
   });
 
-  for (const name of ["items", "item_state", "item_tags", "item_edges", "attempts", "work_sessions", "artifacts", "item_events", "admission_queue", "admission_attempts", "webhook_deliveries", "webhook_delivery_attempts", "dispatch_events", "webhooks", "usage_events", "tool_events", "capabilities", "workspaces", "repos", "repo_checkouts", "mcp_tokens", "plugin_migrations"]) {
+  for (const name of ["items", "item_state", "item_tags", "item_edges", "attempts", "work_sessions", "artifacts", "item_events", "admission_queue", "admission_attempts", "webhook_deliveries", "webhook_delivery_attempts", "dispatch_events", "webhooks", "usage_events", "tool_events", "capabilities", "workspaces", "repos", "repo_checkouts", "mcp_tokens", "mcp_runtime_endpoints", "tool_approvals", "plugin_migrations"]) {
     assert.ok(tables(store.db).includes(name), `${name} exists`);
   }
   for (const old of ["epics", "stories", "tasks", "events", "deps", "webhook_targets", "harness_webhooks", "session_budgets"]) {
     assert.ok(!tables(store.db).includes(old), `${old} is gone`);
   }
-  assert.equal(ledger(store.db).length, 25);
+  assert.equal(ledger(store.db).length, 23);
 });
 
 test("reopen is idempotent and keeps the data", (t) => {
@@ -46,6 +46,6 @@ test("reopen is idempotent and keeps the data", (t) => {
 
   const reopened = createStore({ dbPath });
   t.after(() => reopened.close());
-  assert.equal(ledger(reopened.db).length, 25);
+  assert.equal(ledger(reopened.db).length, 23);
   assert.equal(reopened.epic.get(epic.id).title, "E");
 });
