@@ -8,19 +8,23 @@ const CLASS_TOOL = {
 };
 const ITEM_VERBS = new Set(["bind", "check", "checkout", "provision", "read"]);
 
-function capabilityModule(store, name) {
+export function verbRequiresItem(verb) {
+  return ITEM_VERBS.has(verb);
+}
+
+export function capabilityModule(store, name) {
   return store.capability.modules?.[name] ?? null;
 }
 
-function verbsOf(store, name) {
+export function verbsOf(store, name) {
   return capabilityModule(store, name)?.meta?.verbs ?? {};
 }
 
-function verbNames(store, name) {
+export function verbNames(store, name) {
   return Object.keys(verbsOf(store, name)).sort();
 }
 
-function declaredVerbError(store, name, verb) {
+export function declaredVerbError(store, name, verb) {
   const names = verbNames(store, name);
   return `${name}: unknown verb "${verb}" — declared verbs: ${names.length ? names.join(", ") : "(none)"}`;
 }
@@ -37,7 +41,7 @@ function typeOk(value, expected) {
 
 // Validate args against the same meta.verbs schema capability_describe hand
 // out; the refusal names the argument so a guessed key is corrected in place.
-function validateVerbArgs(name, verb, schema, raw) {
+export function validateVerbArgs(name, verb, schema, raw) {
   const args = raw === undefined || raw === null ? {} : raw;
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     return { error: `${name}: ${verb} args must be an object` };

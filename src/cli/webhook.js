@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { parseArgs } from "node:util";
 import { startDispatchServer } from "../dispatch/server.js";
+import { webhookRevoke, webhookTest } from "../operator/actions.js";
 import {
   fail,
   loadConfig,
@@ -168,31 +169,21 @@ export async function runWebhook({ rest, openStore, plan }) {
       const topic = (values.topic ?? "dispatch").trim();
       const id = values.id ?? values.executor;
       if (!topic || !id) fail("winch webhook revoke requires --id E");
-      const removed = store.webhook.remove({ topic, id });
-      if (!removed) fail(`no webhook endpoint for ${topic}/${id}`, 1);
-      console.log(JSON.stringify({ revoked: `${topic}/${id}` }));
+      try {
+        console.log(JSON.stringify(webhookRevoke(store, { topic, id })));
+      } catch (err) {
+        fail(err.message, 1);
+      }
       return;
     }
     const topic = (values.topic ?? "dispatch").trim();
     const id = values.id ?? values.executor;
-    const rows = store.webhook.list({ topic, harness: values.harness ?? null })
-      .filter((r) => !id || r.id === id);
-    if (!rows.length) fail(`no webhook endpoint for ${topic}${id ? `/${id}` : ""}`, 1);
-    const results = await Promise.all(rows.map(async (row) => {
-      const timeoutMs = row.timeoutMs ?? store.config.webhookTimeoutMs ?? 3000;
-      try {
-        const res = await fetch(row.url, {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${row.bearer}` },
-          body: JSON.stringify({ type: "ping", topic: row.topic, id: row.id, harness: row.harness, executorId: row.executorId, at: Date.now() }),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        const text = await res.text().catch(() => "");
-        return { topic: row.topic, id: row.id, harness: row.harness, executorId: row.executorId, url: row.url, ok: res.ok, status: res.status, body: text.slice(0, 500) };
-      } catch (err) {
-        return { topic: row.topic, id: row.id, harness: row.harness, executorId: row.executorId, url: row.url, ok: false, status: 0, error: String(err?.message ?? err) };
-      }
-    }));
+    let results;
+    try {
+      results = await webhookTest(store, { topic, harness: values.harness ?? null, id });
+    } catch (err) {
+      fail(err.message, 1);
+    }
     console.log(JSON.stringify(results, null, 2));
     if (results.some((r) => !r.ok)) process.exitCode = 1;
   } finally {

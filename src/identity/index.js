@@ -16,7 +16,7 @@ import { isReservedLayer } from "./reserved.js";
 // A usable layer names something: non-empty, and neither of the two tokens
 // no key may carry ("unknown", "instance:*"). Assignment sentinels are
 // reserved targets, so a caller can never mint a key from one either.
-function isUsableLayer(layer, v) {
+export function isUsableLayer(layer, v) {
   return (
     typeof v === "string" &&
     v.trim() !== "" &&
