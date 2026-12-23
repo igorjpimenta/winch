@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const SECRET_KEY = /authorization|bearer|token|secret|password|cookie/i;
+const SECRET_KEY = /authorization|bearer|token|secret|password|passwd|cookie|credential|api[-_]?key|access[-_]?key|private[-_]?key/i;
 
 export function resolveAuditPath(store, env = process.env) {
   const override = typeof env.WINCH_OPERATOR_AUDIT_LOG === "string"

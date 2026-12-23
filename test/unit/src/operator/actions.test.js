@@ -47,7 +47,11 @@ function makeRunner(opts = {}) {
 test("audit: path beside DB and env override, secret keys stripped", () => {
   assert.equal(resolveAuditPath(store, {}), path.join(dir, "operator-audit.jsonl"));
   assert.equal(resolveAuditPath(store, { WINCH_OPERATOR_AUDIT_LOG: "/tmp/x.jsonl" }), "/tmp/x.jsonl");
-  assert.deepEqual(stripSecrets({ body: { x: 1 }, authorization: "Bearer a", nested: { bearer: "b", keep: 2 } }), {
+  assert.deepEqual(stripSecrets({
+    body: { x: 1 },
+    authorization: "Bearer a",
+    nested: { bearer: "b", apiKey: "ak", api_key: "ak2", "x-api-key": "ak3", accessKey: "ac", privateKey: "pk", credential: "cr", passwd: "pd", keep: 2 },
+  }), {
     body: { x: 1 }, nested: { keep: 2 },
   });
   appendAuditRecord({
@@ -55,11 +59,11 @@ test("audit: path beside DB and env override, secret keys stripped", () => {
     env,
     record: buildAuditRecord({
       requestId: "r1", phase: "result", action: "assign",
-      args: { bearer: "secret", token: "tok", nested: { password: "pw" }, remote: "https://user:secret@example.test/repo.git", keep: "ok" },
+      args: { bearer: "secret", token: "tok", apiKey: "apikey-value", nested: { password: "pw" }, remote: "https://user:secret@example.test/repo.git", keep: "ok" },
     }),
   });
   const raw = readFileSync(logPath, "utf8");
-  assert.ok(!/secret|tok|pw/.test(raw));
+  assert.ok(!/secret|tok|pw|apikey-value/.test(raw));
   const lines = auditLines();
   assert.equal(lines.length, 1);
   assert.equal(lines[0].args.keep, "ok");
