@@ -12,6 +12,7 @@ a local SQLite store. `README.md` is the user-facing overview and
 | coding standards | [.agents/rules/code-standards.md](.agents/rules/code-standards.md) |
 | JavaScript idioms | [.agents/rules/javascript.md](.agents/rules/javascript.md) |
 | placement of new code | [.agents/rules/folder-structures.md](.agents/rules/folder-structures.md) |
+| release, versioning, CI contracts | [.agents/rules/release.md](.agents/rules/release.md) |
 | testing priorities | [.agents/rules/tests.md](.agents/rules/tests.md) |
 | deterministic tests | [test/AGENTS.md](test/AGENTS.md) |
 | plugins overview | [plugins/AGENTS.md](plugins/AGENTS.md) |
@@ -34,7 +35,7 @@ and releases; the capability contract lives beside its code.
 | `src/mcp/` | MCP stdio/HTTP servers and the JSON Schema→zod bridge |
 | `src/store/` | SQLite schema, migrations ledger and store modules |
 | `src/tools/` | MCP tool handlers and `TOOL_DEFS` schemas in `definitions.js` |
-| `src/dispatch/` | webhook dispatch server and queue pump |
+| `src/dispatch/` | webhook dispatch server and queue pump — one pump per store: `serve.lock` beside the DB, a second pump double-spawns children |
 | `src/capabilities/` | capability registry, facts loader and layers (`repo`, `workspace`) |
 | `src/plugins/` | server-plugin loader, manifest, migrations and `winch doctor` |
 | `plugins/adapters/` | OpenCode and OpenClaw harness adapters |
@@ -53,7 +54,8 @@ and releases; the capability contract lives beside its code.
 | apply schema migrations | `npm run db:migrate` |
 | CalVer contract | `node scripts/check-calver.mjs --base origin/main` |
 | unit-test mirror policy | `node scripts/check-unit-mirrors.mjs` |
-| real-keyring custody selftest | `node scripts/custody-selftest.mjs` |
+| style rules on changed lines | `node scripts/check-style.mjs --base origin/main` (CI `style` job) |
+| real-keyring custody selftest | `node scripts/custody-selftest.mjs` (creates **and deletes** a real OS-keyring entry `winch-github/token-key`) |
 | opt-in OpenCode roundtrip | `npm run test:e2e:opencode` |
 | CLI help | `node bin/winch.js --help` |
 
@@ -66,19 +68,31 @@ and releases; the capability contract lives beside its code.
       and a re-run leaves `.migrations/` clean.
 - [ ] Behaviour changed? `README.md`, `docs/` and the owning package or
       capability README updated in the same PR.
-- [ ] Touched code re-read against
+- [ ] `node scripts/check-style.mjs --base origin/main` green (CI runs it as
+      the `style` job), and touched code re-read against
       [.agents/rules/code-standards.md](.agents/rules/code-standards.md)
-      (size limits, zod at the boundary, one transaction per transition,
-      comments state invariants only).
+      (zod at the boundary, one transaction per transition, comments state
+      invariants only).
 - [ ] PR opened from `.github/PULL_REQUEST_TEMPLATE.md` — its checkboxes are
       the merge contract.
 
 ## Shared rules
 
-- Commit messages follow Angular style: `type(scope): imperative subject`.
-  Keep attribution trailers and session URLs out of commits and PR bodies.
-  PR bodies are ordinary prose (what changed, why, how verified) with no winch
-  item ids or `Backlog:`/`Backlog-Task:`/`Release:` marker lines.
+- Commit messages follow Angular style: `type(scope): imperative subject` —
+  allowed types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`,
+  `test`, `build`, `ci`, `chore`, `revert`; the scope matches
+  `[A-Za-z0-9._/-]+` and `!` marks a breaking change (CI's `commit_subjects`
+  job is the rule). Keep attribution trailers and session URLs out of commits
+  and PR bodies. PR bodies are ordinary prose (what changed, why, how
+  verified) with no winch item ids or `Backlog:`/`Backlog-Task:`/`Release:`
+  marker lines. Branch from `main` and reference issues with `Fixes #123`.
+- CI contracts: the `verify` job name is the single branch-protection check —
+  renaming it silently unprotects the branch; Windows installs with
+  `npm ci --ignore-scripts`, so dependencies must ship prebuilds; POSIX steps
+  on the Windows leg need `shell: bash`.
+- Security reports go through the channel in `SECURITY.md`, never a public
+  issue or PR. No CLA or DCO sign-off is required (`CONTRIBUTING.md`) — don't
+  add `Signed-off-by`.
 - Comments state invariants, hazards and on-disk shapes; history and rationale
   belong in the commit message or PR body.
 - Unit tests mirror their source file under `test/unit/`; move or delete the

@@ -34,11 +34,22 @@ Business rules live in the module of their domain, as small functions. Classes
 exist only for real state; do not invent `XService` classes or module-level
 singletons. Where each file lives: [`folder-structures.md`](./folder-structures.md).
 
+Transactions never nest: a store method that opens `BEGIN IMMEDIATE` must not
+be called from inside another transaction — there is no savepoint layering and
+the second `BEGIN` throws. PRAGMAs (WAL, `busy_timeout`, FK-off-during-migrate)
+live only in `src/store/db.js`.
+
 Single sources:
 
 - **Config:** only through `resolveConfig()` in `src/config.js` (the `SPEC`
-  table). Never read `process.env` outside it; a new knob is a line in `SPEC`
-  plus a row in [`docs/configuration.md`](../../docs/configuration.md).
+  table). Never read `process.env` to source a **knob** outside it — the
+  existing non-knob reads (passing the environment to a child process, `HOME`
+  via `src/home.js`, store path and harness/identity declaration) are not a
+  license for a new one. A new knob is a line in `SPEC` plus a row in
+  [`docs/configuration.md`](../../docs/configuration.md) **and** the matching
+  row in README's configuration table. Defaults live in `CONFIG_DEFAULTS` —
+  never re-state one at the call site (`?? 90000`), or a knob change applies
+  half-way.
 - **Database path:** only through `src/store/paths.js`.
 - **Schema and migrations:** tables/columns/indexes only in
   `src/store/schema.js`; SQL only generated into `.migrations/` by
@@ -56,12 +67,14 @@ if (!ATTEMPT_STATUSES.includes(row.status)) throw new Error(`unknown status: ${r
 ## File size
 
 - **File:** at most **300 lines**, counting blanks, imports and comments, in
-  `src/` and `plugins/` alike. The full offender list is inventory that rots in
-  a doc — measure it instead:
-  `find src plugins -name '*.js' | xargs wc -l | awk '$1>300'`. Largest today:
-  `src/tools/definitions.js` (523), `plugins/server/github/winch/oauth.js`
-  (476), `src/store/schema.js` (454). A touched file stays within its current
-  size unless the task *is* the extraction; a new file starts under 300.
+  `src/` and `plugins/` alike. Two placement-forced singletons are exempt and
+  must not be split — placement makes them the only home:
+  `src/tools/definitions.js` and `src/store/schema.js`. The full offender list
+  is inventory that rots in a doc — measure it instead:
+  `find src plugins -name '*.js' | xargs wc -l | awk '$1>300'`. Largest
+  non-exempt today: `plugins/server/github/winch/oauth.js` (476). A touched
+  file stays within its current size unless the task *is* the extraction; a new
+  file starts under 300.
 - **Function:** at most **30 lines**, signature to last line. Over: extract
   named steps.
 
@@ -144,6 +157,9 @@ const MAX_DFS_NODES = 500;
   boundary eats the error.
 - Never let a raw `Error` reach the MCP client: the tool result the model reads
   is formatted in `src/tools/`, and its message must say what failed.
+- CLI exit codes are a contract scripts branch on: `0` success, `2` for usage
+  and config refusals (`fail()`), `1` for handler failures and thrown errors.
+  Keep a refusal's code consistent with what its caller already expects.
 
 ## Comments
 
@@ -185,13 +201,24 @@ change it in the same PR as the handler, and keep the definitions test
   or env only, resolved through `src/config.js`. Fixtures use fake values.
 - Never log identity keys, tokens or payload content; logs carry names and
   counts (tool name, session key, attempt id).
+- Compare secrets with `timingSafeEqual`, never `!==` — bearer checks in
+  `src/mcp/http.js` and `src/dispatch/server.js` are timing-safe.
+- Files that hold secrets (the SQLite store, `serve.lock`, anything written
+  under `~/.winch`) are created with mode `0600`.
+- HTTP surfaces bind loopback by default; a non-loopback bind requires an auth
+  token (`WINCH_ALLOWED_HOSTS`, bearer) and an authenticated `/health`
+  endpoint. The posture contract in `docs/webhooks.md` applies to every
+  surface an agent adds.
 
 ## Dependencies
 
 Do not add a dependency for what Node builtins already provide. This package
 has **no build step**: a dependency that requires transpilation or bundling is
 an architecture decision, not an `npm install`. New runtime dependencies go in
-their own PR with the reason in the body.
+their own PR with the reason in the body. A dependency change regenerates and
+commits `package-lock.json` — CI and Docker run `npm ci`, which fails on a
+drifted lockfile — and the dependency must ship prebuilds (Windows installs
+with `--ignore-scripts`).
 
 ## Verification
 
@@ -201,7 +228,8 @@ their own PR with the reason in the body.
 | Unit tests mirror their source path | `node scripts/check-unit-mirrors.mjs`; CI runs it |
 | Commit subjects follow Angular style | CI `commit_subjects` job |
 | CalVer contract, schema ↔ migrations drift, custody selftest | CI `calver` job, the `generate` step and `scripts/custody-selftest.mjs` |
-| File ≤ 300 lines, function ≤ 30, ≤ 3 params, ≤ 3 nesting, zod at the boundary, one transaction per transition, comment policy | Not automated: re-read your diff against this document |
+| Changed lines: file ≤ 300 (non-exempt), `process.env` knob outside config, SQL outside `src/store/`, empty `catch {}`, history comments | `node scripts/check-style.mjs --base origin/main` — CI `style` job |
+| Function ≤ 30, ≤ 3 params, ≤ 3 nesting, zod at the boundary, one transaction per transition, comment policy | Not automated: re-read your diff against this document |
 
 There is no linter, formatter or coverage tool. The first PR that adds one
 should say so here.

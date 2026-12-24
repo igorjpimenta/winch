@@ -44,9 +44,9 @@ The same concern lives in exactly one place:
 | If you are adding… | It goes… |
 |---|---|
 | A table, column, index or constraint | `src/store/schema.js`, then `npm run db:generate -- --name <tag>`; commit the generated files ([`.migrations/AGENTS.md`](../../.migrations/AGENTS.md)) |
-| SQL for an aggregate | `src/store/<aggregate>.js` — nowhere else runs SQL |
+| SQL for an aggregate | `src/store/<aggregate>.js` — nowhere else runs SQL (the legacy `prepare` calls in `src/dispatch/server.js` are the known exception; `check-style.mjs` flags new SQL outside the store and no new exception is added) |
 | An MCP tool | definition in `src/tools/definitions.js`, handler in `src/tools/<verb>.js`, mirrored test under `test/unit/src/tools/` |
-| A config knob | `SPEC` in `src/config.js` + a row in `docs/configuration.md` |
+| A config knob | `SPEC` in `src/config.js` + a row in `docs/configuration.md` and README's configuration table |
 | A CLI subcommand | `src/cli/` (dispatch entry + one module), help text in its usage module |
 | A dispatch/webhook behaviour | `src/dispatch/` (envelope/delivery/server), transitions delegated to `src/store/` |
 | A cross-cutting concern used by several layers | one root module in `src/<concern>.js` — one concern per file |

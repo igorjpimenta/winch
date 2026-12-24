@@ -34,9 +34,13 @@ Spend the first coverage here; a silent failure costs the most:
    (`src/identity/index.js`); model-supplied identity never survives the
    adapter stamp (`plugins/adapters/AGENTS.md`).
 4. **Gate and resume semantics** — one resume per gate, actor-checked, the
-   parent parked until its review child resolves.
+   parent parked until its review child resolves. The HITL reserved pair
+   (`human`, `human_in_the_loop`) is never routed as a caller and never
+   woken.
 5. **Dispatch delivery** — envelope correctness, retry/backoff, dedup in
-   flight, one bad consumer not killing the fan-out.
+   flight, one bad consumer not killing the fan-out. `no_route` warnings fire
+   for unroutable wakes, and `WINCH_DISPATCH_URL` matches the dispatch
+   server's port — a mismatch stalls wakes silently.
 6. **Packaging boundaries** — `test/unit/package.test.js` and the adapter
    enumeration in `test/unit/plugins/adapters/shared/tool-use.test.js` guard
    what ships in each tarball; never weaken them.
@@ -47,7 +51,8 @@ Spend the first coverage here; a silent failure costs the most:
 
 For each behaviour: valid input, invalid input, the limit, each distinct
 refusal reason, what was written — and what was **not** written (no second
-attempt row, no event for the no-op).
+attempt row, no event for the no-op). Pin the refusal **code** the caller
+branches on (README's refusal-code contract), not just the message.
 
 ## Structure of a test
 

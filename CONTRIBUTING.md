@@ -71,7 +71,8 @@ test: define test naming policy and mirror every unit test path to its source
 Include test results in the commit body when useful. Pull request titles
 follow the same Angular style. In the pull request body, describe what changed
 and how it was verified, and reference related issues (for example `Fixes #123`
-or `Addresses #123`).
+or `Addresses #123`). No attribution trailers or session URLs in commits or
+PR bodies, and no internal backlog marker lines (`Backlog:`, `Release:`).
 
 ## Licensing and sign-off
 

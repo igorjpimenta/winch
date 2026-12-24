@@ -2,9 +2,10 @@
 
 These rules apply to all JavaScript — `src/`, `plugins/`, `scripts/`, `bin/`,
 `test/` — in new or changed code. They complement
-[`code-standards.md`](./code-standards.md), whose limits (file ≤ 300 lines,
-function ≤ 30, ≤ 3 parameters, ≤ 3 nesting levels, comment policy) apply to JS
-equally, and [`folder-structures.md`](./folder-structures.md), which says where
+[`code-standards.md`](./code-standards.md), whose limits apply to JS equally —
+the file limit (≤ 300 lines) to `src/` and `plugins/`, its measurement scope,
+with the two placement-forced singletons exempt; the function, parameter,
+nesting and comment limits everywhere — and [`folder-structures.md`](./folder-structures.md), which says where
 each file lives. Test paths and naming are owned by
 [`test/AGENTS.md`](../../test/AGENTS.md); plugin invariants, by
 [`plugins/AGENTS.md`](../../plugins/AGENTS.md). There is no frontend: harness
@@ -24,6 +25,10 @@ model — a touched file adopts them.
   `store/claims.js`). Index files exist where a package or layer already
   exposes one (`src/index.js` is the package entry, `src/store/index.js` the
   store facade).
+- The identity slots (`winch_*`, the load-bearing `_meta`) are declared twice:
+  `shapeFromJson` in both `src/mcp/stdio.js` and `src/mcp/http.js`. Add or
+  rename a slot in **both** in the same PR — one transport alone silently
+  stops stamping.
 
 ## Validation at the boundary
 
@@ -44,6 +49,12 @@ re-check it.
 const input = ClaimSchema.parse(args);
 const attempt = claimTask(input);
 ```
+
+The JSON Schema→zod bridge (`src/mcp/schema.js`) evaluates only `enum`,
+`type`, `required` and `additionalProperties`. `pattern`, `format`,
+`minLength` and friends written in a tool definition are **silently not
+enforced** — never write one expecting protection; express the constraint in
+the handler, or extend the bridge and its test in the same PR.
 
 ## Variables, comparisons, conditionals
 
@@ -79,6 +90,10 @@ const attempt = claimTask(input);
   have no other channel. Inside store, tools and dispatch logic, report through
   the logger the entry point passed in — or stay silent.
 - Debug leftovers (`console.log("here")`) do not reach the commit.
+- The logger contract is `{ info, warn, error }`, always optional
+  (`logger?.`), built only at the entry point (`makeLogger` in
+  `src/cli/runtime.js`) and writing to stderr — store, tools and dispatch
+  never construct a logger of their own (stdio JSON-RPC owns stdout).
 
 ## Errors
 
