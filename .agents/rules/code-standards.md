@@ -55,13 +55,13 @@ if (!ATTEMPT_STATUSES.includes(row.status)) throw new Error(`unknown status: ${r
 
 ## File size
 
-- **File:** at most **300 lines**, counting blanks, imports and comments.
-  Over the limit today: `src/tools/definitions.js` (523),
-  `src/store/schema.js` (454), `src/dispatch/server.js` (433),
-  `src/dispatch/core.js` (365), `src/store/items.js` (338),
-  `src/store/admission.js` (321), `src/tools/plan.js` (320). A touched file
-  stays within its current size unless the task *is* the extraction; a new file
-  starts under 300.
+- **File:** at most **300 lines**, counting blanks, imports and comments, in
+  `src/` and `plugins/` alike. The full offender list is inventory that rots in
+  a doc — measure it instead:
+  `find src plugins -name '*.js' | xargs wc -l | awk '$1>300'`. Largest today:
+  `src/tools/definitions.js` (523), `plugins/server/github/winch/oauth.js`
+  (476), `src/store/schema.js` (454). A touched file stays within its current
+  size unless the task *is* the extraction; a new file starts under 300.
 - **Function:** at most **30 lines**, signature to last line. Over: extract
   named steps.
 
@@ -108,10 +108,11 @@ export function scheduleDelivery({ envelope, attempt, baseDelayMs, maxAttempts }
 - No type checker is configured: plain `.js`, no build. Use JSDoc (`@param`,
   `@returns`) on exported functions whose object shape is not obvious from the
   call.
-- **Anything from outside is `unknown` until validated.** MCP tool args, HTTP
-  bodies, webhook payloads and `WINCH_*` env values go through zod
-  (`zod/v4-mini`, the bridge in `src/mcp/schema.js`) or the `SPEC` parsers in
-  `src/config.js` before use. Never destructure raw args.
+- **Anything from outside is `unknown` until validated** — the boundary table
+  and the parse-once rule live in
+  [`javascript.md`](./javascript.md#validation-at-the-boundary); this document
+  only fixes where the parser lives (`SPEC` in `src/config.js`, the bridge in
+  `src/mcp/schema.js`).
 - A refusal the caller branches on is a value (`{ ok: false, code: "cycle",
   path }`, as `src/store/deps/policy.js` does), not an exception; exceptions
   are for conditions the caller cannot handle.
@@ -169,6 +170,14 @@ in the commit message or PR body. Expanded:
   lowercase, functions in `camelCase`, constants in `UPPER_SNAKE_CASE`.
 - A function is a verb phrase (`claimTask`, `resolveConfig`, `appendEvent`); a
   boolean reads as a predicate (`isUsableLayer`, `hasCycle`).
+
+## MCP tool descriptions
+
+The description in `src/tools/definitions.js` is the prompt the model reads:
+say what the tool does, what it costs or changes, and which tool to call before
+it. An inaccurate or stale description is a functional bug, not wording —
+change it in the same PR as the handler, and keep the definitions test
+(`test/unit/src/tools/definitions.test.js`) green.
 
 ## Secrets and configuration
 

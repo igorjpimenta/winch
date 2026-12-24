@@ -70,6 +70,8 @@ and releases; the capability contract lives beside its code.
       [.agents/rules/code-standards.md](.agents/rules/code-standards.md)
       (size limits, zod at the boundary, one transaction per transition,
       comments state invariants only).
+- [ ] PR opened from `.github/PULL_REQUEST_TEMPLATE.md` — its checkboxes are
+      the merge contract.
 
 ## Shared rules
 
