@@ -1,0 +1,198 @@
+# Coding standards
+
+These rules apply to all new code and to every touched line in this repository.
+They complement the guides — [root `AGENTS.md`](../../AGENTS.md) for layout,
+commands and shared rules, [`test/AGENTS.md`](../../test/AGENTS.md) for tests,
+[`plugins/AGENTS.md`](../../plugins/AGENTS.md) for plugin placement — and do
+not repeat them: where a guide owns a topic, that guide wins. Legacy code that
+does not follow this document is **not** a style reference: follow this
+document even when the neighbouring file does differently.
+
+**Budget for adapting legacy.** Moving a file, extracting functions or
+restructuring a module enters the same PR only while it fits: at most
+**3 files beyond those the task needs**, and an adaptation diff no larger than
+the change itself. Past that, make only the requested change with its test and
+note the pending adaptation in the PR body. A small fix with no contract change
+never moves a file.
+
+## Structure
+
+Each layer has one owner:
+
+| Layer | Does | Does not |
+|---|---|---|
+| `src/tools/` | Validate input, call the store, format the tool result the model reads | SQL, transition rules |
+| `src/store/` | The only place SQL runs. One module per aggregate; every multi-row transition inside one `BEGIN IMMEDIATE` transaction | MCP protocol, HTTP, harness specifics |
+| `src/mcp/` | Transports (stdio/HTTP) and the JSON Schema→zod bridge | Business rules |
+| `src/dispatch/` | Webhook dispatch server, envelope, queue pump | Item transitions (store calls only) |
+| `src/cli/` | Subcommand dispatch and presentation | Business rules |
+| `src/capabilities/`, `src/plugins/` | Registry/layers; plugin loader, manifest, doctor | SQL outside their own store modules |
+| `src/*.js` (root) | One cross-cutting concern each (`config.js`, `hitl.js`, `readiness.js`, `version.js`) | An aggregate's rules |
+| `plugins/<class>/<name>/winch/` | One publishable package under its class contract | Anything imported by `src/` |
+
+Business rules live in the module of their domain, as small functions. Classes
+exist only for real state; do not invent `XService` classes or module-level
+singletons. Where each file lives: [`folder-structures.md`](./folder-structures.md).
+
+Single sources:
+
+- **Config:** only through `resolveConfig()` in `src/config.js` (the `SPEC`
+  table). Never read `process.env` outside it; a new knob is a line in `SPEC`
+  plus a row in [`docs/configuration.md`](../../docs/configuration.md).
+- **Database path:** only through `src/store/paths.js`.
+- **Schema and migrations:** tables/columns/indexes only in
+  `src/store/schema.js`; SQL only generated into `.migrations/` by
+  `npm run db:generate`. Never hand-write or edit a migration — the rules are
+  in [`.migrations/AGENTS.md`](../../.migrations/AGENTS.md).
+- **IDs:** only through `src/store/ids.js`.
+- **Closed value sets** (statuses, kinds): only the exported constants in
+  `src/store/schema.js` (`ITEM_STATUSES`, `ATTEMPT_STATUSES`, …). Compare
+  against the constant, never a hand-typed string a typo would hide:
+
+```js
+if (!ATTEMPT_STATUSES.includes(row.status)) throw new Error(`unknown status: ${row.status}`);
+```
+
+## File size
+
+- **File:** at most **300 lines**, counting blanks, imports and comments.
+  Over the limit today: `src/tools/definitions.js` (523),
+  `src/store/schema.js` (454), `src/dispatch/server.js` (433),
+  `src/dispatch/core.js` (365), `src/store/items.js` (338),
+  `src/store/admission.js` (321), `src/tools/plan.js` (320). A touched file
+  stays within its current size unless the task *is* the extraction; a new file
+  starts under 300.
+- **Function:** at most **30 lines**, signature to last line. Over: extract
+  named steps.
+
+```js
+// Good: each step has a name.
+async function handleClaim(args) {
+  const input = parseClaimInput(args);
+  const identity = requireStampedIdentity(args._meta);
+  const attempt = claimTask(input);
+  return formatAttempt(attempt);
+}
+```
+
+Avoid one function that validates, opens the transaction, writes three tables,
+emits the dispatch event and formats the response.
+
+## Conditionals and guard clauses
+
+At most **3 levels** of nesting (`if`, `for`, `while`, `try`). End invalid
+cases before the main flow, with an early return:
+
+```js
+// Prefer: guards first.
+function claimable(row, now) {
+  if (!row) return false;
+  if (row.status !== "ready") return false;
+  return now < row.leaseExpiresAt;
+}
+```
+
+## Parameters
+
+An exported function takes at most **3 parameters**; past that, one options
+object. Private helpers of the module may reach 5. A zod-parsed input object
+(tool args, config) is the natural options object — parse once at the boundary,
+pass the parsed value inward.
+
+```js
+export function scheduleDelivery({ envelope, attempt, baseDelayMs, maxAttempts }) { ... }
+```
+
+## Types and validation
+
+- No type checker is configured: plain `.js`, no build. Use JSDoc (`@param`,
+  `@returns`) on exported functions whose object shape is not obvious from the
+  call.
+- **Anything from outside is `unknown` until validated.** MCP tool args, HTTP
+  bodies, webhook payloads and `WINCH_*` env values go through zod
+  (`zod/v4-mini`, the bridge in `src/mcp/schema.js`) or the `SPEC` parsers in
+  `src/config.js` before use. Never destructure raw args.
+- A refusal the caller branches on is a value (`{ ok: false, code: "cycle",
+  path }`, as `src/store/deps/policy.js` does), not an exception; exceptions
+  are for conditions the caller cannot handle.
+
+## Magic values
+
+A number or string encoding a rule, limit or business concept becomes a named
+`UPPER_SNAKE_CASE` module constant. If it varies by environment, it is a
+`SPEC` entry. Trivial literals stay inline.
+
+```js
+const MAX_DFS_NODES = 500;
+```
+
+## Variables and flow
+
+- Declare each variable where it is used; `const` by default, `let` when it is
+  reassigned, never `var`.
+- `better-sqlite3` is synchronous **by design** (WAL, `transaction()`): store
+  calls are sync inside handlers. Do not wrap them in fake `async`; async
+  belongs to I/O that actually is async (HTTP, child processes, MCP transport).
+
+## Errors
+
+- Catch the **specific** error you know how to translate; re-throw with a
+  message naming what failed and why.
+- Empty `catch` is forbidden. A boundary that must not die (dispatch pump, a
+  tool handler, a server task) catches, logs, and says in a comment why the
+  boundary eats the error.
+- Never let a raw `Error` reach the MCP client: the tool result the model reads
+  is formatted in `src/tools/`, and its message must say what failed.
+
+## Comments
+
+The shared rule in [root `AGENTS.md`](../../AGENTS.md) is the test: comments
+state **invariants, hazards and on-disk shapes**; history and rationale belong
+in the commit message or PR body. Expanded:
+
+- Comment only when the **why** is not obvious and a future edit would break it
+  without knowing it: a hidden constraint of SQLite, drizzle, the MCP SDK or a
+  harness; a subtle invariant (transaction boundaries, identity refusal,
+  tarball whitelist); a discarded obvious alternative a reader would otherwise
+  "fix" back; a hard-to-read expression.
+- One or two lines, directly above the code they explain, in **English**.
+- Never: what the code does restated in prose, the task/PR/caller
+  ("fixes #204"), history ("before it…"), or commented-out code.
+- Each `src/` module keeps the local convention of a one-line header stating
+  what it owns and the rule it upholds (see `src/identity/index.js`,
+  `src/config.js`, `src/store/index.js`). New modules get one; keep it about
+  invariants, not news.
+
+## Names
+
+- English identifiers. Files in `kebab-case` (`ready-queue.js`), directories in
+  lowercase, functions in `camelCase`, constants in `UPPER_SNAKE_CASE`.
+- A function is a verb phrase (`claimTask`, `resolveConfig`, `appendEvent`); a
+  boolean reads as a predicate (`isUsableLayer`, `hasCycle`).
+
+## Secrets and configuration
+
+- No token, secret, API key or password in source, tests or fixtures — config
+  or env only, resolved through `src/config.js`. Fixtures use fake values.
+- Never log identity keys, tokens or payload content; logs carry names and
+  counts (tool name, session key, attempt id).
+
+## Dependencies
+
+Do not add a dependency for what Node builtins already provide. This package
+has **no build step**: a dependency that requires transpilation or bundling is
+an architecture decision, not an `npm install`. New runtime dependencies go in
+their own PR with the reason in the body.
+
+## Verification
+
+| Rule | How it is verified |
+|---|---|
+| Behaviour, store transitions, packaging boundaries | `npm test` — **CI runs the full suite on ubuntu, macos and windows** (`.github/workflows/ci.yml`, `test` job) |
+| Unit tests mirror their source path | `node scripts/check-unit-mirrors.mjs`; CI runs it |
+| Commit subjects follow Angular style | CI `commit_subjects` job |
+| CalVer contract, schema ↔ migrations drift, custody selftest | CI `calver` job, the `generate` step and `scripts/custody-selftest.mjs` |
+| File ≤ 300 lines, function ≤ 30, ≤ 3 params, ≤ 3 nesting, zod at the boundary, one transaction per transition, comment policy | Not automated: re-read your diff against this document |
+
+There is no linter, formatter or coverage tool. The first PR that adds one
+should say so here.

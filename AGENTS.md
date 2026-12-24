@@ -9,6 +9,10 @@ a local SQLite store. `README.md` is the user-facing overview and
 
 | area | guide |
 |---|---|
+| coding standards | [.agents/rules/code-standards.md](.agents/rules/code-standards.md) |
+| JavaScript idioms | [.agents/rules/javascript.md](.agents/rules/javascript.md) |
+| placement of new code | [.agents/rules/folder-structures.md](.agents/rules/folder-structures.md) |
+| testing priorities | [.agents/rules/tests.md](.agents/rules/tests.md) |
 | deterministic tests | [test/AGENTS.md](test/AGENTS.md) |
 | plugins overview | [plugins/AGENTS.md](plugins/AGENTS.md) |
 | harness adapters | [plugins/adapters/AGENTS.md](plugins/adapters/AGENTS.md) |
@@ -52,6 +56,20 @@ and releases; the capability contract lives beside its code.
 | real-keyring custody selftest | `node scripts/custody-selftest.mjs` |
 | opt-in OpenCode roundtrip | `npm run test:e2e:opencode` |
 | CLI help | `node bin/winch.js --help` |
+
+## Before you say you're done
+
+- [ ] `npm test` green locally — CI re-runs it on ubuntu, macos and windows.
+- [ ] Source or tests moved? `node scripts/check-unit-mirrors.mjs` green and
+      the mirrored test moved in the same change.
+- [ ] Schema change? `npm run db:generate -- --name <tag>` output committed,
+      and a re-run leaves `.migrations/` clean.
+- [ ] Behaviour changed? `README.md`, `docs/` and the owning package or
+      capability README updated in the same PR.
+- [ ] Touched code re-read against
+      [.agents/rules/code-standards.md](.agents/rules/code-standards.md)
+      (size limits, zod at the boundary, one transaction per transition,
+      comments state invariants only).
 
 ## Shared rules
 
