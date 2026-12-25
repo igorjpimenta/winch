@@ -16,6 +16,7 @@ export const verbs = {
   provision: {
     class: "prepare",
     network: false,
+    risk: { humanReview: false },
     summary: "create the task directory if it is missing",
     args: { type: "object", additionalProperties: false, properties: {} },
   },

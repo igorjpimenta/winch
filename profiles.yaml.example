@@ -1,0 +1,170 @@
+# Winch MCP profiles — starter example.
+#
+# Copy this file to ~/.winch/profiles.yaml and edit it. A profile grants the
+# tools, capabilities, verbs and arguments one token may use; a token resolves
+# to exactly one profile and receives nothing outside it.
+#
+# Recommendations
+# - Start from the smallest set of tools a role needs. When a tool is granted,
+#   constrain its arguments with allow / deny / allowValues / denyValues.
+# - Prefer exact tool names. Wildcards such as backlog_accept_* expand at load;
+#   a pattern that matches nothing or ties with another pattern is a load error.
+# - Direct tools take a constraint map at the top level ({} = no restrictions).
+#   Capability tools map capability -> verb -> constraint. An empty capability
+#   entry (workspace: {}) grants only backlog_capability_read's default read
+#   envelope; an empty exact capability tool body (backlog_capability_admin: {})
+#   grants nothing, so the tool stays hidden.
+# - Capability verbs must belong to the tool's class: read, bind, prepare or
+#   admin. Use '*' inside a capability to grant every verb that class admits.
+# - bypassOwnership: true lets a profile act on items assigned to other agents
+#   across direct and capability tools. Reserve it for coordinator and operator
+#   profiles.
+# - extends inherits tools, bypassOwnership and ask from one baseline profile in
+#   this file. Child maps deep-merge; child constraint fields replace inherited
+#   fields individually. Baselines are themselves usable profiles.
+# - ask is a separate map that marks granted tools/actions for HTTP approval.
+#   It mirrors tools: direct tools use `true`/`false`; dispatched tools map
+#   capability -> verb -> `true`/`false`, and `entity: {}` marks the default
+#   read envelope. Ask entries must reference a granted tool/entity/verb;
+#   invalid or ungranted entries are dropped with a warning comment. Precedence
+#   is deny > ask > allow, so a constraint denial never asks. An ask-marked
+#   HTTP call parks its target and polls the epic owner first (via the
+#   dedicated poll tools, which the owner's profile must grant). An owner
+#   verdict at or above the confidence threshold (default 0.8) is final; low
+#   confidence, explicit owner escalation, the destructive-risk gate, owner
+#   TTL expiry (default 10m), or an unroutable/missing owner
+#   escalates to a human, who resolves with
+#   `winch hitl resolve <itemId> --approve|--deny`. A human decision is then
+#   mirrored back to a routable owner as the final verdict.
+# - Save valid YAML: an invalid edit is moved aside as
+#   profiles.yaml.<UTC-timestamp>.rejected and the server keeps serving the
+#   last accepted snapshot (profiles.yaml.last-good).
+# - Mint one token per profile after the file is saved:
+#     winch profile token add --profile worker --name laptop
+#   The secret is printed once. Requests send it in X-Winch-Profile-Token
+#   alongside Authorization: Bearer <WINCH_BEARER> whenever profiles are loaded.
+
+profiles:
+  planner:
+    # Reads the backlog, plans and routes work, and reads capability data.
+    tools:
+      backlog_get: {}
+      backlog_poll_list: {}
+      backlog_poll_get: {}
+      backlog_poll_answer: {}
+      backlog_plan:
+        allow: [epic, stories]
+      backlog_append:
+        allow: [epicId, storyId, stories]
+      backlog_assign:
+        allow: [id, agent, tags]
+      backlog_drop:
+        allow: [id, reason]
+      backlog_restore:
+        allow: [id]
+      backlog_capability_list: {}
+      backlog_capability_describe: {}
+      backlog_capability_read:
+        workspace: {}
+        repo:
+          read: {}
+          list:
+            allow: [epicId, storyId, itemId]
+          check: {}
+
+  worker:
+    # Claims assigned tasks, reports progress, and prepares its own workspace
+    # and repository worktree. Cannot bind a remote or run admin verbs, and
+    # checkout may not force-discard an uncommitted tree.
+    tools:
+      backlog_claim:
+        allow: [taskId, capabilities, dryRun]
+      backlog_accept_wake: {}
+      backlog_get: {}
+      backlog_update:
+        allow: [taskId, attemptId, leaseEpoch, heartbeat, progressSummary, comment, addArtifact, addArtifactKind]
+      backlog_block:
+        allow: [taskId, reason, attemptId, leaseEpoch, gateType, blockedBy]
+      backlog_done:
+        allow: [taskId, attemptId, leaseEpoch, resultSummary, artifacts]
+      backlog_delegate:
+        allow: [taskId, agent, title, childKey, visitSeq, description, acceptance, tags, executionKind, executionArgs, reason]
+      backlog_capability_read:
+        workspace: {}
+        repo:
+          read: {}
+          list: {}
+      backlog_capability_bind:
+        repo:
+          bind:
+            allow: [remote, base, branch]
+            deny: [force]
+      backlog_capability_prepare:
+        workspace:
+          provision: {}
+        repo:
+          checkout:
+            allow: [force, timeoutMs]
+            allowValues:
+              force: [false]
+    # Example: require a blocking operator approval before binding a repo
+    # remote or completing a task over HTTP MCP. Remove or narrow as needed.
+    ask:
+      backlog_done: true
+      backlog_capability_bind:
+        repo:
+          bind: true
+
+  reviewer:
+    # Inherits the planner profile and narrows repo list queries to one story
+    # or item. Other constraints and tools stay as inherited.
+    extends: planner
+    tools:
+      backlog_capability_read:
+        repo:
+          list:
+            allow: [storyId, itemId]
+
+  operator:
+    # Inherits the worker profile, may act on any item, resumes gated tasks,
+    # and manages repository clones and registered remotes. Checkout may force
+    # or timeout on the operator's terms.
+    extends: worker
+    bypassOwnership: true
+    tools:
+      backlog_resume: {}
+      backlog_assign:
+        allow: [id, agent, tags]
+      backlog_drop:
+        allow: [id, reason]
+      backlog_restore:
+        allow: [id]
+      backlog_capability_prepare:
+        repo:
+          checkout:
+            allowValues:
+              force: [true, false]
+      backlog_capability_admin:
+        repo:
+          '*': {}
+
+# Additional patterns to copy into a profile:
+#
+#   backlog_accept_*: {}                # every tool matching the glob
+#   backlog_capability_*: {}            # every capability tool, unrestricted
+#   backlog_get:
+#     deny: [capabilities]              # forbid an argument
+#   backlog_capability_read:
+#     repo:
+#       list:
+#         allowValues:
+#           itemId: [TASK-123]          # only listed JSON values are accepted
+#         denyValues:
+#           epicId: [EPIC-000]          # listed values are refused; deny wins
+#   ask:
+#     backlog_update: true              # ask before every backlog_update
+#     backlog_accept_*: true            # wildcard ask applies to granted tools
+#     backlog_capability_read:
+#       workspace: {}                   # ask for the default read envelope
+#       repo:
+#         read: true                    # ask only for repo read

@@ -19,6 +19,7 @@ export const verbs = {
   create: {
     class: "prepare",
     network: true,
+    risk: { humanReview: false },
     summary: "create a github.com repository, bind it to the task, and check out its worktree",
     args: {
       type: "object",
@@ -37,12 +38,14 @@ export const verbs = {
   push: {
     class: "prepare",
     network: true,
+    risk: { humanReview: false },
     summary: "push the task branch to github.com over token-authenticated HTTPS",
     args: { type: "object", additionalProperties: false, properties: {} },
   },
   pr_open: {
     class: "prepare",
     network: true,
+    risk: { humanReview: false },
     summary: "open or update the task branch pull request, link it in winch's database and attach the review artifact",
     args: {
       type: "object",
@@ -63,6 +66,7 @@ export const verbs = {
   sync: {
     class: "prepare",
     network: true,
+    risk: { humanReview: false },
     summary: "sync merged and closed pull requests for the task's github.com repository",
     args: { type: "object", additionalProperties: false, properties: {} },
   },

@@ -84,8 +84,10 @@ test("openDatabase maps retired execution kinds to manual when migrating", (t) =
   cpSync(path.resolve(import.meta.dirname, "../../../../.migrations"), migrationsDir, { recursive: true });
   const journalPath = path.join(migrationsDir, "meta", "_journal.json");
   const journal = JSON.parse(readFileSync(journalPath, "utf8"));
-  const last = journal.entries.pop();
-  rmSync(path.join(migrationsDir, `${last.tag}.sql`));
+  while (journal.entries.at(-1)?.tag !== "0020_tool_events") {
+    const last = journal.entries.pop();
+    rmSync(path.join(migrationsDir, `${last.tag}.sql`));
+  }
   writeFileSync(journalPath, JSON.stringify(journal, null, 2));
 
   const legacy = new Database(dbPath);
@@ -217,5 +219,69 @@ test("reopens an already migrated store with an older journal entry", (t) => {
     assert.deepEqual(reopened.prepare("SELECT * FROM repo_checkouts").all(), []);
   } finally {
     reopened.close();
+  }
+});
+
+function beforeApprovalMigration(t) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "winch-migrations-approvals-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, "db.sqlite");
+  const migrationsFolder = path.join(dir, "migrations");
+  cpSync(migrations, migrationsFolder, { recursive: true });
+  const journalPath = path.join(migrationsFolder, journalName);
+  const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+  journal.entries = journal.entries.filter(({ tag }) => tag < "0022_approvals");
+  writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+
+  const sqlite = new Database(dbPath);
+  try {
+    migrate(drizzle(sqlite), { migrationsFolder });
+    sqlite.prepare(
+      "INSERT INTO items(id, kind, parent_id, title, execution_kind, created_at) VALUES ('ITM-epic', 'epic', NULL, 'E', 'manual', 1000)",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO item_state(item_id, revision, status, state_json, assignee_harness, assignee_agent, updated_at) VALUES ('ITM-epic', 1, 'blocked', '{\"wait\":{\"kind\":\"gate\"}}', 'test', 'worker', 1000)",
+    ).run();
+    sqlite.prepare(`
+      INSERT INTO admission_queue(id, kind, item_id, harness, agent_id, status, event_id, created_at)
+      VALUES ('ADM-legacy', 'task', 'ITM-epic', 'test', 'worker', 'queued', 7, 1000)
+    `).run();
+  } finally {
+    sqlite.close();
+  }
+  return dbPath;
+}
+
+test("approvals migration preserves pre-existing items and admissions while adding the new tables and kinds", (t) => {
+  const dbPath = beforeApprovalMigration(t);
+  const { sqlite } = openDatabase({ dbPath });
+  try {
+    for (const name of ["mcp_tokens", "mcp_runtime_endpoints", "tool_approvals"]) {
+      assert.ok(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name), `${name} exists`);
+    }
+    const epic = sqlite.prepare("SELECT id, kind, title, execution_kind FROM items WHERE id='ITM-epic'").get();
+    assert.deepEqual(epic, { id: "ITM-epic", kind: "epic", title: "E", execution_kind: "manual" });
+    const state = sqlite.prepare("SELECT status, state_json, assignee_harness, assignee_agent FROM item_state WHERE item_id='ITM-epic'").get();
+    assert.deepEqual(state, { status: "blocked", state_json: '{"wait":{"kind":"gate"}}', assignee_harness: "test", assignee_agent: "worker" });
+    const admission = sqlite.prepare("SELECT id, kind, item_id, status, event_id FROM admission_queue WHERE id='ADM-legacy'").get();
+    assert.deepEqual(admission, { id: "ADM-legacy", kind: "task", item_id: "ITM-epic", status: "queued", event_id: 7 });
+
+    sqlite.prepare(
+      "INSERT INTO items(id, kind, parent_id, title, execution_kind, created_at) VALUES ('ITM-approval', 'task', NULL, 'Approval', 'approval', 2000)",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO admission_queue(id, kind, item_id, harness, agent_id, status, created_at) VALUES ('ADM-poll', 'poll', 'ITM-epic', 'planner', 'planner', 'queued', 2000)",
+    ).run();
+    assert.equal(sqlite.prepare("SELECT execution_kind FROM items WHERE id='ITM-approval'").get().execution_kind, "approval");
+    assert.equal(sqlite.prepare("SELECT kind FROM admission_queue WHERE id='ADM-poll'").get().kind, "poll");
+    assert.throws(
+      () => sqlite.prepare(
+        "INSERT INTO admission_queue(id, kind, item_id, harness, agent_id, status, created_at) VALUES ('ADM-bad', 'bogus', 'ITM-epic', 'test', 'planner', 'queued', 2000)",
+      ).run(),
+      /CHECK constraint failed/,
+    );
+    assert.equal(sqlite.prepare("SELECT name FROM sqlite_master WHERE name IN ('__new_items','__new_admission_queue')").get(), undefined);
+  } finally {
+    sqlite.close();
   }
 });

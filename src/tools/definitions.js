@@ -1,6 +1,13 @@
 // definitions.js — the MCP tool surface: names, descriptions, JSON schemas.
 // Behaviour lives one file per family; this file is the contract a harness reads.
 
+export const CAPABILITY_TOOL_META = Object.freeze({
+  backlog_capability_read: Object.freeze({ class: "read", capabilityArg: "name" }),
+  backlog_capability_bind: Object.freeze({ class: "bind", capabilityArg: "capability" }),
+  backlog_capability_prepare: Object.freeze({ class: "prepare", capabilityArg: "capability" }),
+  backlog_capability_admin: Object.freeze({ class: "admin", capabilityArg: "capability" }),
+});
+
 export const TOOL_DEFS = [
     {
       name: "backlog_claim",
@@ -520,4 +527,56 @@ export const TOOL_DEFS = [
         },
       },
     },
+    {
+      name: "backlog_poll_list",
+      description:
+        "List pending approval polls assigned to THIS agent as epic owner. A poll wake carries a carrier `itemId`; " +
+        "call this to see every open owner/mirror poll with tool name, args, target, confidence threshold and expiry. " +
+        "Read-only; answer with backlog_poll_answer.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {},
+      },
+    },
+    {
+      name: "backlog_poll_get",
+      description:
+        "Read one pending approval poll by `approvalId` or its carrier `itemId` (the wake payload's itemId). " +
+        "Only the epic owner named on the poll may read it. Returns the gated tool and args, origin, target, " +
+        "stage (`owner` or `mirror`), confidence threshold, expiry and human verdict when mirroring.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          approvalId: { type: "string", description: "Approval id from a previous poll result or backlog_poll_list." },
+          itemId: { type: "string", description: "Carrier item id from the poll wake payload." },
+        },
+      },
+    },
+    {
+      name: "backlog_poll_answer",
+      description:
+        "Answer a pending approval poll assigned to THIS agent. Owner stage: pass decision `approve`, `deny`, or " +
+        "`escalate` (or `needsHuman: true`) plus `confidence` 0..1 for approve/deny; below the poll's threshold, on " +
+        "explicit escalation, or when the risk gate classifies an approval as destructive the poll escalates to a " +
+        "human, otherwise the verdict is final. Judge the gated call's safety and scope, not the worker's claims: " +
+        "deny force operations that can destroy local work, approve safe reversible work, escalate ambiguous non-force destructive actions rather than denying them for unclear scope. Mirror stage: a " +
+        "human already decided, so pass their exact `decision` to mirror it as final. Escalated polls appear in " +
+        "`winch hitl`; a human resolves them with `winch hitl resolve` and the owner is re-woken in mirror stage. " +
+        "Low-confidence, risk-gated, and mirror verdicts finalize the caller's blocked HTTP call.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          approvalId: { type: "string", description: "Approval id from backlog_poll_get or backlog_poll_list." },
+          itemId: { type: "string", description: "Carrier item id from the poll wake payload." },
+          decision: { type: "string", enum: ["approve", "deny", "escalate"], description: "Verdict to cast (approve/deny), or escalate to defer to a human." },
+          needsHuman: { type: "boolean", description: "Set true to defer the poll to a human even when casting approve/deny." },
+          confidence: { type: "number", minimum: 0, maximum: 1, description: "Confidence 0..1 for an owner-stage approve/deny; below threshold escalates to a human. Optional on escalate." },
+          note: { type: "string", description: "Optional short rationale recorded on the poll and audit event; recommended on escalate." },
+        },
+      },
+    },
+
 ];

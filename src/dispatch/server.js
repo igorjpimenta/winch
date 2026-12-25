@@ -98,6 +98,7 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
   const sweeper = sweepMs > 0
     ? setInterval(() => {
         try { store.task.sweepExpired({}); } catch {}
+        try { store.approval?.expireStale?.({ at: Date.now() }); } catch {}
         try { cleanupClosedLayers(store); } catch (err) { logger?.warn?.(`winch: layer cleanup failed: ${err?.message ?? err}`); }
         pruneConsumers();
       }, sweepMs)
@@ -155,6 +156,7 @@ export function startDispatchServer({ store, port = null, host = "127.0.0.1", in
     pumping = true;
     try {
       pruneConsumers();
+      try { store.approval?.expireStale?.({ at: Date.now() }); } catch {}
       const offered = dispatchTick(store, {
         at: Date.now(),
         reachable: store.webhook.harnesses({ topic: "dispatch" }),

@@ -66,10 +66,13 @@ version. The plugin may also export `diagnose({ env, dbPath })` for
 | `registerServerTask(name, start)` | registers a uniquely named long-lived server task |
 
 `extendCapability` refuses unknown targets, duplicate verbs/actions, undeclared
-actions, invalid verb metadata and duplicate read keys when reads merge.
-Extensions use the same verb classes, argument validation, ownership gates and
-result envelope as core verbs. A plugin cannot create a new capability; it
-extends one that exists. Core returns its public plugin surface from
+actions, invalid verb metadata (including malformed `risk` declarations) and
+duplicate read keys when reads merge. Extensions use the same verb classes,
+argument validation, ownership gates and result envelope as core verbs. A verb
+may declare `risk: { humanReview, when?, unless?, flags?, flagArgs? }` for the
+ask-approval risk gate; omitting `risk` loads but classifies the verb as
+unclassified destructive and routes an approved call to a human. A plugin
+cannot create a new capability; it extends one that exists. Core returns its public plugin surface from
 `@igorjpimenta/winch` (`src/index.js`), including artifact and generic HITL
 helpers; plugins never import core internals.
 

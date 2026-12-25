@@ -28,6 +28,7 @@ Facts are split on purpose:
 | `src/capabilities/<name>/cli.js` | the capability's own `winch capability <name>` namespace, when it has one |
 | `src/capabilities/<name>/README.md` | the capability page, in the nine sections below |
 | `src/capabilities/index.js` | `CAPABILITIES`, fact loading, the registry and the generic reads |
+| `src/capabilities/README.md` | the shared capability contract |
 | `src/store/capabilities.js` | toggles, settings, `provision` |
 | `src/store/items.js` | the creation hook, inside the item's transaction |
 | `src/store/schema.js` | the layer table, plus any shared table the capability keeps |
@@ -71,7 +72,7 @@ Do not put `name`, `layer`, `itemKey`, `states`, `satisfied` or `verbs` in
 | `states` | string list | every state the layer can hold; `meta.liveStates` copies it |
 | `satisfied` | subset of `states` | states that count as usable; `meta.satisfiedStates` copies it |
 | `itemKey` | `{ column }` or `{ column, via }` | how the layer row is reached from an item |
-| `verbs` | `{ [verb]: { class, network, summary, args } }` | capability tool dispatch, argument validation, `capability_describe` |
+| `verbs` | `{ [verb]: { class, network, summary, args, risk? } }` | capability tool dispatch, argument validation, `capability_describe`, and ask-approval risk classification (`risk`: `{ humanReview, when?, unless?, flags?, flagArgs? }`; unannotated fails safe to human review) |
 | `actions` | `{ [verb]: handler }` | one handler per declared verb; returns the verb value and throws a `<name>:` refusal |
 | `create<Name>Layer(...)` | factory function | builds the layer API; `createCapabilityRegistry` calls it with core dependencies |
 

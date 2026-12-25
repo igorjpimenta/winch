@@ -1,17 +1,18 @@
 // definitions.test.js — definitions.js: the contract a harness reads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
+import { CAPABILITY_TOOL_META, TOOL_DEFS } from "../../../../src/tools/definitions.js";
 
 const byName = new Map(TOOL_DEFS.map((d) => [d.name, d]));
 
-test("the surface is exactly the nineteen tools", () => {
+test("the surface is exactly the twenty-two tools", () => {
   assert.deepEqual([...byName.keys()].sort(), [
     "backlog_accept_wake", "backlog_append", "backlog_assign", "backlog_block",
     "backlog_capability_admin", "backlog_capability_bind", "backlog_capability_describe",
     "backlog_capability_list", "backlog_capability_prepare", "backlog_capability_read",
     "backlog_claim", "backlog_delegate", "backlog_done", "backlog_drop", "backlog_get",
-    "backlog_plan", "backlog_restore", "backlog_resume", "backlog_update",
+    "backlog_plan", "backlog_poll_answer", "backlog_poll_get", "backlog_poll_list",
+    "backlog_restore", "backlog_resume", "backlog_update",
   ]);
   assert.equal(byName.size, TOOL_DEFS.length, "names are unique");
 });
@@ -26,6 +27,15 @@ test("every schema is closed, documented and object-shaped", () => {
       assert.ok(prop.description, `${def.name}.${key} has no description`);
       assert.equal(prop.$ref, undefined, `${def.name}.${key} uses $ref`);
     }
+  }
+});
+
+test("capability dispatch metadata matches the declared tools and their capability args", () => {
+  for (const [name, meta] of Object.entries(CAPABILITY_TOOL_META)) {
+    const def = byName.get(name);
+    assert.ok(def, `${name} is a declared tool`);
+    assert.ok(def.inputSchema.properties[meta.capabilityArg], `${name}.${meta.capabilityArg} exists`);
+    assert.match(def.inputSchema.properties[meta.capabilityArg].type, /string/);
   }
 });
 

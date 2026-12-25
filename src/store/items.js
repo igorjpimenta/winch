@@ -36,15 +36,18 @@ export function createItemApi({ core, apis }) {
       const visitSeq = input.visitSeq == null ? 0 : Number(input.visitSeq);
       if (!Number.isInteger(visitSeq) || visitSeq < 0) throw new Error(`invalid visit_seq: ${id}`);
       const parentId = kind === "epic" ? null : (input.parentId ?? null);
-      if (kind !== "epic" && !parentId) throw new Error(`${kind} requires a parentId`);
+      if (kind === "story" && !parentId) throw new Error(`${kind} requires a parentId`);
+      if (kind === "task" && !parentId && executionKind !== "approval") throw new Error(`${kind} requires a parentId`);
       if (parentId) {
         const parent = db.prepare("SELECT kind FROM items WHERE id=?").get(parentId);
         if (!parent) throw new Error(`parent not found: ${parentId}`);
         if (kind === "story" && parent.kind !== "epic") throw new Error(`story parent must be an epic: ${parentId}`);
-        if (kind === "task" && parent.kind !== "story" && parent.kind !== "task") throw new Error(`task parent must be a story or task: ${parentId}`);
+        if (kind === "task" && parent.kind !== "story" && parent.kind !== "task" && parent.kind !== "epic") {
+          throw new Error(`task parent must be a story or task, or an epic: ${parentId}`);
+        }
       }
       const t = input.createdAt ?? now();
-      const wantWorkspace = kind === "task" && apis.capability.enabled("workspace");
+      const wantWorkspace = kind === "task" && executionKind !== "approval" && apis.capability.enabled("workspace");
       const hadWorkspace = wantWorkspace ? Boolean(apis.workspace.get(id)) : false;
       // A story declares for the tasks it will fan out into, so what must
       // accept the name is the child kind.
@@ -263,7 +266,10 @@ export function createItemApi({ core, apis }) {
       const row = getRow(id, { includeDeleted: true });
       if (!row) return null;
       const descendants = itemApi.tree(id, { includeDeleted: true }).filter((r) => r.id !== id);
-      const claimed = descendants.filter((r) => r.kind === "task" && (r.attempt_count > 0 || (r.status !== "backlog" && r.status !== "ready")));
+      // Approval carrier tasks are machinery, not worker claims (same rule as
+      // the backlog_drop guard).
+      const claimed = descendants.filter((r) => r.kind === "task" && r.execution_kind !== "approval"
+        && (r.attempt_count > 0 || (r.status !== "backlog" && r.status !== "ready")));
       const t = at ?? now();
       const note = reason ? `dropped: ${String(reason).slice(0, 160)}` : `dropped with ${row.kind}`;
       db.exec("BEGIN IMMEDIATE");

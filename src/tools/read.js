@@ -2,6 +2,7 @@
 // selects the level.
 import { depsResolved } from "../store/deps/policy.js";
 import { ok, err, collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
+import { isApprovalTask } from "../hitl.js";
 
 export function createReadTools({ store, logger }) {
   const taskView = (t) => ({
@@ -30,13 +31,15 @@ export function createReadTools({ store, logger }) {
             status: s.status, priority: s.priority,
             tasks: store.item.tree(s.id).filter((r) => r.kind === "task").map(taskView),
           }));
-          const all = stories.flatMap((s) => s.tasks);
+          const directTasks = store.item.list({ kind: "task", parentId: epic.id }).map(taskView);
+          const all = [...stories.flatMap((s) => s.tasks), ...directTasks];
           const count = (st) => all.filter((t) => t.status === st).length;
           return ok(
             JSON.stringify({
               level: "epic",
               epic: { id: epic.id, title: epic.title, description: epic.description, acceptance: epic.acceptance, status: epic.status, priority: epic.priority },
               stories,
+              tasks: directTasks,
               summary: { tasks: all.length, backlog: count("backlog"), ready: count("ready"), in_progress: count("in_progress"), blocked: count("blocked"), review: count("review"), done: count("done"), cancelled: count("cancelled") },
             }),
             { status: "ok", agentId: identity.agent, level: "epic", id: epic.id }
@@ -61,6 +64,8 @@ export function createReadTools({ store, logger }) {
         const task = store.task.get(id);
         const story = task.story_id ? store.story.get(task.story_id) : null;
         const epic = task.epic_id ? store.epic.get(task.epic_id) : null;
+        const parent = task.parent_id ? store.item.get(task.parent_id) : null;
+        const approval = isApprovalTask(task) ? (store.approval?.getByHitlItemId?.(task.id) ?? null) : null;
         const artifacts = story ? collectStoryArtifacts(store, story.id) : [];
         const requiredTags = Array.isArray(task.tags) && task.tags.length > 0
           ? task.tags
@@ -72,9 +77,11 @@ export function createReadTools({ store, logger }) {
         });
         const blockers = [];
         if (task.status !== "ready") blockers.push(`task is ${task.status}`);
-        if (!story) blockers.push("story missing");
-        else if (story.status !== "ready" && story.status !== "in_progress") blockers.push(`story is ${story.status}`);
-        if (!epic) blockers.push("epic missing");
+        if (!isApprovalTask(task)) {
+          if (!story && parent?.kind !== "epic") blockers.push("story missing");
+          else if (story && story.status !== "ready" && story.status !== "in_progress") blockers.push(`story is ${story.status}`);
+          if (!epic) blockers.push("epic missing");
+        }
         if (!depsResolved(store, task.id)) blockers.push("task dependencies unresolved");
         if (task.assignee_agent !== identity.agent) blockers.push(`assigned to ${task.assignee_agent ?? "nobody"}`);
         if (offered.length > 0 && requiredTags.length > 0 && !offered.some((c) => requiredTags.includes(c))) {
@@ -86,6 +93,7 @@ export function createReadTools({ store, logger }) {
             task,
             story: story ? { id: story.id, title: story.title, description: story.description, acceptance: story.acceptance, status: story.status, priority: story.priority } : null,
             epic: epic ? { id: epic.id, title: epic.title, description: epic.description, acceptance: epic.acceptance, status: epic.status, priority: epic.priority } : null,
+            ...(approval ? { approval } : {}),
             artifacts,
             dependencies: deps,
             readiness: { ready: blockers.length === 0, blockers, requiresTags: requiredTags, assignedTo: task.assignee_agent ?? null },

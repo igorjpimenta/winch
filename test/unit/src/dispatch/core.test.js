@@ -1090,3 +1090,96 @@ test("the wake window caps a burst instead of the queue draining in one pass", (
   const second = recover(store, { harness: "test", consumerId: "a", at: at + 1000, mutate: true });
   assert.equal(second.start.length, 0, "the closed window holds the third");
 });
+
+function seedOwnerApproval({ comment = "need approval" } = {}) {
+  const epic = store.epic.create({ title: "Owned", status: "in_progress", createdBy: "planner" });
+  store.db.prepare("UPDATE item_state SET assignee_harness=?, assignee_agent=? WHERE item_id=?")
+    .run("test", "planner", epic.id);
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const task = store.task.create({
+    storyId: story.id, title: "T", status: "ready",
+    assigned: "worker", assigneeHarness: "test",
+  });
+  store.task.claim({ id: task.id, agentId: "worker", harness: "test", session: "s" });
+  store.webhook.upsert({
+    topic: "dispatch", id: `exec-${comment}`, harness: "test",
+    url: "http://127.0.0.1:1/wake", bearer: "tok",
+  });
+  const approval = store.approval.createPending({
+    toolName: "backlog_update",
+    args: { taskId: task.id, comment },
+    origin: { harness: "test", agent: "worker", session: "s" },
+    targetItemId: task.id,
+    serverId: "SRV-1",
+  });
+  return { epic, story, task, approval };
+}
+
+test("recover starts an owner-stage poll wake for the approval owner harness", () => {
+  const { approval } = seedOwnerApproval();
+  const queued = store.admission.queued("test").filter((row) => row.item_id === approval.hitlItemId);
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].kind, "poll");
+  const result = recover(store, {
+    harness: "test", mutate: true,
+    config: { ...store.config, dispatchHarnessMax: 4 },
+  });
+  const started = result.start.filter((row) => row.itemId === approval.hitlItemId);
+  assert.equal(started.length, 1);
+  assert.equal(started[0].kind, "poll");
+  assert.equal(started[0].agent, "planner");
+  assert.equal(started[0].admissionId, queued[0].id);
+  assert.equal(store.admission.get(queued[0].id).status, "offered");
+});
+
+test("recover starts a mirror poll wake after the human decision re-wakes the owner", () => {
+  const { approval } = seedOwnerApproval({ comment: "mirror" });
+  store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "approve", confidence: 0.4,
+  });
+  const human = store.approval.decide({
+    approvalId: approval.id, decision: "approved", decider: "operator", note: "human yes",
+  });
+  assert.equal(human.mirrorRequired, true);
+  const queued = store.admission.queued("test").filter((row) => row.item_id === approval.hitlItemId);
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].id, human.reWoken.admissionId);
+  const result = recover(store, {
+    harness: "test", mutate: true,
+    config: { ...store.config, dispatchHarnessMax: 4 },
+  });
+  const started = result.start.filter((row) => row.itemId === approval.hitlItemId);
+  assert.equal(started.length, 1);
+  assert.equal(started[0].kind, "poll");
+  assert.equal(started[0].admissionId, human.reWoken.admissionId);
+  assert.equal(started[0].agent, "planner");
+});
+
+test("recover withholds stale poll wakes and never resumes an approval carrier task", () => {
+  const first = seedOwnerApproval({ comment: "approved" });
+  store.approval.answer({
+    approvalId: first.approval.id, agent: "planner", decision: "approve", confidence: 0.9,
+  });
+  assert.equal(store.task.get(first.approval.hitlItemId).status, "in_progress");
+
+  const stale = seedOwnerApproval({ comment: "stale" });
+  const livePoll = store.admission.queued("test").find((row) => row.item_id === stale.approval.hitlItemId);
+  assert.ok(livePoll);
+  store.db.prepare("UPDATE tool_approvals SET status='approved', stage='resolved' WHERE id=?")
+    .run(stale.approval.id);
+
+  const result = recover(store, {
+    harness: "test", mutate: true,
+    config: { ...store.config, dispatchHarnessMax: 4 },
+  });
+  assert.equal(result.resume.some((row) => row.task.id === first.approval.hitlItemId), false);
+  assert.equal(result.start.some((row) => row.itemId === stale.approval.hitlItemId), false);
+
+  store.db.prepare("UPDATE tool_approvals SET status='pending', stage='human' WHERE id=?")
+    .run(stale.approval.id);
+  const human = recover(store, {
+    harness: "test", mutate: true,
+    config: { ...store.config, dispatchHarnessMax: 4 },
+  });
+  assert.equal(human.start.some((row) => row.itemId === stale.approval.hitlItemId), false);
+});

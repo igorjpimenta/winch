@@ -6,8 +6,10 @@ export const USAGE = `usage: winch <command>
   watch                                  one watcher tick (JSON manifest on stdout)
   resume <taskId> [--actor <name>]       resolve a human gate: blocked → ready
   next                                   list the current ready queue
-  hitl [--status S]                      list the human-in-the-loop queue (review children)
-  resolve <taskId> [--note N]            human closes a HITL child; frees parked parents
+  hitl [--status S]                      list the human-in-the-loop queue (review children and escalated human approval polls)
+  hitl resolve <itemId> [--approve|--deny] [--note N]
+                                         decide an escalated approval poll (mirroring to the owner when routable), or close an artifact HITL child (--note only)
+  hitl stats [--since-ms N]              approval telemetry: outcomes, escalation reasons, denial splits and human resolution time
   doctor [--fix]                         diagnose plugin pins and installed package versions; --fix installs exact pins
   plugins <namespace> <subcommand> …     plugin-provided commands (e.g. plugins github login|status|logout)
   webhook serve [--port N] [--host H] [--config JSON|PATH]  serve dispatch registration, recovery and the wake pump
@@ -24,6 +26,9 @@ export const USAGE = `usage: winch <command>
   capability set <name> [--enabled|--disabled] [--config JSON|PATH]
                                            toggle a capability or replace its settings
   capability provision <name> --item ID    create a layer the item is missing
+  profile token add --profile NAME [--name LABEL]  mint a hashed profile token for ~/.winch/profiles.yaml
+  profile token list                          list profile tokens (hash and secret redacted)
+  profile token revoke <id>                   revoke a profile token immediately
   capability repo bind (--item|--story|--epic) ID --remote URL|KEY [--base B] [--branch N] [--force]
                                            bind tasks to a remote; no clone happens here
   capability repo show --item ID           what one task is bound to, and whether a worktree exists

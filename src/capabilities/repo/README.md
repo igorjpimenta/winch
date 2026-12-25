@@ -142,6 +142,11 @@ Core `checkout` and `check` spend network; over MCP they are
 The GitHub plugin's `create`, `push`, `pr_open`, and `sync` are additional
 network `prepare` verbs when the plugin is loaded.
 
+Every verb declares `risk` metadata for the ask-approval risk gate: `bind` and
+`checkout` require human review only with `force: true`, `prune` requires it
+unless `dryRun: true`, and reads, `remote add` and the GitHub plugin prepare
+verbs declare `humanReview: false`.
+
 `checkout` runs with `GIT_TERMINAL_PROMPT=0`, so a missing credential is a
 failure rather than a hang; it retries twice on the `.git/worktrees` lock two
 concurrent tasks can contend for, and exits non-zero if any item in scope

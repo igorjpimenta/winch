@@ -25,16 +25,19 @@ export const EPIC_STATUSES = ITEM_STATUSES;
 export const STORY_STATUSES = ITEM_STATUSES;
 export const TASK_STATUSES = ITEM_STATUSES;
 export const ALL_STATUSES = ITEM_STATUSES;
-export const EXECUTION_KINDS = ["gate", "manual"];
+export const EXECUTION_KINDS = ["approval", "gate", "manual"];
 export const ITEM_KINDS = ["epic", "story", "task"];
 export const ATTEMPT_STATUSES = ["claimed", "running", "gated", "done", "failed", "released", "cancelled"];
 export const SESSION_KINDS = ["claim", "review", "system", "fanout"];
-export const WAKE_KINDS = ["task", "story", "append", "review", "unblocked"];
+export const WAKE_KINDS = ["task", "story", "append", "review", "unblocked", "poll"];
 export const ADMISSION_STATUSES = ["queued", "offered", "accepted", "active", "done", "cancelled", "expired"];
 export const EDGE_KINDS = ["depends_on"];
 export const DELIVERY_STATUSES = ["pending", "delivering", "delivered", "dead", "cancelled"];
 export const WEBHOOK_STATES = ["active", "suspect", "disabled"];
 export const USAGE_SOURCES = ["api"];
+export const APPROVAL_STATUSES = ["pending", "approved", "denied"];
+export const APPROVAL_STAGES = ["owner", "human", "mirror", "resolved"];
+export const APPROVAL_DECISIONS = ["approved", "denied"];
 
 const inList = (values) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 
@@ -58,7 +61,7 @@ export const items = sqliteTable("items", {
 }, (table) => [
   check("items_kind", sql`${table.kind} IN (${inList(ITEM_KINDS)})`),
   check("items_execution_kind", sql`${table.executionKind} IN (${inList(EXECUTION_KINDS)})`),
-  check("items_root", sql`(${table.kind} = 'epic' AND ${table.parentId} IS NULL) OR (${table.kind} <> 'epic' AND ${table.parentId} IS NOT NULL)`),
+  check("items_root", sql`(${table.kind} = 'epic' AND ${table.parentId} IS NULL) OR (${table.kind} = 'task' AND ${table.executionKind} = 'approval' AND ${table.parentId} IS NULL) OR (${table.kind} <> 'epic' AND ${table.parentId} IS NOT NULL)`),
   uniqueIndex("uq_items_child").on(table.parentId, table.childKey, table.visitSeq).where(sql`${table.childKey} IS NOT NULL`),
   index("idx_items_parent").on(table.parentId),
   index("idx_items_kind_created").on(table.kind, table.createdAt),
@@ -168,6 +171,72 @@ export const capabilities = sqliteTable("capabilities", {
   enabled: integer("enabled").notNull().default(1),
   configJson: text("config_json").notNull().default("{}"),
   updatedAt: integer("updated_at").notNull(),
+});
+
+export const mcpTokens = sqliteTable("mcp_tokens", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().default(""),
+  tokenHash: text("token_hash").notNull(),
+  profile: text("profile").notNull(),
+  createdAt: integer("created_at").notNull(),
+  revokedAt: integer("revoked_at"),
+}, (table) => [
+  uniqueIndex("uq_mcp_tokens_hash").on(table.tokenHash),
+  check("mcp_tokens_profile_nonempty", sql`length(${table.profile}) > 0`),
+]);
+
+export const toolApprovals = sqliteTable("tool_approvals", {
+  id: text("id").primaryKey(),
+  fingerprint: text("fingerprint").notNull(),
+  toolName: text("tool_name").notNull(),
+  argsJson: text("args_json").notNull(),
+  argsHash: text("args_hash").notNull(),
+  originHarness: text("origin_harness").notNull(),
+  originAgent: text("origin_agent").notNull(),
+  originSession: text("origin_session").notNull(),
+  targetItemId: text("target_item_id").references(() => items.id, { onDelete: "set null" }),
+  hitlItemId: text("hitl_item_id").notNull().references(() => items.id, { onDelete: "restrict" }),
+  serverId: text("server_id").notNull(),
+  status: text("status").notNull().default("pending"),
+  stage: text("stage").notNull().default("owner"),
+  ownerAgent: text("owner_agent"),
+  ownerHarness: text("owner_harness"),
+  ownerDecision: text("owner_decision"),
+  ownerConfidence: real("owner_confidence"),
+  ownerNote: text("owner_note"),
+  ownerAnsweredAt: integer("owner_answered_at"),
+  confidenceThreshold: real("confidence_threshold").notNull().default(0.8),
+  humanDecision: text("human_decision"),
+  humanDecider: text("human_decider"),
+  humanNote: text("human_note"),
+  humanDecidedAt: integer("human_decided_at"),
+  escalationReason: text("escalation_reason"),
+  escalatedAt: integer("escalated_at"),
+  expiresAt: integer("expires_at"),
+  requestedAt: integer("requested_at").notNull(),
+  decidedAt: integer("decided_at"),
+  decider: text("decider"),
+  decisionNote: text("decision_note"),
+  consumedAt: integer("consumed_at"),
+}, (table) => [
+  check("tool_approvals_status", sql`${table.status} IN (${inList(APPROVAL_STATUSES)})`),
+  check("tool_approvals_stage", sql`${table.stage} IN (${inList(APPROVAL_STAGES)})`),
+  check("tool_approvals_owner_decision", sql`${table.ownerDecision} IS NULL OR ${table.ownerDecision} IN (${inList(APPROVAL_DECISIONS)})`),
+  check("tool_approvals_human_decision", sql`${table.humanDecision} IS NULL OR ${table.humanDecision} IN (${inList(APPROVAL_DECISIONS)})`),
+  check("tool_approvals_threshold", sql`${table.confidenceThreshold} >= 0 AND ${table.confidenceThreshold} <= 1`),
+  check("tool_approvals_owner_confidence", sql`${table.ownerConfidence} IS NULL OR (${table.ownerConfidence} >= 0 AND ${table.ownerConfidence} <= 1)`),
+  uniqueIndex("uq_tool_approvals_pending_fingerprint").on(table.fingerprint).where(sql`${table.status} = 'pending'`),
+  index("idx_tool_approvals_hitl").on(table.hitlItemId),
+  index("idx_tool_approvals_fingerprint").on(table.fingerprint, table.status),
+  index("idx_tool_approvals_stage").on(table.stage, table.status, table.expiresAt),
+]);
+
+export const mcpRuntimeEndpoints = sqliteTable("mcp_runtime_endpoints", {
+  id: text("id").primaryKey(),
+  baseUrl: text("base_url").notNull(),
+  token: text("token").notNull(),
+  pid: integer("pid"),
+  startedAt: integer("started_at").notNull(),
 });
 
 export const workSessions = sqliteTable("work_sessions", {

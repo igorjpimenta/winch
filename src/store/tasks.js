@@ -3,6 +3,7 @@
 
 import { depsResolved } from "./deps/policy.js";
 import { TASK_STATUSES } from "./schema.js";
+import { parkForApprovalTx, restoreApprovalParkTx } from "./approval-park.js";
 
 export function createTaskApi({ core, apis }) {
   const {
@@ -11,13 +12,22 @@ export function createTaskApi({ core, apis }) {
   } = core;
 
   const taskApi = {
-    create({ storyId, title, description, status, executionKind, executionArgs, tags, capabilities, assigned, assigneeHarness, id, childKey, visitSeq, state }) {
-      const parent = apis.item.get(storyId, { includeDeleted: true });
-      if (!parent) throw new Error(`story not found: ${storyId}`);
-      if (parent.kind !== "story" && parent.kind !== "task") throw new Error(`task parent must be a story or task: ${storyId}`);
+    create({ storyId, parentId = null, title, description, status, executionKind, executionArgs, tags, capabilities, assigned, assigneeHarness, id, childKey, visitSeq, state }) {
+      const parentKey = storyId ?? parentId ?? null;
+      const kind = executionKind ?? "manual";
+      let parent = null;
+      if (parentKey != null) {
+        parent = apis.item.get(parentKey, { includeDeleted: true });
+        if (!parent) throw new Error(`story not found: ${parentKey}`);
+        if (parent.kind !== "story" && parent.kind !== "task" && parent.kind !== "epic") {
+          throw new Error(`task parent must be a story or task, or an epic: ${parentKey}`);
+        }
+      } else if (kind !== "approval") {
+        throw new Error(`story not found: ${parentKey}`);
+      }
       return apis.item.create({
-        id, kind: "task", parentId: storyId, childKey, visitSeq, title, description,
-        status, executionKind: executionKind ?? "manual",
+        id, kind: "task", parentId: parentKey, childKey, visitSeq, title, description,
+        status, executionKind: kind,
         executionArgs, tags, state,
         capabilities,
         assigneeAgent: assigned ?? null,
@@ -152,7 +162,7 @@ export function createTaskApi({ core, apis }) {
       const rows = db.prepare(`
         SELECT s.item_id, s.assignee_harness, s.assignee_agent, s.state_json
           FROM item_state s JOIN items i ON i.id = s.item_id
-         WHERE i.kind = 'task' AND s.status = 'blocked' AND s.deleted_at IS NULL
+         WHERE s.status = 'blocked' AND s.deleted_at IS NULL
            AND s.wait_kind = 'deps'
       `).all();
       const resolved = [];
@@ -180,6 +190,34 @@ export function createTaskApi({ core, apis }) {
         throw err;
       }
       return resolved;
+    },
+    parkForApproval({ itemId, approvalTaskId = null, approvalId, actor = "system", note = null }) {
+      const t = now();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = parkForApprovalTx({
+          core, itemId, approvalTaskId, approvalId, actor, note, at: t,
+        });
+        db.exec("COMMIT");
+        return row;
+      } catch (err) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw err;
+      }
+    },
+    restoreApprovalPark({ itemId, approvalId, actor = "system", note = null }) {
+      const t = now();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = restoreApprovalParkTx({
+          core, itemId, approvalId, actor, note, at: t,
+        });
+        db.exec("COMMIT");
+        return row;
+      } catch (err) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw err;
+      }
     },
     delete(id) {
       const r = db.prepare("DELETE FROM items WHERE id=? AND kind='task'").run(id);

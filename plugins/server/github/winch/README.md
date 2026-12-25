@@ -188,6 +188,10 @@ is no separate `github` capability and no standalone GitHub CLI for verbs:
 | `pr_open` | requires the remote branch to already exist (it never pushes); rejects caller `Backlog:`/`Backlog-Task:`/`Release:` marker lines; requires a non-empty Markdown `body` when creating a PR (what changed, why, how it was verified; follow the repository's PR template when present) and never appends winch item ids or markers; finds/updates an existing open PR for the branch or creates one, stores the epic/task link in `github_pull_requests` in winch's database, upserts the PR row and attaches the `pr` artifact through core `attachArtifact` (idempotent HITL review child) |
 | `sync` | immediately syncs the task's bound GitHub repo through the shared REST cursor/outcome core, without requiring a local worktree or the poll lease |
 
+All four verbs declare `risk: { humanReview: false }` for the ask-approval
+risk gate: they prepare, push or open a PR, and v1 has no force-push or
+destructive local option.
+
 ```mermaid
 flowchart LR
   T["Task declared repo"] --> C["repo create<br/>POST /user/repos or /orgs/{owner}/repos"]

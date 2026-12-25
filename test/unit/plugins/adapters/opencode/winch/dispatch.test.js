@@ -138,6 +138,22 @@ test("listener registers with core and accepts a wake", async () => {
     assert.equal(standby.status, 202);
     await new Promise((r) => setImmediate(r));
     assert.equal(calls.length, 3, "a standby delivery does not start a session");
+
+    const pollWake = await fetch(registrations[0].url, {
+      method: "POST",
+      headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      body: JSON.stringify({ type: "wake", admissionId: "ADM-5", itemId: "TASK-5", agent: "planner", kind: "poll" }),
+    });
+    assert.equal(pollWake.status, 202);
+    for (let i = 0; i < 50 && calls.length < 4; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls.length, 4);
+    assert.equal(calls[3].kind, "poll");
+    assert.equal(calls[3].agent, "planner");
+    assert.equal(calls[3].admissionId, "ADM-5");
+    assert.match(calls[3].message, /Call backlog_poll_get with itemId "TASK-5"/);
+    assert.match(calls[3].message, /follow its instructions with backlog_poll_answer/);
+    assert.match(calls[3].message, /approve, deny, or escalate/);
+    assert.match(calls[3].message, /mirror the human verdict/);
   } finally {
     await dispatch.close();
     await new Promise((r) => core.close(r));

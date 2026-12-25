@@ -1,11 +1,11 @@
 import { ok, err } from "./shared.js";
+import { ownershipGate } from "./ownership.js";
+import { CAPABILITY_TOOL_META } from "./definitions.js";
 
-const CLASS_TOOL = {
-  read: "backlog_capability_read",
-  bind: "backlog_capability_bind",
-  prepare: "backlog_capability_prepare",
-  admin: "backlog_capability_admin",
-};
+const CLASS_TOOL = Object.fromEntries(
+  Object.entries(CAPABILITY_TOOL_META).map(([toolName, meta]) => [meta.class, toolName]),
+);
+
 const ITEM_VERBS = new Set(["bind", "check", "checkout", "provision", "read"]);
 
 function capabilityModule(store, name) {
@@ -70,17 +70,16 @@ function validateVerbArgs(name, verb, schema, raw) {
   return { args };
 }
 
-function ownershipRefusal(store, name, itemId, identity, { allowUnscoped = false } = {}) {
-  if (allowUnscoped) return null;
+function ownershipRefusal(store, name, itemId, identity, access) {
   const item = store.item.get(itemId);
   if (!item) return err(`${name}: not found: ${itemId}`, "not_found", { capability: name, itemId });
-  if (item.assignee_agent !== identity.agent) {
+  if (!ownershipGate({ access, item, identity }).ok) {
     return err(`${name}: ${itemId} is not assigned to you`, "not_owned", { capability: name, itemId });
   }
   return null;
 }
 
-async function runVerb({ store, name, verb, itemId, args, toolClass, identity, toolName }) {
+async function runVerb({ store, name, verb, itemId, args, toolClass, identity, access, toolName }) {
   const module = capabilityModule(store, name);
   const meta = module.meta;
   const verbMeta = verbsOf(store, name)[verb];
@@ -101,10 +100,10 @@ async function runVerb({ store, name, verb, itemId, args, toolClass, identity, t
   }
   if (ITEM_VERBS.has(verb)) {
     if (!itemId) return err(`${toolName}: itemId is required for ${name} ${verb}`, "rejected", { capability: name, verb });
-    const refusal = ownershipRefusal(store, name, itemId, identity, { allowUnscoped: toolClass === "admin" });
+    const refusal = ownershipRefusal(store, name, itemId, identity, access);
     if (refusal) return refusal;
   } else if (itemId) {
-    const refusal = ownershipRefusal(store, name, itemId, identity, { allowUnscoped: toolClass === "admin" });
+    const refusal = ownershipRefusal(store, name, itemId, identity, access);
     if (refusal) return refusal;
   }
   const checked = validateVerbArgs(name, verb, verbMeta.args, args);
@@ -132,7 +131,7 @@ async function runVerb({ store, name, verb, itemId, args, toolClass, identity, t
 }
 
 function readName(args, toolName) {
-  const key = toolName === "backlog_capability_read" ? "name" : "capability";
+  const key = CAPABILITY_TOOL_META[toolName]?.capabilityArg ?? "capability";
   const raw = args?.[key];
   const name = typeof raw === "string" ? raw.trim() : "";
   if (!name) return { error: err(`${toolName}: ${key} is required`, "rejected") };
@@ -141,7 +140,7 @@ function readName(args, toolName) {
 
 export function createCapabilityTools({ store, logger }) {
   function action(toolClass, toolName) {
-    return async (args, identity) => {
+    return async (args, identity, _cfg, access) => {
       try {
         const { name, error } = readName(args, toolName);
         if (error) return error;
@@ -161,6 +160,7 @@ export function createCapabilityTools({ store, logger }) {
           args: args?.args,
           toolClass,
           identity,
+          access,
           toolName,
         });
       } catch (e) {
@@ -193,7 +193,7 @@ export function createCapabilityTools({ store, logger }) {
       }
     },
 
-    async backlog_capability_read(args, identity) {
+    async backlog_capability_read(args, identity, _cfg, access) {
       const { name, error } = readName(args, "backlog_capability_read");
       if (error) return error;
       const verbRaw = args?.verb;
@@ -211,8 +211,12 @@ export function createCapabilityTools({ store, logger }) {
           args: args?.args,
           toolClass: "read",
           identity,
+          access,
           toolName: "backlog_capability_read",
         });
+      }
+      if (!capabilityModule(store, name)) {
+        return err(`backlog_capability_read: unknown capability: ${name}`, "not_found", { capability: name });
       }
       const itemId = args?.itemId ?? null;
       if (!itemId) return err("backlog_capability_read: itemId is required", "rejected");
@@ -275,5 +279,48 @@ export function createCapabilityTools({ store, logger }) {
     backlog_capability_bind: action("bind", "backlog_capability_bind"),
     backlog_capability_prepare: action("prepare", "backlog_capability_prepare"),
     backlog_capability_admin: action("admin", "backlog_capability_admin"),
+  };
+}
+
+export function createCapabilityGrantAdapter({ capabilities } = {}) {
+  if (!capabilities || typeof capabilities !== "object") {
+    throw new Error("winch: capability grant adapter requires the runtime capability registry");
+  }
+  const entityNames = Object.keys(capabilities);
+  return {
+    toolNames: Object.keys(CAPABILITY_TOOL_META),
+    entityLabel: "capability",
+    actionLabel: "verb",
+    entityReason: "capability_not_granted",
+    actionReason: "verb_not_granted",
+    detailKeys: { entity: "capability", action: "verb" },
+    defaultEnvelopeLabel: "default read envelope",
+    toolSpec(toolName) {
+      const meta = CAPABILITY_TOOL_META[toolName];
+      if (!meta) return null;
+      return {
+        selectorPath: [meta.capabilityArg],
+        actionPath: ["verb"],
+        actionArgsPath: ["args"],
+        class: meta.class,
+        defaultEnvelopeAction: meta.class === "read" ? "read" : null,
+      };
+    },
+    entities() {
+      return entityNames.map((name) => {
+        const verbs = capabilities[name]?.meta?.verbs ?? {};
+        return {
+          name,
+          actions: Object.entries(verbs).map(([verb, meta]) => ({
+            name: verb,
+            schema: meta.args,
+            class: meta.class ?? null,
+          })),
+        };
+      });
+    },
+    admitsAction(spec, _entity, action) {
+      return action.class === spec.class;
+    },
   };
 }

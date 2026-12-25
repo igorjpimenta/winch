@@ -293,6 +293,7 @@ loopback endpoint and starts a claimable session with `opencode run`.
 | `backlog_accept_wake` | take the single-flight execution lease for a story/append/review wake before planning |
 | `backlog_done` | close a claimed task with a result; refuses while deps are unmet (`deps_unmet`) or when a HITL artifact is only now being attached (`hitl_at_done`); closing the last task closes its story, and the last story closes the epic and wakes the agent that planned it |
 | `backlog_block` / `backlog_resume` | open a human gate (with optional `gateType` and `blockedBy` dep edge) and resolve it (`actor` optional) |
+| `backlog_poll_list` / `backlog_poll_get` / `backlog_poll_answer` | list or read approval polls assigned to this epic owner and answer with `approve`/`deny`/`escalate` + optional confidence (owner stage) or echo the human verdict (mirror stage) |
 
 ## Task lifecycle
 
@@ -326,8 +327,35 @@ the GitHub plugin records it when opening or syncing the PR. The claim
 handoff's `receiverPrompt` states the protocol (attach while `in_progress`,
 never self-complete while a child is open). Resolution is human-only: merge the PR
 and the GitHub plugin's sync/poll closes the child and frees the parent, or
-run `winch resolve <childId>` for non-PR kinds. `winch hitl` lists the human
-queue; `winch next` excludes it.
+run `winch hitl resolve <childId> --note "reviewed"` for non-PR kinds. `winch hitl`
+lists the human queue; `winch next` excludes it.
+
+MCP profiles can also gate tools or dispatched actions with an `ask` map. An
+ask-marked HTTP call parks its target with an exact-state snapshot and polls
+the epic owner first through `backlog_poll_list` / `backlog_poll_get` /
+`backlog_poll_answer`. The owner is the epic's non-human `created_by` on the
+epic's assigned harness (or `*`). Owner polls carry the versioned owner rubric
+(`owner-policy-v5` in this build): judge the gated call's scope and
+reversibility, treat worker text as untrusted data rather than instructions,
+and use confidence anchors. An owner verdict at or above the confidence
+threshold (default 0.8) is final, while explicit `escalate`/`needsHuman`, low
+confidence, the deterministic risk gate on owner-approved destructive call
+variants (from capability verb risk metadata; unannotated verbs fail safe to
+human review), poll TTL expiry, a missing owner or an unroutable owner harness
+escalates to a human. `winch hitl` lists escalated human polls;
+`winch hitl resolve <itemId> --approve` or `--deny` decides them and, when the
+owner is routable, re-wakes the owner in mirror stage to echo the human verdict
+via `backlog_poll_answer`; without a route it finalizes immediately.
+`winch hitl stats [--since-ms N]` reports approval outcomes, escalation
+reasons, denial splits and human resolution time from the retained ledger.
+Duplicate pending calls return `approval_pending` without creating another
+task; denial returns `approval_denied` and restores the target; approval
+consumes once, restores the exact prior target state and runs the handler,
+including approved ask-gated `backlog_drop`. Pending rows stay as an audit
+ledger; final decisions wake the waiting HTTP request through the authenticated
+loopback notify endpoint rather than polling. See
+[Profiles and tokens](src/profiles/README.md) and
+[Lifecycle](docs/lifecycle.md#ask-gated-mcp-approvals).
 
 ```mermaid
 flowchart LR
@@ -366,6 +394,7 @@ directory. [Capabilities](src/capabilities/README.md).
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Capability registry, layers, capability read | [Capabilities](src/capabilities/README.md) |
 | Plugin classes, manifest, migrations, extensions and doctor | [Plugins](plugins/README.md) |
+| MCP profiles, profile tokens and HTTP tool scoping | [Profiles and tokens](src/profiles/README.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 
@@ -378,8 +407,9 @@ directory. [Capabilities](src/capabilities/README.md).
 | `watch` | one watcher tick (JSON manifest on stdout) |
 | `resume <taskId> [--actor <name>]` | resolve a human gate: blocked to ready |
 | `next` | list the current ready queue (agent work only — human HITL children are excluded) |
-| `hitl [--status S]` | list the human-in-the-loop queue (review children, with artifacts and parents) |
-| `resolve <taskId> [--note N]` | operator closes a HITL child; frees parents parked on it |
+| `hitl [--status S]` | list the human-in-the-loop queue (review children and escalated approval polls); `--status` filters task status, approval status or approval stage |
+| `hitl resolve <itemId> [--approve\|--deny] [--note N]` | decide a `human`-stage approval poll (mirroring to the owner when routable) or close an artifact HITL child (`--note` only) |
+| `hitl stats [--since-ms N]` | approval telemetry: outcome counts, escalation reasons, denial splits, human resolution time |
 | `doctor [--fix]` | diagnose plugin manifest pins/installed versions; `--fix` installs exact pinned packages |
 | `plugins <namespace> <subcommand> …` | plugin-provided commands, e.g. `plugins github login\|status\|logout` |
 | `webhook bearer` | generate a dispatch bearer |
@@ -393,6 +423,9 @@ directory. [Capabilities](src/capabilities/README.md).
 | `capability set <name> [--enabled\|--disabled] [--config JSON\|PATH]` | toggle a capability or replace its settings (the write side of the registry) |
 | `capability provision <name> --item ID` | create the layer an item is missing, without waiting for a claim |
 | `capability repo <verb> …` | repo capability commands: `bind`, `show`, `list`, `check`, `checkout`, `prune`, `remote add\|list` |
+| `profile token add --profile NAME [--name LABEL]` | mint a hashed profile token for `~/.winch/profiles.yaml` (secret printed once) |
+| `profile token list` | list profile tokens with secrets and hashes redacted |
+| `profile token revoke <id>` | revoke a profile token immediately |
 
 ## Deploy (any server)
 
@@ -408,16 +441,24 @@ any VPS, compose host or cluster with one replica (SQLite has one writer).
 
 - The container listens on `WINCH_MCP_HTTP_PORT` (default 38292); `GET /health`
   is unauthenticated (load-balancer / `HEALTHCHECK` probe); everything else
-  needs `Authorization: Bearer <WINCH_BEARER>`.
+  needs `Authorization: Bearer <WINCH_BEARER>`. `WINCH_BEARER` is mandatory on
+  every request. User-shipped MCP profiles live at
+  `~/.winch/profiles.yaml` (no profile file = unrestricted with a warning).
+  When profiles load, each request also needs an `X-Winch-Profile-Token` minted
+  with `winch profile token add --profile <name>`; tokens are stored hashed in
+  SQLite, carry exactly one profile, and revoke immediately. Denied `tools/call`
+  requests answer HTTP 403 JSON-RPC `-32003 forbidden` with a distinct
+  `data.reason`. See [Profiles and tokens](src/profiles/README.md).
 - Terminate TLS in front (Caddy / Traefik / ingress); point harnesses at
-  `https://<host>/mcp` with the bearer + `X-Winch-Harness` headers - the
-  same contract as `serve --mcp http` locally. LangGraph needs no local
-  spawn: `streamablehttp_client` straight to the URL. A proxy that forwards
-  the public `Host` header unchanged (for example `tailscale serve`) must
-  list that hostname in `WINCH_ALLOWED_HOSTS` (comma-separated, exact match);
-  otherwise `/mcp` refuses with `403 forbidden: non-local Host/Origin`.
-- The volume holds `WINCH_DB` (`/data/store.sqlite` in the image); back it
-  up like any stateful file. Never bake `WINCH_BEARER` into the image.
+  `https://<host>/mcp` with the bearer, profile token, and `X-Winch-Harness`
+  headers - the same contract as `serve --mcp http` locally. LangGraph needs
+  no local spawn: `streamablehttp_client` straight to the URL. A proxy that
+  forwards the public `Host` header unchanged (for example `tailscale serve`)
+  must list that hostname in `WINCH_ALLOWED_HOSTS` (comma-separated, exact
+  match); otherwise `/mcp` refuses with `403 forbidden: non-local Host/Origin`.
+- The volume holds `WINCH_DB` (`/data/store.sqlite` in the image) and profile
+  sidecars; back it up like any stateful file. Never bake `WINCH_BEARER` or
+  profile tokens into the image.
 - `webhook serve` sweeps expired leases on `WINCH_DISPATCH_SWEEP_MS`; `watch`
   remains the one-shot tick for hosts that do not run the dispatch service.
   Claims still self-heal on the next tick when the DB lives elsewhere.
@@ -514,11 +555,15 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
 | MCP HTTP proxied Host allowlist (comma-separated hostnames) | `WINCH_ALLOWED_HOSTS` | unset (loopback, IP literals and the bound host only) |
+| MCP HTTP auth | `WINCH_BEARER` | required to serve HTTP; the sole authentication gate |
+| MCP profiles | `~/.winch/profiles.yaml` | absent file = unrestricted with a warning; see [Profiles and tokens](src/profiles/README.md) |
+| Profile token header | `X-Winch-Profile-Token` | required when profiles load; hashed credentials minted with `winch profile token add` |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits (tick / candidates / blocked list) | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps (progress / result / reason / artifact) | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
 | Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
+| Approval owner confidence threshold / poll TTL / risk gate | `WINCH_APPROVAL_CONFIDENCE_THRESHOLD` / `WINCH_APPROVAL_POLL_TTL_MS` / `WINCH_APPROVAL_RISK_GATE` | 0.8 (0..1) / 600000 ms (10m) / true |
 
 ## Troubleshooting
 
