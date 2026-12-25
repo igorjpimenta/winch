@@ -60,8 +60,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install (the lint gate needs eslint)
+        run: npm ci
       - name: Style rules hold on changed lines
         run: node scripts/check-style.mjs --base "origin/${{ github.base_ref || 'main' }}"
+      - name: ESLint core rules on changed JS
+        run: node scripts/check-lint.mjs --base "origin/${{ github.base_ref || 'main' }}"
 
   # Every leg runs the full suite AND its real custody backend (Keychain,
   # Secret Service, DPAPI) via scripts/custody-selftest.mjs — dependency-free,

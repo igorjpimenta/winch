@@ -44,7 +44,8 @@
     "zod": "^3.25 || ^4.0"
   },
   "devDependencies": {
-    "drizzle-kit": "^0.31.11"
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^10.17.0"
   },
   "overrides": {
     "@esbuild-kit/core-utils": {

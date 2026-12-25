@@ -1,7 +1,7 @@
 // check-style.test.js — check-style.mjs: changed-line rule checks and diff parsing.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkAddedLine, checkFileSize, parseAddedLines } from "../../../scripts/check-style.mjs";
+import { checkAddedLine, checkFileSize, checkMissingMirror, parseAddedLines } from "../../../scripts/check-style.mjs";
 
 test("process.env outside config is flagged; config and home are allowed", () => {
   assert.equal(checkAddedLine("src/tools/stale.js", "const d = process.env.WINCH_DAYS;").length, 1);
@@ -30,6 +30,24 @@ test("file size: growth past the limit is flagged, exempt and stable files pass"
   assert.equal(checkFileSize("src/tools/big.js", 400, 410).length, 1);
   assert.equal(checkFileSize("src/tools/big.js", 400, 400).length, 0);
   assert.equal(checkFileSize("src/tools/small.js", 200, 299).length, 0);
+});
+
+test("new source without its mirrored test in the same change is flagged", () => {
+  const noTests = new Set();
+  assert.equal(checkMissingMirror("src/store/stale.js", "A", noTests).length, 1);
+  assert.equal(
+    checkMissingMirror("src/store/stale.js", "A", new Set(["test/unit/src/store/stale.test.js"])).length,
+    0,
+  );
+  assert.equal(
+    checkMissingMirror("plugins/server/github/winch/store.js", "R100", new Set(["test/unit/plugins/server/github/winch/store.test.js"])).length,
+    0,
+  );
+  // only added/renamed source counts; modified files keep their old mirror,
+  // and test/scripts paths are out of scope
+  assert.equal(checkMissingMirror("src/store/items.js", "M", noTests).length, 0);
+  assert.equal(checkMissingMirror("scripts/thing.mjs", "A", noTests).length, 0);
+  assert.equal(checkMissingMirror("test/unit/src/x.test.js", "A", noTests).length, 0);
 });
 
 test("parseAddedLines maps added lines to their file and skips context", () => {

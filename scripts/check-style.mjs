@@ -37,6 +37,17 @@ export function checkFileSize(file, baseLines, headLines) {
   return [];
 }
 
+// New source files ship their mirrored unit test in the same change — the
+// check-unit-mirrors gate only catches orphan tests, never missing ones.
+export function checkMissingMirror(file, status, changedTestFiles) {
+  if (!/^[ARC]/.test(status)) return []; // only added/renamed source needs a new mirror
+  if (!(file.startsWith("src/") || file.startsWith("plugins/"))) return [];
+  if (!file.endsWith(".js") && !file.endsWith(".mjs")) return [];
+  const mirror = `test/unit/${file.replace(/\.m?js$/, "")}.test.js`;
+  if (changedTestFiles.has(mirror)) return [];
+  return [`no mirrored unit test in this change (${mirror}) — test/AGENTS.md mirror policy`];
+}
+
 export function parseAddedLines(diffText) {
   const map = new Map();
   let current = null;
@@ -68,6 +79,14 @@ function lineCount(ref, file) {
   }
 }
 
+function sizeFindings(file, status, base) {
+  if (!(file.startsWith("src/") || file.startsWith("plugins/"))) return [];
+  if (!file.endsWith(".js") && !file.endsWith(".mjs")) return [];
+  const headLines = lineCount("HEAD", file);
+  if (headLines === null) return [];
+  return checkFileSize(file, lineCount(base, file), headLines);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const argv = process.argv.slice(2);
   const baseAt = argv.indexOf("--base");
@@ -87,6 +106,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
 
   const findings = [];
   const added = parseAddedLines(git(["diff", "--unified=0", `${base}..HEAD`]));
+  const changedTests = new Set(
+    nameStatus
+      .split("\n")
+      .map((row) => row.split("\t"))
+      .filter((parts) => !parts[0].startsWith("D") && parts[parts.length - 1].startsWith("test/"))
+      .map((parts) => parts[parts.length - 1]),
+  );
   for (const [file, lines] of added) {
     lines.forEach((text) => {
       for (const msg of checkAddedLine(file, text)) {
@@ -97,12 +123,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
 
   for (const row of nameStatus.split("\n")) {
     const parts = row.split("\t");
+    const status = parts[0];
     const file = parts[parts.length - 1];
-    if (!file || !(file.startsWith("src/") || file.startsWith("plugins/"))) continue;
-    if (!file.endsWith(".js") && !file.endsWith(".mjs")) continue;
-    const headLines = lineCount("HEAD", file);
-    if (headLines === null) continue;
-    for (const msg of checkFileSize(file, lineCount(base, file), headLines)) {
+    if (!file) continue;
+    const mirror = /^[ARC]/.test(status) ? checkMissingMirror(file, status, changedTests) : [];
+    for (const msg of [...mirror, ...sizeFindings(file, status, base)]) {
       findings.push(`${file}: ${msg}`);
     }
   }
