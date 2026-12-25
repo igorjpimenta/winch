@@ -55,6 +55,7 @@ and releases; the capability contract lives beside its code.
 | CalVer contract | `node scripts/check-calver.mjs --base origin/main` |
 | unit-test mirror policy | `node scripts/check-unit-mirrors.mjs` |
 | style rules on changed lines | `node scripts/check-style.mjs --base origin/main` (CI `style` job) |
+| ESLint on changed JS | `node scripts/check-lint.mjs --base origin/main` (CI `style` job) |
 | real-keyring custody selftest | `node scripts/custody-selftest.mjs` (creates **and deletes** a real OS-keyring entry `winch-github/token-key`) |
 | opt-in OpenCode roundtrip | `npm run test:e2e:opencode` |
 | CLI help | `node bin/winch.js --help` |
@@ -68,7 +69,8 @@ and releases; the capability contract lives beside its code.
       and a re-run leaves `.migrations/` clean.
 - [ ] Behaviour changed? `README.md`, `docs/` and the owning package or
       capability README updated in the same PR.
-- [ ] `node scripts/check-style.mjs --base origin/main` green (CI runs it as
+- [ ] `node scripts/check-style.mjs --base origin/main` and
+      `node scripts/check-lint.mjs --base origin/main` green (CI runs both as
       the `style` job), and touched code re-read against
       [.agents/rules/code-standards.md](.agents/rules/code-standards.md)
       (zod at the boundary, one transaction per transition, comments state

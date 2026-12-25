@@ -118,6 +118,8 @@ priorities: [`tests.md`](./tests.md).
 
 ## Verification
 
-No linter, formatter or type-checker is configured (no ESLint, no Biome, no
-`jsconfig.json`). Until one lands, re-read every file you touch against this
-document before committing; JSDoc carries the contracts a type checker would.
+ESLint with core rules only (`eslint.config.mjs`) gates changed files —
+`node scripts/check-lint.mjs --base origin/main` covers `no-var`, `eqeqeq`,
+function length, nesting depth and the 5-param ceiling. No formatter or
+type-checker: re-read the rest of your diff against this document; JSDoc
+carries the contracts a type checker would.

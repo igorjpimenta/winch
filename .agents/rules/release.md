@@ -46,5 +46,6 @@ node scripts/check-calver.mjs --base origin/main   # what CI runs on PRs
   working directory — the workflow's `working-directory` is load-bearing —
   and consumes `GITHUB_REF_NAME` plus the `tag`/`skip` keys it writes to
   `GITHUB_OUTPUT`.
-- The style contract runs as the `style` job:
-  `node scripts/check-style.mjs --base origin/main` (changed lines only).
+- The style contract runs as the `style` job: `node scripts/check-style.mjs`
+  (changed lines) plus `node scripts/check-lint.mjs` (changed JS via ESLint
+  core rules) against `origin/<base>` — the job runs `npm ci` for the linter.

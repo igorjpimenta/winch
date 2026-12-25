@@ -228,8 +228,10 @@ with `--ignore-scripts`).
 | Unit tests mirror their source path | `node scripts/check-unit-mirrors.mjs`; CI runs it |
 | Commit subjects follow Angular style | CI `commit_subjects` job |
 | CalVer contract, schema ↔ migrations drift, custody selftest | CI `calver` job, the `generate` step and `scripts/custody-selftest.mjs` |
-| Changed lines: file ≤ 300 (non-exempt), `process.env` knob outside config, SQL outside `src/store/`, empty `catch {}`, history comments | `node scripts/check-style.mjs --base origin/main` — CI `style` job |
-| Function ≤ 30, ≤ 3 params, ≤ 3 nesting, zod at the boundary, one transaction per transition, comment policy | Not automated: re-read your diff against this document |
+| Changed lines: file ≤ 300 (non-exempt), `process.env` knob outside config, SQL outside `src/store/`, empty `catch {}`, history comments, new source without its mirrored test | `node scripts/check-style.mjs --base origin/main` — CI `style` job |
+| Changed JS: `var`, `==`, function ≤ 30, nesting ≤ 3, params ≤ 5 | `node scripts/check-lint.mjs --base origin/main` (ESLint core, `eslint.config.mjs`) — CI `style` job |
+| Exported ≤ 3 params (beyond the 5 ceiling), zod at the boundary, one transaction per transition, comment quality | Not automated: re-read your diff against this document |
 
-There is no linter, formatter or coverage tool. The first PR that adds one
-should say so here.
+ESLint (core rules only — `eslint.config.mjs`) lints the JS changed since
+`--base`: `node scripts/check-lint.mjs`. There is no formatter, type-checker
+or coverage tool; the first PR that adds one should say so here.
