@@ -36,6 +36,48 @@ function validateMigrations(list, pluginName) {
   }
 }
 
+const RISK_KEYS = new Set(["humanReview", "flags", "flagArgs", "when", "unless"]);
+
+function validateRiskCondition(pluginName, target, verb, field, condition) {
+  if (!isPlainObject(condition)) {
+    throw new Error(`${pluginName}: ${target}.${verb} risk.${field} must be an object`);
+  }
+  if (Object.keys(condition).some((key) => !["arg", "equals"].includes(key))) {
+    throw new Error(`${pluginName}: ${target}.${verb} risk.${field} has an unknown key`);
+  }
+  if (typeof condition.arg !== "string" || condition.arg.trim() === "") {
+    throw new Error(`${pluginName}: ${target}.${verb} risk.${field}.arg must be a non-empty string`);
+  }
+  if (!Object.prototype.hasOwnProperty.call(condition, "equals")) {
+    throw new Error(`${pluginName}: ${target}.${verb} risk.${field}.equals is required`);
+  }
+}
+
+function validateRiskMeta(pluginName, target, verb, risk) {
+  // An unannotated verb loads, but the approval classifier treats it as
+  // unclassified and routes it to a human; validation only rejects malformed
+  // declarations.
+  if (risk === undefined) return;
+  if (!isPlainObject(risk)) throw new Error(`${pluginName}: ${target}.${verb} risk must be an object`);
+  for (const key of Object.keys(risk)) {
+    if (!RISK_KEYS.has(key)) {
+      throw new Error(`${pluginName}: ${target}.${verb} risk has unknown key ${JSON.stringify(key)}`);
+    }
+  }
+  if (typeof risk.humanReview !== "boolean") {
+    throw new Error(`${pluginName}: ${target}.${verb} risk.humanReview must be a boolean`);
+  }
+  for (const field of ["flags", "flagArgs"]) {
+    if (risk[field] === undefined) continue;
+    if (!Array.isArray(risk[field]) || risk[field].some((v) => typeof v !== "string" || v.trim() === "")) {
+      throw new Error(`${pluginName}: ${target}.${verb} risk.${field} must be a list of non-empty strings`);
+    }
+  }
+  for (const field of ["when", "unless"]) {
+    if (risk[field] !== undefined) validateRiskCondition(pluginName, target, verb, field, risk[field]);
+  }
+}
+
 function validateVerbMeta(pluginName, target, verb, meta) {
   if (!isPlainObject(meta)) throw new Error(`${pluginName}: ${target}.${verb} metadata must be an object`);
   if (!VERB_CLASSES.includes(meta.class)) {
@@ -50,6 +92,7 @@ function validateVerbMeta(pluginName, target, verb, meta) {
   if (!isPlainObject(meta.args)) {
     throw new Error(`${pluginName}: ${target}.${verb} args must be a JSON Schema object`);
   }
+  validateRiskMeta(pluginName, target, verb, meta.risk);
 }
 
 function makeRegistrationApi({

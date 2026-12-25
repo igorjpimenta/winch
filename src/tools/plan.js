@@ -1,6 +1,7 @@
 // plan.js — create and reshape the plan: plan, append, drop, restore.
 import { addDep } from "../store/deps/policy.js";
 import { validateDeclarations } from "../capabilities/index.js";
+import { isApprovalTask } from "../hitl.js";
 import { ok, err, noSubscriptionWarning, capabilityWarning, warningFields } from "./shared.js";
 
 export function createPlanTools({ store, logger }) {
@@ -269,7 +270,10 @@ export function createPlanTools({ store, logger }) {
       const tasks = tree.filter((r) => r.kind === "task");
       // Dropping is reversible, but it must never hide work someone has done:
       // the guard covers every descendant, not just the row named in the call.
-      const claimed = tasks.filter((t) => t.attempt_count > 0 || (t.status !== "backlog" && t.status !== "ready" && t.status !== "cancelled"));
+      // Approval carrier tasks are request machinery under the target, not
+      // worker claims; they may be in_progress or done while a guard runs.
+      const claimed = tasks.filter((t) => !isApprovalTask(t)
+        && (t.attempt_count > 0 || (t.status !== "backlog" && t.status !== "ready" && t.status !== "cancelled")));
       if (claimed.length > 0) {
         return err(
           `${id} cannot be dropped: ${claimed.length} task(s) under it were already claimed (${claimed.map((t) => t.id).join(", ")}).`,

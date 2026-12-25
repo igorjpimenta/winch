@@ -523,3 +523,26 @@ test("runHitl resolve refuses non-human stages and a mirror decision is re-woken
     realClose();
   }
 });
+
+test("runHitl stats prints approval telemetry and validates --since-ms", (t) => {
+  const { logs, errors, exits } = capture(t);
+  const calls = [];
+  let closed = false;
+  const store = {
+    approval: {
+      stats(opts) {
+        calls.push(opts);
+        return { total: 0, since: opts.since, status: { pending: 0, approved: 0, denied: 0 } };
+      },
+    },
+    close() { closed = true; },
+  };
+  runHitl({ rest: ["stats", "--since-ms", "500"], openStore: () => store });
+  assert.deepEqual(calls[0], { since: 500 });
+  assert.equal(JSON.parse(logs[0]).since, 500);
+  assert.equal(closed, true);
+
+  assert.throws(() => runHitl({ rest: ["stats", "--since-ms", "abc"], openStore: () => store }), /exit:2/);
+  assert.match(errors.at(-1), /--since-ms must be a non-negative integer/);
+  assert.deepEqual(exits, [2]);
+});

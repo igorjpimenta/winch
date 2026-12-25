@@ -190,7 +190,7 @@ export async function sessionCwd(opts) {
 
 function wakeMessage({ itemId, kind, admissionId, attemptNo, leaseEpoch }) {
   if (kind === "poll") {
-    return `Call backlog_poll_get with itemId "${itemId}" to read the pending approval poll, then follow its instructions with backlog_poll_answer (approve or deny plus confidence for owner polls; mirror the human verdict in mirror stage).`;
+    return `Call backlog_poll_get with itemId "${itemId}" to read the pending approval poll, then follow its instructions with backlog_poll_answer (approve, deny, or escalate with optional confidence for owner polls; mirror the human verdict in mirror stage).`;
   }
   if (kind === "story" || kind === "append" || kind === "review") {
     return `Call backlog_accept_wake with admissionId "${admissionId}", attemptNo ${attemptNo}, and leaseEpoch ${leaseEpoch ?? 0} before working on ${itemId}.`;

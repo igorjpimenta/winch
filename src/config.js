@@ -47,6 +47,14 @@ function parseRatio(raw) {
   return Number.isFinite(n) && n >= 0 && n <= 1 ? n : null;
 }
 
+function parseBoolean(raw) {
+  if (typeof raw === "boolean") return raw;
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(s)) return true;
+  if (["0", "false", "no", "off"].includes(s)) return false;
+  return null;
+}
+
 function parseKindList(raw) {
   const toks = Array.isArray(raw) ? raw : String(raw ?? "").split(",");
   return toks.map((t) => String(t ?? "").trim()).filter(Boolean);
@@ -90,6 +98,7 @@ const SPEC = {
   hitlArtifactKinds:  { env: "WINCH_HITL_ARTIFACT_KINDS", parse: parseKindList, check: (v) => Array.isArray(v) },
   approvalConfidenceThreshold: { env: "WINCH_APPROVAL_CONFIDENCE_THRESHOLD", parse: parseRatio, check: (v) => v !== null && v >= 0 && v <= 1 },
   approvalPollTtlMs: { env: "WINCH_APPROVAL_POLL_TTL_MS", parse: parseInt, check: (v) => v > 0 },
+  approvalRiskGate:   { env: "WINCH_APPROVAL_RISK_GATE",   parse: parseBoolean, check: (v) => typeof v === "boolean" },
 };
 
 export const CONFIG_DEFAULTS = {
@@ -127,6 +136,7 @@ export const CONFIG_DEFAULTS = {
   hitlArtifactKinds: ["pr", "release", "design"],
   approvalConfidenceThreshold: 0.8,
   approvalPollTtlMs: 600000,
+  approvalRiskGate: true,
 };
 
 export const CONFIG_ENV = Object.fromEntries(
@@ -145,7 +155,9 @@ function parseKey(key, raw, what) {
       ? "a duration list like \"24h,72h\""
       : key === "approvalConfidenceThreshold"
         ? "a number between 0 and 1"
-        : "a positive integer";
+        : key === "approvalRiskGate"
+          ? "a boolean (true/false)"
+          : "a positive integer";
     refused(what, key, `Expected ${hint} — got ${JSON.stringify(raw) ?? "nothing"}.`);
   }
   return parsed;

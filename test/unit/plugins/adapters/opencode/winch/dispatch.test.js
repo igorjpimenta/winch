@@ -152,7 +152,7 @@ test("listener registers with core and accepts a wake", async () => {
     assert.equal(calls[3].admissionId, "ADM-5");
     assert.match(calls[3].message, /Call backlog_poll_get with itemId "TASK-5"/);
     assert.match(calls[3].message, /follow its instructions with backlog_poll_answer/);
-    assert.match(calls[3].message, /approve or deny plus confidence/);
+    assert.match(calls[3].message, /approve, deny, or escalate/);
     assert.match(calls[3].message, /mirror the human verdict/);
   } finally {
     await dispatch.close();

@@ -19,8 +19,10 @@ const PROFILES = `profiles:
       backlog_get: {}
       backlog_update: {}
       backlog_done: {}
+      backlog_drop: {}
     ask:
       backlog_update: true
+      backlog_drop: true
   limited:
     tools:
       backlog_update:
@@ -830,5 +832,345 @@ test("owner TTL journey: an unanswered owner poll expires to human and a missing
   assert.equal(finalRow.approval.humanNote, "ttl no");
   assert.equal(finalRow.approval.decider, "operator");
   assert.equal(finalRow.approval.note, "ttl no");
+  assert.deepEqual(okCli(f.env, ["hitl"]), []);
+});
+
+test("explicit owner escalation journey: escalate defers without confidence, human denies, owner mirrors denial", async (t) => {
+  const f = setup(t, { createdBy: "planner", epicHarness: "test" });
+  registerDispatchRoute(f.env, "test");
+  const worker = await openToken(f.env, "worker");
+  const planner = await openToken(f.env, "planner");
+  const srv = await startServer(t, f);
+  const workerSession = await openSession(srv.base, worker);
+  const plannerSession = await openSession(srv.base, planner);
+  const task = f.tasks[0];
+  const callP = callTool(srv.base, {
+    profileToken: worker, sessionId: workerSession, name: "backlog_update",
+    args: {
+      taskId: task.id, heartbeat: true, comment: "explicit escalate",
+      winch_agent: "agent-a", winch_session: "s1",
+    },
+    id: 91,
+  });
+  const { match: poll } = await waitForPoll(srv.base, {
+    profileToken: planner, sessionId: plannerSession, agent: "planner", session: "ps1",
+    predicate: (p) => p.targetItemId === task.id && p.stage === "owner",
+  });
+  const escalated = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "escalate", note: "human must confirm scope",
+      winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 92,
+  });
+  assert.equal(escalated.status, 200, escalated.text);
+  assert.notEqual(escalated.message.result.isError, true, escalated.text);
+  const escBody = toolBody(escalated);
+  assert.equal(escBody.final, false);
+  assert.equal(escBody.escalated, true);
+  assert.equal(escBody.outcome, "escalated");
+  assert.equal(escBody.reason, "owner_escalated");
+  assert.equal(escBody.stage, "human");
+  assert.equal(escBody.ownerDecision, null);
+  assert.equal(escBody.confidence, null);
+  assert.equal(escBody.note, null);
+  assert.equal("notify" in escBody, false);
+  assert.equal(
+    await Promise.race([callP.then(() => true), sleep(150).then(() => false)]),
+    false,
+    "explicit escalation must wait for a human",
+  );
+
+  const { match: humanRow } = await waitForHitl(
+    f.env,
+    (r) => r.approvalId === poll.approvalId && r.approval?.stage === "human" && r.approval?.status === "pending",
+  );
+  assert.equal(humanRow.status, "ready");
+  assert.equal(humanRow.approval.escalationReason, "owner_escalated");
+  assert.equal(humanRow.approval.ownerDecision, null);
+  assert.equal(humanRow.approval.ownerConfidence, null);
+  assert.equal(humanRow.approval.ownerNote, "human must confirm scope");
+
+  const human = okCli(f.env, ["hitl", "resolve", humanRow.taskId, "--deny", "--note", "human no"]);
+  assert.equal(human.ok, true);
+  assert.equal(human.mirrorRequired, true);
+  assert.equal(human.stage, "mirror");
+  assert.equal(human.decision, "denied");
+
+  const { match: mirrorPoll } = await waitForPoll(srv.base, {
+    profileToken: planner, sessionId: plannerSession, agent: "planner", session: "ps1",
+    predicate: (p) => p.approvalId === poll.approvalId && p.stage === "mirror",
+  });
+  assert.equal(mirrorPoll.humanDecision, "denied");
+
+  const mirrored = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "deny", confidence: 0.99,
+      note: "mirrored human denial", winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 93,
+  });
+  assert.equal(mirrored.status, 200, mirrored.text);
+  assert.notEqual(mirrored.message.result.isError, true, mirrored.text);
+  const mirrorBody = toolBody(mirrored);
+  assert.equal(mirrorBody.final, true);
+  assert.equal(mirrorBody.humanMirror, true);
+  assert.equal(mirrorBody.outcome, "denied");
+  assert.equal(mirrorBody.decider, "operator");
+  assert.equal(mirrorBody.note, "human no");
+
+  const res = await callP;
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.message.result.isError, true);
+  const deniedBody = toolBody(res);
+  assert.equal(deniedBody.status, "approval_denied");
+  assert.equal(deniedBody.decider, "operator");
+  assert.equal(deniedBody.note, "human no");
+
+  const finalRow = okCli(f.env, ["hitl", "--status", "denied"]).find((r) => r.approvalId === poll.approvalId);
+  assert.ok(finalRow);
+  assert.equal(finalRow.status, "cancelled");
+  assert.equal(finalRow.approval.status, "denied");
+  assert.equal(finalRow.approval.stage, "resolved");
+  assert.equal(finalRow.approval.escalationReason, "owner_escalated");
+  assert.equal(finalRow.approval.humanDecision, "denied");
+  assert.equal(finalRow.approval.decider, "operator");
+  assert.equal(finalRow.approval.note, "human no");
+  assert.deepEqual(okCli(f.env, ["hitl"]), []);
+});
+
+test("risk gate journey: an owner-approved destructive drop waits for a human and stays blocked when the human denies", async (t) => {
+  const f = setup(t, { createdBy: "planner", epicHarness: "test" });
+  registerDispatchRoute(f.env, "test");
+  const worker = await openToken(f.env, "worker");
+  const planner = await openToken(f.env, "planner");
+  const store = createStore({ dbPath: f.dbPath });
+  const dropTask = store.task.create({
+    storyId: f.story.id, title: "Drop candidate", status: "ready",
+    assigned: "agent-a", assigneeHarness: "test",
+  });
+  store.close();
+  const srv = await startServer(t, f);
+  const workerSession = await openSession(srv.base, worker);
+  const plannerSession = await openSession(srv.base, planner);
+  const callP = callTool(srv.base, {
+    profileToken: worker, sessionId: workerSession, name: "backlog_drop",
+    args: {
+      id: dropTask.id, reason: "e2e risk gate",
+      winch_agent: "agent-a", winch_session: "s1",
+    },
+    id: 101,
+  });
+  const { match: poll } = await waitForPoll(srv.base, {
+    profileToken: planner, sessionId: plannerSession, agent: "planner", session: "ps1",
+    predicate: (p) => p.targetItemId === dropTask.id && p.stage === "owner",
+  });
+  const ownerAnswered = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "approve", confidence: 0.99,
+      note: "owner approves drop", winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 102,
+  });
+  assert.equal(ownerAnswered.status, 200, ownerAnswered.text);
+  assert.notEqual(ownerAnswered.message.result.isError, true, ownerAnswered.text);
+  const ownerBody = toolBody(ownerAnswered);
+  assert.equal(ownerBody.final, false);
+  assert.equal(ownerBody.escalated, true);
+  assert.equal(ownerBody.outcome, "escalated");
+  assert.equal(ownerBody.reason, "risk_gate");
+  assert.equal(ownerBody.stage, "human");
+  assert.equal(ownerBody.ownerDecision, "approved");
+  assert.equal(ownerBody.confidence, 0.99);
+  assert.deepEqual(ownerBody.risk, { level: "destructive", flags: ["drop"], requiresHuman: true });
+  assert.equal("notify" in ownerBody, false);
+  assert.equal(
+    await Promise.race([callP.then(() => true), sleep(150).then(() => false)]),
+    false,
+    "the risk gate must wait for a human before the destructive tool runs",
+  );
+
+  const { match: humanRow } = await waitForHitl(
+    f.env,
+    (r) => r.approvalId === poll.approvalId && r.approval?.stage === "human" && r.approval?.status === "pending",
+  );
+  assert.equal(humanRow.status, "ready");
+  assert.equal(humanRow.approval.escalationReason, "risk_gate");
+  assert.equal(humanRow.approval.ownerDecision, "approved");
+  assert.equal(humanRow.approval.ownerConfidence, 0.99);
+
+  const human = okCli(f.env, ["hitl", "resolve", humanRow.taskId, "--deny", "--note", "human rejects drop"]);
+  assert.equal(human.ok, true);
+  assert.equal(human.mirrorRequired, true);
+  assert.equal(human.stage, "mirror");
+  assert.equal(human.decision, "denied");
+
+  const { match: mirrorPoll } = await waitForPoll(srv.base, {
+    profileToken: planner, sessionId: plannerSession, agent: "planner", session: "ps1",
+    predicate: (p) => p.approvalId === poll.approvalId && p.stage === "mirror",
+  });
+  assert.equal(mirrorPoll.humanDecision, "denied");
+
+  const mirrored = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "deny", confidence: 0.99,
+      note: "mirrored human denial", winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 103,
+  });
+  assert.equal(mirrored.status, 200, mirrored.text);
+  assert.notEqual(mirrored.message.result.isError, true, mirrored.text);
+  const mirrorBody = toolBody(mirrored);
+  assert.equal(mirrorBody.final, true);
+  assert.equal(mirrorBody.humanMirror, true);
+  assert.equal(mirrorBody.outcome, "denied");
+  assert.equal(mirrorBody.decider, "operator");
+  assert.equal(mirrorBody.note, "human rejects drop");
+
+  const res = await callP;
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.message.result.isError, true);
+  const deniedBody = toolBody(res);
+  assert.equal(deniedBody.status, "approval_denied");
+  assert.equal(deniedBody.approvalId, poll.approvalId);
+  assert.equal(deniedBody.decider, "operator");
+  assert.equal(deniedBody.note, "human rejects drop");
+
+  const targetRead = await callTool(srv.base, {
+    profileToken: worker, sessionId: workerSession, name: "backlog_get",
+    args: { id: dropTask.id, winch_agent: "agent-a", winch_session: "s1" }, id: 104,
+  });
+  assert.equal(targetRead.status, 200, targetRead.text);
+  assert.equal(toolBody(targetRead).task.status, "ready");
+
+  const finalRow = okCli(f.env, ["hitl", "--status", "denied"]).find((r) => r.approvalId === poll.approvalId);
+  assert.ok(finalRow);
+  assert.equal(finalRow.status, "cancelled");
+  assert.equal(finalRow.approval.status, "denied");
+  assert.equal(finalRow.approval.stage, "resolved");
+  assert.equal(finalRow.approval.escalationReason, "risk_gate");
+  assert.equal(finalRow.approval.humanDecision, "denied");
+  assert.equal(finalRow.approval.humanDecider, "operator");
+  assert.equal(finalRow.approval.humanNote, "human rejects drop");
+  assert.equal(finalRow.approval.ownerDecision, "denied");
+  assert.equal(finalRow.approval.ownerConfidence, 0.99);
+  assert.equal(finalRow.approval.ownerNote, "mirrored human denial");
+  assert.equal(finalRow.approval.decider, "operator");
+  assert.equal(finalRow.approval.note, "human rejects drop");
+  assert.deepEqual(okCli(f.env, ["hitl"]), []);
+});
+
+test("risk gate approve journey: human approval mirrors to the owner and only then executes the approved drop", async (t) => {
+  const f = setup(t, { createdBy: "planner", epicHarness: "test" });
+  registerDispatchRoute(f.env, "test");
+  const worker = await openToken(f.env, "worker");
+  const planner = await openToken(f.env, "planner");
+  const seedStore = createStore({ dbPath: f.dbPath });
+  const dropTask = seedStore.task.create({
+    storyId: f.story.id, title: "Drop candidate approve", status: "ready",
+    assigned: "agent-a", assigneeHarness: "test",
+  });
+  seedStore.close();
+  const srv = await startServer(t, f);
+  const workerSession = await openSession(srv.base, worker);
+  const plannerSession = await openSession(srv.base, planner);
+  const callP = callTool(srv.base, {
+    profileToken: worker, sessionId: workerSession, name: "backlog_drop",
+    args: {
+      id: dropTask.id, reason: "e2e risk approve",
+      winch_agent: "agent-a", winch_session: "s1",
+    },
+    id: 111,
+  });
+  const { match: poll } = await waitForPoll(srv.base, {
+    profileToken: planner, sessionId: plannerSession, agent: "planner", session: "ps1",
+    predicate: (p) => p.targetItemId === dropTask.id && p.stage === "owner",
+  });
+  const ownerAnswered = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "approve", confidence: 0.99,
+      note: "owner approves drop", winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 112,
+  });
+  assert.equal(ownerAnswered.status, 200, ownerAnswered.text);
+  const ownerBody = toolBody(ownerAnswered);
+  assert.equal(ownerBody.final, false);
+  assert.equal(ownerBody.reason, "risk_gate");
+  assert.equal(ownerBody.stage, "human");
+  assert.equal(
+    await Promise.race([callP.then(() => true), sleep(150).then(() => false)]),
+    false,
+    "human approval must precede the destructive drop",
+  );
+
+  const { match: humanRow } = await waitForHitl(
+    f.env,
+    (r) => r.approvalId === poll.approvalId && r.approval?.stage === "human" && r.approval?.status === "pending",
+  );
+  const human = okCli(f.env, ["hitl", "resolve", humanRow.taskId, "--approve", "--note", "human accepts drop"]);
+  assert.equal(human.ok, true);
+  assert.equal(human.mirrorRequired, true);
+  assert.equal(human.stage, "mirror");
+  assert.equal(human.decision, "approved");
+  assert.equal(
+    await Promise.race([callP.then(() => true), sleep(150).then(() => false)]),
+    false,
+    "the accepted drop still waits for the owner mirror",
+  );
+
+  const { match: mirrorPoll } = await waitForPoll(srv.base, {
+    profileToken: planner, sessionId: plannerSession, agent: "planner", session: "ps1",
+    predicate: (p) => p.approvalId === poll.approvalId && p.stage === "mirror",
+  });
+  assert.equal(mirrorPoll.humanDecision, "approved");
+  const mirrored = await callTool(srv.base, {
+    profileToken: planner, sessionId: plannerSession, name: "backlog_poll_answer",
+    args: {
+      approvalId: poll.approvalId, decision: "approve", confidence: 0.99,
+      note: "mirrored human approval", winch_agent: "planner", winch_session: "ps1",
+    },
+    id: 113,
+  });
+  assert.equal(mirrored.status, 200, mirrored.text);
+  assert.notEqual(mirrored.message.result.isError, true, mirrored.text);
+  const mirrorBody = toolBody(mirrored);
+  assert.equal(mirrorBody.final, true);
+  assert.equal(mirrorBody.humanMirror, true);
+  assert.equal(mirrorBody.outcome, "approved");
+  assert.equal(mirrorBody.decider, "operator");
+  assert.equal(mirrorBody.note, "human accepts drop");
+
+  const res = await callP;
+  assert.equal(res.status, 200, res.text);
+  assert.notEqual(res.message.result.isError, true, res.text);
+  const body = toolBody(res);
+  assert.equal(body.ok, true);
+  assert.equal(body.dropped.kind, "task");
+  assert.equal(body.dropped.id, dropTask.id);
+
+  const verify = createStore({ dbPath: f.dbPath });
+  const target = verify.item.get(dropTask.id, { includeDeleted: true });
+  const approval = verify.approval.get(poll.approvalId);
+  verify.close();
+  assert.equal(target.status, "cancelled");
+  assert.ok(target.deleted_at > 0);
+  assert.equal(approval.status, "approved");
+  assert.equal(approval.stage, "resolved");
+  assert.equal(approval.escalationReason, "risk_gate");
+  assert.equal(approval.humanDecision, "approved");
+  assert.equal(approval.humanDecider, "operator");
+  assert.equal(approval.humanNote, "human accepts drop");
+  assert.equal(approval.ownerDecision, "approved");
+  assert.equal(approval.ownerConfidence, 0.99);
+  assert.equal(approval.ownerNote, "mirrored human approval");
+  assert.equal(approval.decider, "operator");
+  assert.equal(approval.decisionNote, "human accepts drop");
+  assert.ok(approval.consumedAt > 0);
   assert.deepEqual(okCli(f.env, ["hitl"]), []);
 });

@@ -266,7 +266,10 @@ export function createItemApi({ core, apis }) {
       const row = getRow(id, { includeDeleted: true });
       if (!row) return null;
       const descendants = itemApi.tree(id, { includeDeleted: true }).filter((r) => r.id !== id);
-      const claimed = descendants.filter((r) => r.kind === "task" && (r.attempt_count > 0 || (r.status !== "backlog" && r.status !== "ready")));
+      // Approval carrier tasks are machinery, not worker claims (same rule as
+      // the backlog_drop guard).
+      const claimed = descendants.filter((r) => r.kind === "task" && r.execution_kind !== "approval"
+        && (r.attempt_count > 0 || (r.status !== "backlog" && r.status !== "ready")));
       const t = at ?? now();
       const note = reason ? `dropped: ${String(reason).slice(0, 160)}` : `dropped with ${row.kind}`;
       db.exec("BEGIN IMMEDIATE");

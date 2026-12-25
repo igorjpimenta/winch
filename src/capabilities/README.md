@@ -72,7 +72,10 @@ declares, and the registry refuses a typo or an unknown field at load:
 `index.js` declares:
 
 - `verbs` (the capability's declared verb table: `class`, `network`,
-  `summary`, and the JSON Schema for `args`);
+  `summary`, the JSON Schema for `args`, and `risk` metadata read by the ask
+  approval risk gate: `{ humanReview, when?, unless?, flags?, flagArgs? }`
+  where `when`/`unless` are `{ arg, equals }` conditions over verb arguments;
+  an unannotated verb fails safe to human review);
 - `layer` and `itemKey` — the per-item table it owns and how a row is
   reached from an item; the migrations and the layer's own queries state the
   same table, so the name lives beside the code that owns it, not in the

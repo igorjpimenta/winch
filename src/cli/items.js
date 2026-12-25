@@ -62,6 +62,9 @@ export function runHitl({ rest, openStore }) {
   if (rest?.[0] === "resolve") {
     return runHitlResolve({ rest: rest.slice(1), openStore });
   }
+  if (rest?.[0] === "stats") {
+    return runHitlStats({ rest: rest.slice(1), openStore });
+  }
   let parsed;
   try {
     parsed = parseArgs({
@@ -175,6 +178,32 @@ export function runHitl({ rest, openStore }) {
 }
 
 const HITL_RESOLVE_USAGE = "usage: winch hitl resolve <itemId> [--approve|--deny] [--note <text>]";
+const HITL_STATS_USAGE = "usage: winch hitl stats [--since-ms N] [--config JSON|PATH]";
+
+export function runHitlStats({ rest, openStore }) {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: rest ?? [],
+      options: { "since-ms": { type: "string" }, config: { type: "string" } },
+      allowPositionals: false,
+      strict: true,
+    }));
+  } catch (err) {
+    fail(HITL_STATS_USAGE, 2);
+  }
+  let since = null;
+  if (values["since-ms"] !== undefined) {
+    since = Number(values["since-ms"]);
+    if (!Number.isInteger(since) || since < 0) fail(`${HITL_STATS_USAGE}: --since-ms must be a non-negative integer`, 2);
+  }
+  const store = openStore(loadConfig(values));
+  try {
+    console.log(JSON.stringify(store.approval.stats({ since }), null, 2));
+  } finally {
+    store.close();
+  }
+}
 
 export async function runHitlResolve({ rest, openStore }) {
   let values, positionals;

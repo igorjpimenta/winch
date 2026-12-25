@@ -30,19 +30,27 @@ overrides starts with dispatch enabled.
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
 | Note caps | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
 | Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
-| Approval owner confidence threshold / poll TTL | `WINCH_APPROVAL_CONFIDENCE_THRESHOLD` / `WINCH_APPROVAL_POLL_TTL_MS` | 0.8 (0..1) / 600000 ms (10m) |
+| Approval owner confidence threshold / poll TTL / risk gate | `WINCH_APPROVAL_CONFIDENCE_THRESHOLD` / `WINCH_APPROVAL_POLL_TTL_MS` / `WINCH_APPROVAL_RISK_GATE` | 0.8 (0..1) / 600000 ms (10m) / true |
 
 Capability settings are not tuning knobs and have no env form: they live in
 `config_json` on the capability row, written with `winch capability set`, which
 refuses settings the capability cannot honor (an unknown key, a relative root).
 See [capabilities](../src/capabilities/README.md).
 
-Ask-gated MCP approvals read two knobs: the owner confidence threshold
-(`WINCH_APPROVAL_CONFIDENCE_THRESHOLD`, 0..1, default 0.8) and the poll TTL for
-owner and mirror stages (`WINCH_APPROVAL_POLL_TTL_MS`, default 10m). Owner
-polls below the threshold, TTL expiry, a missing owner or an unroutable owner
-harness escalate to a human; mirror TTL expiry finalizes with the human
-decision. Runtime endpoint rows in `mcp_runtime_endpoints` are written when the
-HTTP server starts and removed when it closes; final approval decisions wake
-the waiting HTTP call through the fixed loopback path
-`POST /internal/approvals/notify`.
+Ask-gated MCP approvals read three knobs: the owner confidence threshold
+(`WINCH_APPROVAL_CONFIDENCE_THRESHOLD`, 0..1, default 0.8), the poll TTL for
+owner and mirror stages (`WINCH_APPROVAL_POLL_TTL_MS`, default 10m), and the
+deterministic destructive-risk gate (`WINCH_APPROVAL_RISK_GATE`, default true).
+Owner polls below the threshold, explicit owner `escalate`/`needsHuman`, a
+risk-gate escalation for an approved destructive call, TTL expiry, a missing
+owner or an unroutable owner harness escalate to a human; mirror TTL expiry
+finalizes with the human decision. The risk gate escalates approved calls whose
+capability verb `risk` metadata marks them destructive (repo force
+checkout/bind, non-dry-run prune, `backlog_drop`; unannotated capability verbs
+fail safe to human review); an owner deny stays final. Runtime endpoint rows in
+`mcp_runtime_endpoints` are written when the HTTP server starts and removed
+when it closes; final approval decisions wake the waiting HTTP call through the
+fixed loopback path `POST /internal/approvals/notify`. Approval telemetry is
+available with `winch hitl stats [--since-ms N]`; the owner policy version and
+rollback procedure are in
+[Lifecycle → Approval risk metadata, telemetry and rollback](lifecycle.md#approval-risk-metadata-telemetry-and-rollback).

@@ -70,3 +70,24 @@ test("generated columns project the JSON and lease without a second write", (t) 
   const state = store.db.prepare("SELECT wait_kind FROM item_state WHERE item_id=?").get(epic.id);
   assert.equal(state.wait_kind, "review");
 });
+
+test("drop does not count an approval carrier descendant as claimed work", (t) => {
+  const store = makeStore(t);
+  const epic = store.epic.create({ title: "E", status: "in_progress" });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const task = store.task.create({ storyId: story.id, title: "T", status: "ready", assigned: "a", assigneeHarness: "test" });
+  const approval = store.approval.createPending({
+    toolName: "backlog_drop",
+    args: { id: task.id },
+    origin: { harness: "test", agent: "a", session: "s1" },
+    targetItemId: task.id,
+    serverId: "SRV-1",
+    at: 1000,
+  });
+  store.approval.decide({ approvalId: approval.id, decision: "approved", decider: "operator", at: 2000 });
+  assert.equal(store.approval.consume({ approvalId: approval.id, at: 3000 }).ok, true);
+  assert.equal(store.task.get(approval.hitlItemId).status, "done");
+  const dropped = store.item.drop(task.id, { reason: "approved", actor: "test", at: 4000 });
+  assert.deepEqual(dropped.claimed, []);
+  assert.equal(store.item.get(task.id, { includeDeleted: true }).status, "cancelled");
+});

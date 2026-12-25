@@ -174,6 +174,31 @@ test("drop refuses claimed work and keeps it untouched", async () => {
   assert.equal(h.store.task.get(task.id).status, "in_progress");
 });
 
+test("drop ignores a consumed approval carrier descendant under the target", async () => {
+  const { task } = h.seedReadyTask();
+  const approval = h.store.approval.createPending({
+    toolName: "backlog_drop",
+    args: { id: task.id, reason: "cleanup" },
+    origin: { harness: "test", agent: "atlas", session: "sess-atlas" },
+    targetItemId: task.id,
+    serverId: "SRV-1",
+    at: 1000,
+  });
+  const decided = h.store.approval.decide({ approvalId: approval.id, decision: "approved", decider: "operator", at: 2000 });
+  assert.equal(decided.approval.status, "approved");
+  assert.equal(h.store.task.get(task.id).status, "blocked");
+  const consumed = h.store.approval.consume({ approvalId: approval.id, at: 3000 });
+  assert.equal(consumed.ok, true);
+  assert.equal(h.store.task.get(approval.hitlItemId).status, "done");
+  assert.equal(h.store.task.get(task.id).status, "ready");
+
+  const res = await h.call("backlog_drop", { id: task.id, reason: "approved" });
+  assert.equal(res.details.status, "ok");
+  const body = JSON.parse(res.content[0].text);
+  assert.equal(body.dropped.id, task.id);
+  assert.equal(h.store.item.get(task.id, { includeDeleted: true }).status, "cancelled");
+});
+
 test("drop cascades to a story's tasks and restore brings them back", async () => {
   const { story, task } = h.seedReadyTask();
   const second = h.store.task.create({ storyId: story.id, title: "dep", status: "ready", executionKind: "manual", assigned: "atlas", assigneeHarness: "test" });

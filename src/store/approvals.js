@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { newApprovalId, newItemId } from "./ids.js";
 import { HUMAN_AGENT, HUMAN_HARNESS } from "../identity/reserved.js";
 import { resolveApprovalOwner, ownerRouteAvailable } from "../approvals/owner.js";
+import { classifyApprovalRisk } from "../approvals/risk.js";
 import {
   assertApprovalTargetParkable,
   parkForApprovalTx,
@@ -110,6 +111,7 @@ function approvalError(code, message, extra = {}) {
 function normalizeDecision(decision) {
   if (decision === "approved" || decision === "approve") return "approved";
   if (decision === "denied" || decision === "deny") return "denied";
+  if (decision === "escalate" || decision === "escalated") return "escalate";
   throw approvalError("approval_invalid_decision", `invalid approval decision: ${decision}`);
 }
 
@@ -125,6 +127,7 @@ export function createApprovalApi({ core, apis, getStore }) {
   const store = () => getStore();
   const pollTtlMs = () => cfg?.approvalPollTtlMs ?? 600000;
   const confidenceThreshold = () => cfg?.approvalConfidenceThreshold ?? 0.8;
+  const riskGateEnabled = () => cfg?.approvalRiskGate !== false;
 
   function raw(id) {
     return db.prepare("SELECT * FROM tool_approvals WHERE id=?").get(String(id)) ?? null;
@@ -383,7 +386,87 @@ export function createApprovalApi({ core, apis, getStore }) {
       return db.prepare(sql).all(...args).map(rowView);
     },
 
-    answer({ approvalId, agent, decision, confidence = null, note = null, at = null } = {}) {
+    stats({ since = null } = {}) {
+      const t = since == null ? null : Number(since);
+      if (t != null && !Number.isFinite(t)) {
+        throw approvalError("approval_invalid", "since must be a finite epoch millisecond number");
+      }
+      const rows = db.prepare(`
+        SELECT status, stage, escalation_reason, human_decision,
+               human_decided_at, escalated_at, requested_at
+          FROM tool_approvals
+         ${t == null ? "" : "WHERE requested_at >= ?"}
+      `).all(...(t == null ? [] : [t]));
+      const status = { pending: 0, approved: 0, denied: 0 };
+      const escalationReasons = {};
+      const humanDecisions = { approved: 0, denied: 0 };
+      const resolutionDurations = [];
+      let pendingHuman = 0;
+      let explicitOwner = 0;
+      let lowConfidence = 0;
+      let riskGate = 0;
+      let deniedTotal = 0;
+      let deniedByOwner = 0;
+      let deniedAfterEscalation = 0;
+      for (const row of rows) {
+        status[row.status] = (status[row.status] ?? 0) + 1;
+        if (row.status === "pending" && row.stage === "human") pendingHuman++;
+        if (row.escalation_reason) {
+          escalationReasons[row.escalation_reason] = (escalationReasons[row.escalation_reason] ?? 0) + 1;
+          if (row.escalation_reason === "owner_escalated") explicitOwner++;
+          if (row.escalation_reason === "low_confidence") lowConfidence++;
+          if (row.escalation_reason === "risk_gate") riskGate++;
+        }
+        if (row.human_decision === "approved" || row.human_decision === "denied") {
+          humanDecisions[row.human_decision]++;
+        }
+        if (row.human_decided_at != null) {
+          const start = row.escalated_at ?? row.requested_at;
+          if (Number.isFinite(row.human_decided_at) && Number.isFinite(start) && row.human_decided_at >= start) {
+            resolutionDurations.push(row.human_decided_at - start);
+          }
+        }
+        if (row.status === "denied") {
+          deniedTotal++;
+          if (row.escalation_reason == null) deniedByOwner++;
+          else deniedAfterEscalation++;
+        }
+      }
+      const sorted = [...resolutionDurations].sort((a, b) => a - b);
+      const avgMs = sorted.length
+        ? Math.round(sorted.reduce((sum, value) => sum + value, 0) / sorted.length)
+        : null;
+      const medianMs = sorted.length
+        ? (sorted.length % 2
+          ? sorted[(sorted.length - 1) / 2]
+          : Math.round((sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2))
+        : null;
+      return {
+        total: rows.length,
+        since: t,
+        status,
+        pendingHuman,
+        escalations: {
+          reasons: escalationReasons,
+          explicitOwner,
+          lowConfidence,
+          riskGate,
+        },
+        humanDecisions,
+        denials: {
+          total: deniedTotal,
+          owner: deniedByOwner,
+          afterEscalation: deniedAfterEscalation,
+        },
+        humanResolutionMs: {
+          count: sorted.length,
+          avgMs,
+          medianMs,
+        },
+      };
+    },
+
+    answer({ approvalId, agent, decision, confidence = null, note = null, needsHuman = false, at = null } = {}) {
       const decided = normalizeDecision(decision);
       const who = String(agent ?? "").trim();
       if (!who) throw approvalError("approval_invalid", "poll answer requires the owner agent");
@@ -401,14 +484,32 @@ export function createApprovalApi({ core, apis, getStore }) {
           throw approvalError("approval_not_owner", `approval poll ${approvalId} belongs to ${row.owner_agent ?? "nobody"}`, { ownerAgent: row.owner_agent });
         }
         if (row.stage === "owner") {
-          const conf = normalizeConfidence(confidence);
+          const explicitEscalation = decided === "escalate" || needsHuman === true;
+          const conf = explicitEscalation && confidence == null
+            ? null
+            : normalizeConfidence(confidence);
+          const storedDecision = decided === "escalate" ? null : decided;
           db.prepare(`
             UPDATE tool_approvals SET owner_decision=?, owner_confidence=?, owner_note=?, owner_answered_at=?
              WHERE id=? AND status='pending' AND stage='owner'
-          `).run(decided, conf, decisionNote, t, row.id);
+          `).run(storedDecision, conf, decisionNote, t, row.id);
           const thresholdValue = Number(row.confidence_threshold ?? 0);
-          const updated = { ...row, owner_decision: decided, owner_confidence: conf, owner_note: decisionNote, owner_answered_at: t };
-          if (conf < thresholdValue) {
+          const updated = {
+            ...row,
+            owner_decision: storedDecision,
+            owner_confidence: conf,
+            owner_note: decisionNote,
+            owner_answered_at: t,
+          };
+          if (explicitEscalation) {
+            escalateToHumanTx({
+              row: updated, reason: "owner_escalated", actor: who,
+              note: decisionNote ?? `owner escalated approval ${row.id}`,
+              at: t,
+            });
+            db.exec("COMMIT");
+            out = { final: false, escalated: true, outcome: "escalated", reason: "owner_escalated", targetRestored: false };
+          } else if (conf < thresholdValue) {
             escalateToHumanTx({
               row: updated, reason: "low_confidence", actor: who,
               note: `owner confidence ${conf} below ${thresholdValue}`,
@@ -417,11 +518,43 @@ export function createApprovalApi({ core, apis, getStore }) {
             db.exec("COMMIT");
             out = { final: false, escalated: true, outcome: "escalated", reason: "low_confidence", targetRestored: false };
           } else {
-            const fin = finalizeTx({ row: updated, decision: decided, decider: who, note: decisionNote, at: t });
-            db.exec("COMMIT");
-            out = { final: true, escalated: false, outcome: decided, reason: "owner_decision", targetRestored: fin.targetRestored };
+            const risk = classifyApprovalRisk({
+              toolName: row.tool_name,
+              args: rowView(row).args,
+              capabilities: store().capability?.modules ?? null,
+            });
+            if (decided === "approved" && riskGateEnabled() && risk.requiresHuman) {
+              escalateToHumanTx({
+                row: updated, reason: "risk_gate", actor: who,
+                note: decisionNote ?? `risk gate: ${risk.level} ${risk.flags.join(",")}`,
+                at: t,
+              });
+              db.exec("COMMIT");
+              out = {
+                final: false,
+                escalated: true,
+                outcome: "escalated",
+                reason: "risk_gate",
+                risk,
+                targetRestored: false,
+              };
+            } else {
+              const fin = finalizeTx({ row: updated, decision: decided, decider: who, note: decisionNote, at: t });
+              db.exec("COMMIT");
+              out = {
+                final: true,
+                escalated: false,
+                outcome: decided,
+                reason: "owner_decision",
+                risk,
+                targetRestored: fin.targetRestored,
+              };
+            }
           }
         } else if (row.stage === "mirror") {
+          if (decided === "escalate") {
+            throw approvalError("approval_invalid_decision", "mirror answers must echo the human approve or deny verdict");
+          }
           const expected = row.human_decision;
           if (!expected) throw approvalError("approval_invalid", `approval ${approvalId} has no human decision to mirror`);
           if (decided !== expected) {
@@ -462,6 +595,9 @@ export function createApprovalApi({ core, apis, getStore }) {
 
     decide({ approvalId, decision, decider = "operator", note = null, at = null } = {}) {
       const decided = normalizeDecision(decision);
+      if (decided === "escalate") {
+        throw approvalError("approval_invalid_decision", "human decisions must be approved or denied");
+      }
       const t = at ?? now();
       const who = String(decider ?? "operator");
       const decisionNote = note == null ? null : String(note);

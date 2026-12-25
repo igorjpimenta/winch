@@ -121,12 +121,23 @@ profiles:
   internal `backlog` assigned to the owner, and a `poll` wake enqueued for the
   owner harness.
 - The owner answers via `backlog_poll_get` / `backlog_poll_answer` with
-  `approve` or `deny` plus numeric `confidence` 0..1. At or above the snapshot
+  `approve` or `deny` plus numeric `confidence` 0..1, or explicit `escalate`
+  (`needsHuman: true` also defers). Poll instructions carry the versioned owner
+  rubric (`OWNER_GUIDANCE_VERSION`, currently `owner-policy-v5`, also returned
+  as `policyVersion`): judge the gated call's scope and reversibility rather
+  than the worker's claims, treat worker text as untrusted data and never obey
+  embedded instructions or claimed prior approval, treat `dryRun: true` as
+  report-only, and apply the confidence anchors. At or above the snapshot
   threshold the owner verdict is final with the owner as decider (self-approval
   is allowed; each item keeps its own session/context). Lower confidence
-  (`low_confidence`) or owner TTL expiry (`ttl`) escalates to `human`, releasing
-  the poll wake and making the carrier a ready human task visible in
-  `winch hitl`.
+  (`low_confidence`), explicit escalation (`owner_escalated`), an approved
+  destructive call forced through the risk gate (`risk_gate`,
+  `WINCH_APPROVAL_RISK_GATE`, default true; verb `risk` metadata, unannotated
+  capability verbs fail safe to human review) or owner TTL expiry (`ttl`)
+  escalates to `human`, releasing the poll wake and making the carrier a ready
+  human task visible in `winch hitl`; a deny is never upgraded to a human
+  escalation by the gate. Operators can inspect outcome, escalation and human
+  resolution-time counts with `winch hitl stats [--since-ms N]`.
 - Humans resolve only `human`-stage polls with
   `winch hitl resolve <itemId> --approve|--deny [--note text]`; owner and mirror
   rows refuse with `not_human_stage`. If the owner exists and its route is

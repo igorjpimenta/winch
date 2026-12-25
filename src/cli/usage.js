@@ -9,6 +9,7 @@ export const USAGE = `usage: winch <command>
   hitl [--status S]                      list the human-in-the-loop queue (review children and escalated human approval polls)
   hitl resolve <itemId> [--approve|--deny] [--note N]
                                          decide an escalated approval poll (mirroring to the owner when routable), or close an artifact HITL child (--note only)
+  hitl stats [--since-ms N]              approval telemetry: outcomes, escalation reasons, denial splits and human resolution time
   doctor [--fix]                         diagnose plugin pins and installed package versions; --fix installs exact pins
   plugins <namespace> <subcommand> …     plugin-provided commands (e.g. plugins github login|status|logout)
   webhook serve [--port N] [--host H] [--config JSON|PATH]  serve dispatch registration, recovery and the wake pump

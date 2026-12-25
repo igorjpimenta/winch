@@ -106,7 +106,7 @@ needs to know:
   the GitHub plugin's sync closes the child and frees the parent on its next
   poll.
 - **Approval polls** are owner-first: an ask-gated call wakes the epic owner to
-  answer with `backlog_poll_answer` (approve/deny + confidence); low confidence,
+  answer with `backlog_poll_answer` (approve/deny/escalate + optional confidence); low confidence,
   owner TTL expiry, a missing owner or an unroutable owner escalates the poll to
   `winch hitl`. Operators resolve escalated polls with
   `winch hitl resolve <itemId> --approve|--deny [--note "…"]`; a routable owner

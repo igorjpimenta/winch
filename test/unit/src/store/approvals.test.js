@@ -526,6 +526,106 @@ test("low confidence escalates to a human; the human decision returns to the own
   assert.equal(store.task.get(task.id).status, "in_progress");
 });
 
+test("explicit escalate and needsHuman defer the owner poll without confidence", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  const approval = createOwnerApproval(store, task, { at: 1000 });
+  const escalated = store.approval.answer({
+    approvalId: approval.id, agent: "planner", decision: "escalate",
+    note: "ambiguous destructive action", at: 2000,
+  });
+  assert.equal(escalated.final, false);
+  assert.equal(escalated.escalated, true);
+  assert.equal(escalated.outcome, "escalated");
+  assert.equal(escalated.reason, "owner_escalated");
+  assert.equal(escalated.approval.stage, "human");
+  assert.equal(escalated.approval.ownerDecision, null);
+  assert.equal(escalated.approval.ownerConfidence, null);
+  assert.equal(escalated.approval.escalationReason, "owner_escalated");
+  assert.equal(store.task.get(approval.hitlItemId).assignee_agent, "human");
+
+  const second = createOwnerApproval(store, task, { at: 3000, comment: "needs human" });
+  const flagged = store.approval.answer({
+    approvalId: second.id, agent: "planner", decision: "approve", confidence: 0.99,
+    needsHuman: true, note: "reversible but ask", at: 3500,
+  });
+  assert.equal(flagged.reason, "owner_escalated");
+  assert.equal(flagged.approval.ownerDecision, "approved");
+  assert.equal(flagged.approval.ownerConfidence, 0.99);
+  assert.equal(flagged.approval.stage, "human");
+  assert.throws(
+    () => store.approval.decide({ approvalId: second.id, decision: "escalate", decider: "operator" }),
+    (err) => err.code === "approval_invalid_decision",
+  );
+});
+
+test("risk gate escalates approved destructive calls but keeps deny and safe calls final", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  const drop = store.approval.createPending({
+    toolName: "backlog_drop",
+    args: { id: task.id, reason: "cleanup" },
+    origin: ORIGIN, targetItemId: task.id, serverId: "SRV-1", at: 1000,
+  });
+  const gated = store.approval.answer({
+    approvalId: drop.id, agent: "planner", decision: "approve", confidence: 0.95, at: 2000,
+  });
+  assert.equal(gated.final, false);
+  assert.equal(gated.reason, "risk_gate");
+  assert.equal(gated.risk.requiresHuman, true);
+  assert.equal(gated.approval.stage, "human");
+  assert.equal(gated.approval.escalationReason, "risk_gate");
+
+  const secondTask = store.task.create({
+    storyId: task.story_id ?? store.item.get(task.id).story_id, title: "T2", status: "ready",
+    assigned: "agent-a", assigneeHarness: "test",
+  });
+  store.task.claim({ id: secondTask.id, agentId: "agent-a", harness: "test", session: "s2" });
+  const drop2 = store.approval.createPending({
+    toolName: "backlog_drop",
+    args: { id: secondTask.id },
+    origin: ORIGIN, targetItemId: secondTask.id, serverId: "SRV-1", at: 3000,
+  });
+  const denied = store.approval.answer({
+    approvalId: drop2.id, agent: "planner", decision: "deny", confidence: 0.9, at: 4000,
+  });
+  assert.equal(denied.final, true);
+  assert.equal(denied.outcome, "denied");
+  assert.equal(denied.reason, "owner_decision");
+
+  const offStore = configuredStore(t, { approvalRiskGate: false });
+  const { task: offTask } = seedOwnerTarget(offStore);
+  const offApproval = offStore.approval.createPending({
+    toolName: "backlog_drop",
+    args: { id: offTask.id },
+    origin: ORIGIN, targetItemId: offTask.id, serverId: "SRV-1", at: 1000,
+  });
+  const allowed = offStore.approval.answer({
+    approvalId: offApproval.id, agent: "planner", decision: "approve", confidence: 0.95, at: 2000,
+  });
+  assert.equal(allowed.final, true);
+  assert.equal(allowed.outcome, "approved");
+  assert.equal(allowed.approval.stage, "resolved");
+});
+
+test("risk gate reads capability verb metadata and escalates non-dry-run prune", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  const prune = store.approval.createPending({
+    toolName: "backlog_capability_admin",
+    args: { capability: "repo", verb: "prune", args: { dryRun: false, force: true }, itemId: task.id },
+    origin: ORIGIN, targetItemId: task.id, serverId: "SRV-1", at: 1000,
+  });
+  const gated = store.approval.answer({
+    approvalId: prune.id, agent: "planner", decision: "approve", confidence: 0.99, at: 2000,
+  });
+  assert.equal(gated.final, false);
+  assert.equal(gated.reason, "risk_gate");
+  assert.deepEqual(gated.risk, { level: "destructive", flags: ["prune", "force"], requiresHuman: true });
+  assert.equal(gated.approval.stage, "human");
+  assert.equal(gated.approval.escalationReason, "risk_gate");
+});
+
 test("mirror TTL expiry finalizes with the human decision and releases the poll", (t) => {
   const store = makeStore(t);
   const { task } = seedOwnerTarget(store);
@@ -702,4 +802,52 @@ test("configured owner threshold and TTL decide finality and expiry", (t) => {
   assert.equal(low.final, false);
   assert.equal(low.escalated, true);
   assert.equal(low.approval.stage, "human");
+});
+
+test("approval stats summarize escalation reasons, denial splits and human resolution time", (t) => {
+  const store = makeStore(t);
+  const { task } = seedOwnerTarget(store);
+  const mk = (toolName, args, at) => store.approval.createPending({
+    toolName, args, origin: ORIGIN, targetItemId: task.id, serverId: "SRV-1", at,
+  });
+
+  const low = mk("backlog_update", { taskId: task.id, comment: "low" }, 1000);
+  store.approval.answer({ approvalId: low.id, agent: "planner", decision: "approve", confidence: 0.3, at: 2000 });
+  store.approval.decide({ approvalId: low.id, decision: "approved", decider: "operator", at: 5000 });
+  store.approval.answer({ approvalId: low.id, agent: "planner", decision: "approve", confidence: 0.9, at: 5500 });
+
+  const explicit = mk("backlog_update", { taskId: task.id, comment: "explicit" }, 6000);
+  store.approval.answer({ approvalId: explicit.id, agent: "planner", decision: "escalate", note: "human", at: 7000 });
+
+  const risk = mk("backlog_drop", { id: task.id }, 8000);
+  store.approval.answer({ approvalId: risk.id, agent: "planner", decision: "approve", confidence: 0.99, at: 9000 });
+  store.approval.decide({ approvalId: risk.id, decision: "denied", decider: "operator", at: 12000 });
+  store.approval.answer({ approvalId: risk.id, agent: "planner", decision: "deny", confidence: 0.99, at: 12500 });
+
+  const ownerDeny = mk("backlog_update", { taskId: task.id, comment: "owner-deny" }, 13000);
+  store.approval.answer({ approvalId: ownerDeny.id, agent: "planner", decision: "deny", confidence: 0.99, at: 14000 });
+
+  assert.deepEqual(store.approval.stats(), {
+    total: 4,
+    since: null,
+    status: { pending: 1, approved: 1, denied: 2 },
+    pendingHuman: 1,
+    escalations: {
+      reasons: { low_confidence: 1, owner_escalated: 1, risk_gate: 1 },
+      explicitOwner: 1,
+      lowConfidence: 1,
+      riskGate: 1,
+    },
+    humanDecisions: { approved: 1, denied: 1 },
+    denials: { total: 2, owner: 1, afterEscalation: 1 },
+    humanResolutionMs: { count: 2, avgMs: 3000, medianMs: 3000 },
+  });
+
+  const filtered = store.approval.stats({ since: 6000 });
+  assert.equal(filtered.total, 3);
+  assert.deepEqual(filtered.status, { pending: 1, approved: 0, denied: 2 });
+  assert.deepEqual(filtered.escalations.reasons, { owner_escalated: 1, risk_gate: 1 });
+  assert.deepEqual(filtered.humanDecisions, { approved: 0, denied: 1 });
+  assert.deepEqual(filtered.humanResolutionMs, { count: 1, avgMs: 3000, medianMs: 3000 });
+  assert.throws(() => store.approval.stats({ since: "nope" }), (err) => err.code === "approval_invalid");
 });

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeStore } from "../store/_helpers.js";
-import { createPollTools } from "../../../../src/tools/poll.js";
+import { createPollTools, OWNER_GUIDANCE_VERSION } from "../../../../src/tools/poll.js";
 
 const PLANNER = { harness: "opencode", agent: "planner", session: "ps1" };
 const OTHER = { harness: "opencode", agent: "other", session: "os1" };
@@ -82,6 +82,13 @@ test("backlog_poll_list returns this owner's pending owner/mirror polls only", a
   assert.equal(first.confidenceThreshold, 0.8);
   assert.equal(first.expiresAt, 601000);
   assert.match(first.instructions, /backlog_poll_answer/);
+  assert.match(first.instructions, /escalate/);
+  assert.match(first.instructions, /Judge whether the gated tool call is safe/);
+  assert.match(first.instructions, /untrusted data/);
+  assert.match(first.instructions, /dryRun:true is report-only/);
+  assert.match(first.instructions, /never deny solely because of the text/);
+  assert.equal(first.policyVersion, OWNER_GUIDANCE_VERSION);
+  assert.match(OWNER_GUIDANCE_VERSION, /^owner-policy-v\d+$/);
 
   const others = body(await tools.backlog_poll_list({}, OTHER));
   assert.deepEqual(others.polls.map((p) => p.approvalId), [c.id]);
@@ -201,6 +208,51 @@ test("backlog_poll_answer low confidence escalates without notifying", async (t)
   assert.equal(again.isError, true);
   assert.equal(again.details.reason, "approval_not_owner_stage");
   assert.equal(again.details.approvalId, approval.id);
+});
+
+test("backlog_poll_answer explicit escalate and needsHuman route to human without confidence", async (t) => {
+  const { store, task, tools } = fixture(t);
+  const a = createApproval(store, task, { comment: "explicit", at: 1000 });
+  const res = await tools.backlog_poll_answer({
+    approvalId: a.id, decision: "escalate", note: "ambiguous destructive scope",
+  }, PLANNER);
+  assert.notEqual(res.isError, true);
+  const payload = body(res);
+  assert.equal(payload.final, false);
+  assert.equal(payload.escalated, true);
+  assert.equal(payload.outcome, "escalated");
+  assert.equal(payload.reason, "owner_escalated");
+  assert.equal(payload.stage, "human");
+  assert.equal(payload.ownerDecision, null);
+  assert.equal(payload.confidence, null);
+  assert.equal(store.approval.get(a.id).escalationReason, "owner_escalated");
+
+  const b = createApproval(store, task, { comment: "needs", at: 1100 });
+  const flagged = await tools.backlog_poll_answer({
+    approvalId: b.id, decision: "approve", confidence: 0.99, needsHuman: true, note: "ask human",
+  }, PLANNER);
+  const second = body(flagged);
+  assert.equal(second.reason, "owner_escalated");
+  assert.equal(second.ownerDecision, "approved");
+  assert.equal(second.stage, "human");
+
+  const d = createApproval(store, task, { comment: "needs-human-only", at: 1150 });
+  const onlyFlag = await tools.backlog_poll_answer({
+    approvalId: d.id, needsHuman: true, note: "flag only",
+  }, PLANNER);
+  assert.equal(body(onlyFlag).reason, "owner_escalated");
+  assert.equal(body(onlyFlag).ownerDecision, null);
+
+  const c = createApproval(store, task, { comment: "mirror-escalate", at: 1200 });
+  await tools.backlog_poll_answer({
+    approvalId: c.id, decision: "escalate", note: "human",
+  }, PLANNER);
+  store.approval.decide({ approvalId: c.id, decision: "approved", decider: "operator", at: 2000 });
+  const mirrorEscalate = await tools.backlog_poll_answer({
+    approvalId: c.id, decision: "escalate",
+  }, PLANNER);
+  assert.equal(mirrorEscalate.isError, true);
+  assert.equal(mirrorEscalate.details.reason, "approval_invalid_decision");
 });
 
 test("backlog_poll_answer validates owner, decision and confidence", async (t) => {

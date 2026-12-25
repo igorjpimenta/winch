@@ -26,6 +26,7 @@ export const verbs = {
   bind: {
     class: "bind",
     network: false,
+    risk: { humanReview: true, when: { arg: "force", equals: true }, flags: ["bind"], flagArgs: ["force"] },
     summary: "record the remote, base and branch",
     args: {
       type: "object",
@@ -42,6 +43,7 @@ export const verbs = {
   check: {
     class: "read",
     network: true,
+    risk: { humanReview: false },
     summary: "does the base exist on the remote",
     args: {
       type: "object",
@@ -54,6 +56,7 @@ export const verbs = {
   checkout: {
     class: "prepare",
     network: true,
+    risk: { humanReview: true, when: { arg: "force", equals: true }, flags: ["checkout"], flagArgs: ["force"] },
     summary: "clone or fetch, then add the worktree",
     args: {
       type: "object",
@@ -67,12 +70,14 @@ export const verbs = {
   read: {
     class: "read",
     network: false,
+    risk: { humanReview: false },
     summary: "this item's row",
     args: { type: "object", additionalProperties: false, properties: {} },
   },
   list: {
     class: "read",
     network: false,
+    risk: { humanReview: false },
     summary: "every row, with disk truth",
     args: {
       type: "object",
@@ -87,6 +92,7 @@ export const verbs = {
   prune: {
     class: "admin",
     network: false,
+    risk: { humanReview: true, unless: { arg: "dryRun", equals: true }, flags: ["prune"], flagArgs: ["force"] },
     summary: "delete idle clones",
     args: {
       type: "object",
@@ -101,6 +107,7 @@ export const verbs = {
   remote_add: {
     class: "admin",
     network: false,
+    risk: { humanReview: false },
     summary: "register a URL for later binds",
     args: {
       type: "object",

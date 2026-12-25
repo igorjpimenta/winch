@@ -41,6 +41,7 @@ test("resolveConfig with nothing declared returns the documented defaults", () =
   assert.equal(cfg.candidates, 5);
   assert.equal(cfg.approvalConfidenceThreshold, 0.8);
   assert.equal(cfg.approvalPollTtlMs, 600000);
+  assert.equal(cfg.approvalRiskGate, true);
   assert.ok(Object.keys(CONFIG_DEFAULTS).length >= 15, "defaults table covers every knob");
 });
 
@@ -56,16 +57,19 @@ test("approval threshold and poll TTL read env, explicit config and refuse malfo
   const env = {
     WINCH_APPROVAL_CONFIDENCE_THRESHOLD: "0.65",
     WINCH_APPROVAL_POLL_TTL_MS: "900000",
+    WINCH_APPROVAL_RISK_GATE: "false",
   };
   const fromEnv = resolveConfig({ explicit: {}, env });
   assert.equal(fromEnv.approvalConfidenceThreshold, 0.65);
   assert.equal(fromEnv.approvalPollTtlMs, 900000);
+  assert.equal(fromEnv.approvalRiskGate, false);
   const explicit = resolveConfig({
-    explicit: { approvalConfidenceThreshold: 1, approvalPollTtlMs: 5000 },
+    explicit: { approvalConfidenceThreshold: 1, approvalPollTtlMs: 5000, approvalRiskGate: true },
     env,
   });
   assert.equal(explicit.approvalConfidenceThreshold, 1);
   assert.equal(explicit.approvalPollTtlMs, 5000);
+  assert.equal(explicit.approvalRiskGate, true);
 
   for (const bad of ["high", "-0.1", "1.1", "NaN"]) {
     assert.throws(
@@ -77,6 +81,12 @@ test("approval threshold and poll TTL read env, explicit config and refuse malfo
     assert.throws(
       () => resolveConfig({ explicit: {}, env: { WINCH_APPROVAL_POLL_TTL_MS: bad } }),
       /bad approvalPollTtlMs.*positive integer/,
+    );
+  }
+  for (const bad of ["maybe", "2"]) {
+    assert.throws(
+      () => resolveConfig({ explicit: {}, env: { WINCH_APPROVAL_RISK_GATE: bad } }),
+      /bad approvalRiskGate.*boolean/,
     );
   }
   const base = resolveConfig({ explicit: {}, env: {} });

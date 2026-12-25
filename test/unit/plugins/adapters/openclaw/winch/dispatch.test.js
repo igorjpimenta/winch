@@ -105,7 +105,7 @@ test("receiver rejects a bad bearer and accepts a wake", async (t) => {
   assert.equal(calls[1].itemId, "TASK-3");
   assert.match(calls[1].message, /Call backlog_poll_get with itemId "TASK-3"/);
   assert.match(calls[1].message, /follow its instructions with backlog_poll_answer/);
-  assert.match(calls[1].message, /approve or deny plus confidence/);
+  assert.match(calls[1].message, /approve, deny, or escalate/);
   assert.match(calls[1].message, /mirror the human verdict/);
 });
 

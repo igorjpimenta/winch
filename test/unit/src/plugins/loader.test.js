@@ -121,6 +121,33 @@ test("invalid plugin exports, duplicate names/verbs/namespaces and registration 
   await assert.rejects(() => loadPlugins({ home: missingAction.home, coreVersion: CORE_VERSION }), /has no action handler/);
 });
 
+test("plugin verb risk metadata is validated when present and may be omitted for fail-safe review", async (t) => {
+  const bad = tempHome(t, { manifest: { plugins: { "@x/plugin": CORE_VERSION } } });
+  writePlugin(bad.home, {
+    source: `export default { name: "fake", version: ${JSON.stringify(CORE_VERSION)}, register(api) {
+      api.extendCapability("repo", { verbs: { x: { class: "prepare", network: false, summary: "x", risk: { humanReview: "yes" }, args: { type: "object", properties: {} } } }, actions: { x: () => {} } });
+    } };`,
+  });
+  await assert.rejects(() => loadPlugins({ home: bad.home, coreVersion: CORE_VERSION }), /risk\.humanReview must be a boolean/);
+
+  const badCondition = tempHome(t, { manifest: { plugins: { "@x/plugin": CORE_VERSION } } });
+  writePlugin(badCondition.home, {
+    source: `export default { name: "fake", version: ${JSON.stringify(CORE_VERSION)}, register(api) {
+      api.extendCapability("repo", { verbs: { x: { class: "prepare", network: false, summary: "x", risk: { humanReview: true, when: { arg: "force" } }, args: { type: "object", properties: {} } } }, actions: { x: () => {} } });
+    } };`,
+  });
+  await assert.rejects(() => loadPlugins({ home: badCondition.home, coreVersion: CORE_VERSION }), /risk\.when\.equals is required/);
+
+  const omitted = tempHome(t, { manifest: { plugins: { "@x/plugin": CORE_VERSION } } });
+  writePlugin(omitted.home, {
+    source: `export default { name: "fake", version: ${JSON.stringify(CORE_VERSION)}, register(api) {
+      api.extendCapability("repo", { verbs: { x: { class: "prepare", network: false, summary: "x", args: { type: "object", properties: {} } } }, actions: { x: () => {} } });
+    } };`,
+  });
+  const plan = await loadPlugins({ home: omitted.home, coreVersion: CORE_VERSION });
+  assert.equal(plan.extensions.get("repo").verbs.x.risk, undefined);
+});
+
 test("two plugins cannot register the same plugin name or command namespace", async (t) => {
   const { home } = tempHome(t, {
     manifest: { plugins: { "@x/one": CORE_VERSION, "@x/two": CORE_VERSION } },

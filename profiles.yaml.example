@@ -31,7 +31,8 @@
 #   HTTP call parks its target and polls the epic owner first (via the
 #   dedicated poll tools, which the owner's profile must grant). An owner
 #   verdict at or above the confidence threshold (default 0.8) is final; low
-#   confidence, owner TTL expiry (default 10m), or an unroutable/missing owner
+#   confidence, explicit owner escalation, the destructive-risk gate, owner
+#   TTL expiry (default 10m), or an unroutable/missing owner
 #   escalates to a human, who resolves with
 #   `winch hitl resolve <itemId> --approve|--deny`. A human decision is then
 #   mirrored back to a routable owner as the final verdict.

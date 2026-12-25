@@ -75,7 +75,8 @@ the rows below are what is specific to `workspace`.
 
 Nothing here touches the network: a directory is local state. The only verb
 is `provision` (class `prepare`), idempotent and reachable from the CLI or
-`backlog_capability_prepare`.
+`backlog_capability_prepare`. It declares `risk: { humanReview: false }`:
+provisioning creates a missing directory and never destroys data.
 
 Draining has no deadline on purpose: the directory may be a running session's
 working tree, and closing the item is what releases it.
