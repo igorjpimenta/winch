@@ -68,7 +68,9 @@ export function parseAddedLines(diffText) {
 function git(args) {
   // stderr piped (not inherited): a missing ref is a caught condition in
   // lineCount, and git's "fatal:" must not pollute the finding output.
-  return execFileSync("git", args, { cwd: process.cwd(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // maxBuffer: a full-repo diff runs into megabytes; the 1MB default would
+  // SIGTERM the gate mid-run on a large PR instead of returning a verdict.
+  return execFileSync("git", args, { cwd: process.cwd(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
 }
 
 // Newline count, not split length: a newline-terminated file has a phantom
