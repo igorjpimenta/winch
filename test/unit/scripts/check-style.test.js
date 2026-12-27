@@ -1,7 +1,7 @@
 // check-style.test.js — check-style.mjs: changed-line rule checks and diff parsing.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkAddedLine, checkFileSize, checkMissingMirror, parseAddedLines } from "../../../scripts/check-style.mjs";
+import { checkAddedLine, checkFileSize, checkMissingMirror, countLines, parseAddedLines } from "../../../scripts/check-style.mjs";
 
 test("process.env outside config is flagged; config and home are allowed", () => {
   assert.equal(checkAddedLine("src/tools/stale.js", "const d = process.env.WINCH_DAYS;").length, 1);
@@ -30,6 +30,13 @@ test("file size: growth past the limit is flagged, exempt and stable files pass"
   assert.equal(checkFileSize("src/tools/big.js", 400, 410).length, 1);
   assert.equal(checkFileSize("src/tools/big.js", 400, 400).length, 0);
   assert.equal(checkFileSize("src/tools/small.js", 200, 299).length, 0);
+});
+
+test("countLines matches wc -l: newline count, not split length", () => {
+  assert.equal(countLines("a\nb\n"), 2);
+  assert.equal(countLines("a\nb"), 1);
+  assert.equal(countLines(""), 0);
+  assert.equal(countLines("\n"), 1);
 });
 
 test("new source without its mirrored test in the same change is flagged", () => {

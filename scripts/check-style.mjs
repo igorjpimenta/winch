@@ -71,9 +71,16 @@ function git(args) {
   return execFileSync("git", args, { cwd: process.cwd(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
+// Newline count, not split length: a newline-terminated file has a phantom
+// trailing element that would count a 300-line file as 301. Matches the
+// rules' own measurement (`wc -l`, code-standards §File size).
+export function countLines(text) {
+  return text.match(/\n/g)?.length ?? 0;
+}
+
 function lineCount(ref, file) {
   try {
-    return git(["show", `${ref}:${file}`]).split("\n").length;
+    return countLines(git(["show", `${ref}:${file}`]));
   } catch {
     return null; // file absent at that ref (added, deleted, or renamed)
   }
