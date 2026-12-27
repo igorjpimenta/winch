@@ -22,7 +22,9 @@ function hasNumbers(usage) {
 // A turn's usage is final only once the assistant message has finished; the
 // same message id appears earlier in `message.updated` without usage totals.
 export function isFinalAssistant(info) {
-  return !!info && info.role === "assistant" && (info.finish != null || info.time?.completed != null);
+  const finished = (info?.finish !== null && info?.finish !== undefined)
+    || (info?.time?.completed !== null && info?.time?.completed !== undefined);
+  return !!info && info.role === "assistant" && finished;
 }
 
 // session.step.ended data -> the assistant-message info shape a legacy

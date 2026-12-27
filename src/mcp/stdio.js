@@ -55,15 +55,10 @@ export function toolErrorResult(err) {
   };
 }
 
-export async function startMcpServer({ store, base, logger }) {
-  // Identity is refused, never defaulted, at both layers: an undeclared
-  // server will not start, and an unstamped, unusable, or mismatched call
-  // will not run. No path mints a key the trail cannot attribute — failure
-  // happens at the boundary, never as poison downstream.
-  const declared = assertDeclaration(base);
+// Every backlog tool is registered with the same call wrapper: identity is
+// resolved per call and unexpected failures become tool-error results.
+function registerStdioTools({ server, store, logger, declared }) {
   const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
-  const server = new McpServer({ name: "winch", version: VERSION });
-
   for (const def of TOOL_DEFS) {
     server.registerTool(
       def.name,
@@ -82,6 +77,16 @@ export async function startMcpServer({ store, base, logger }) {
       }
     );
   }
+}
+
+export async function startMcpServer({ store, base, logger }) {
+  // Identity is refused, never defaulted, at both layers: an undeclared
+  // server will not start, and an unstamped, unusable, or mismatched call
+  // will not run. No path mints a key the trail cannot attribute — failure
+  // happens at the boundary, never as poison downstream.
+  const declared = assertDeclaration(base);
+  const server = new McpServer({ name: "winch", version: VERSION });
+  registerStdioTools({ server, store, logger, declared });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

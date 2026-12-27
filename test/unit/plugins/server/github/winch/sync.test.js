@@ -43,6 +43,64 @@ function pageFetch(handler) {
   });
 }
 
+function prLink(store, number) {
+  return store.db.prepare("SELECT epic_id, task_id FROM github_pull_requests WHERE number=?").get(number);
+}
+
+function closedPrPage() {
+  return [
+    samplePr({
+      number: 1, state: "closed", merged_at: iso(BASE + 1000), updated_at: iso(BASE + 1000),
+      body: "Merged PR prose",
+    }),
+    samplePr({
+      number: 2, state: "closed", merged_at: null, closed_at: iso(BASE + 500),
+      updated_at: iso(BASE + 500),
+      body: "Closed PR prose",
+    }),
+  ];
+}
+
+function assertFirstScan(out, store, a, b) {
+  assert.equal(out.scanned, 2);
+  assert.equal(out.upserted, 2);
+  assert.equal(out.outcomes.merged, 1);
+  assert.equal(out.outcomes.closed, 1);
+  assert.equal(out.cursorUpdatedAt, BASE + 1000);
+  assert.equal(out.lastSyncedAt, BASE);
+  assert.equal(store.task.get(a.task.id).status, "done");
+  assert.equal(store.task.get(b.task.id).status, "ready");
+  const cursor = store.db.prepare("SELECT * FROM github_sync_cursors WHERE host=? AND owner=? AND repo=?").get(HOST, "acme", "site");
+  assert.equal(cursor.cursor_updated_at, BASE + 1000);
+  assert.equal(cursor.last_synced_at, BASE);
+  assert.equal(cursor.last_error, null);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, 2);
+  const linkedA = prLink(store, 1);
+  const linkedB = prLink(store, 2);
+  assert.deepEqual(linkedA, { epic_id: a.task.epic_id, task_id: a.task.id });
+  assert.deepEqual(linkedB, { epic_id: b.task.epic_id, task_id: b.task.id });
+  return { linkedA, linkedB };
+}
+
+function assertCursorBackoff(store, cursorUpdatedAt, backoffUntil, lastError) {
+  const cursor = store.db.prepare("SELECT * FROM github_sync_cursors WHERE owner='acme'").get();
+  assert.equal(cursor.cursor_updated_at, cursorUpdatedAt);
+  assert.equal(cursor.backoff_until, backoffUntil);
+  assert.equal(cursor.last_error, lastError);
+}
+
+function resetCursor(store, cursor, synced) {
+  store.db.prepare("DELETE FROM github_sync_cursors").run();
+  seedCursor(store, { cursor, synced });
+}
+
+function assertRateLimited(result, at, cursorUpdatedAt, lastSyncedAt) {
+  assert.equal(result.skipped, "rate_limited");
+  assert.equal(result.backoffUntil, at + 5000);
+  assert.equal(result.cursorUpdatedAt, cursorUpdatedAt);
+  assert.equal(result.lastSyncedAt, lastSyncedAt);
+}
+
 function seedPrLink(store, number, { epicId = null, taskId = null } = {}) {
   store.db.prepare(`
     INSERT INTO github_pull_requests(
@@ -160,17 +218,7 @@ test("syncRepo fetches closed PRs once initially, preserves database links, appl
   const b = seedTask(store);
   seedPrLink(store, 1, { epicId: a.task.epic_id, taskId: a.task.id });
   seedPrLink(store, 2, { epicId: b.task.epic_id, taskId: b.task.id });
-  const page = [
-    samplePr({
-      number: 1, state: "closed", merged_at: iso(BASE + 1000), updated_at: iso(BASE + 1000),
-      body: "Merged PR prose",
-    }),
-    samplePr({
-      number: 2, state: "closed", merged_at: null, closed_at: iso(BASE + 500),
-      updated_at: iso(BASE + 500),
-      body: "Closed PR prose",
-    }),
-  ];
+  const page = closedPrPage();
   const fetchImpl = pageFetch(({ url, opts }) => {
     assert.match(url, /\/repos\/acme\/site\/pulls\?state=closed&sort=updated&direction=desc&per_page=100&page=1$/);
     assert.equal(opts.headers.authorization, "Bearer gho_t");
@@ -179,34 +227,16 @@ test("syncRepo fetches closed PRs once initially, preserves database links, appl
   const out = await syncRepo({
     store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => BASE,
   });
-  assert.equal(out.scanned, 2);
-  assert.equal(out.upserted, 2);
-  assert.equal(out.outcomes.merged, 1);
-  assert.equal(out.outcomes.closed, 1);
-  assert.equal(out.cursorUpdatedAt, BASE + 1000);
-  assert.equal(out.lastSyncedAt, BASE);
-  assert.equal(store.task.get(a.task.id).status, "done");
-  assert.equal(store.task.get(b.task.id).status, "ready");
-  const cursor = store.db.prepare("SELECT * FROM github_sync_cursors WHERE host=? AND owner=? AND repo=?").get(HOST, "acme", "site");
-  assert.equal(cursor.cursor_updated_at, BASE + 1000);
-  assert.equal(cursor.last_synced_at, BASE);
-  assert.equal(cursor.last_error, null);
-  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, 2);
-  const linkedA = store.db.prepare("SELECT epic_id, task_id FROM github_pull_requests WHERE number=1").get();
-  const linkedB = store.db.prepare("SELECT epic_id, task_id FROM github_pull_requests WHERE number=2").get();
-  assert.deepEqual(linkedA, { epic_id: a.task.epic_id, task_id: a.task.id });
-  assert.deepEqual(linkedB, { epic_id: b.task.epic_id, task_id: b.task.id });
+  const { linkedA, linkedB } = assertFirstScan(out, store, a, b);
 
   // A repeat scan is idempotent: no duplicate closures, state changes or lost links.
-  const again = await syncRepo({
-    store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => BASE + 100,
-  });
+  const again = await syncRepo({ store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => BASE + 100 });
   assert.equal(again.scanned, 2);
   assert.equal(again.outcomes.merged, 0);
   assert.equal(again.outcomes.closed, 0);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, 2);
-  assert.deepEqual(store.db.prepare("SELECT epic_id, task_id FROM github_pull_requests WHERE number=1").get(), linkedA);
-  assert.deepEqual(store.db.prepare("SELECT epic_id, task_id FROM github_pull_requests WHERE number=2").get(), linkedB);
+  assert.deepEqual(prLink(store, 1), linkedA);
+  assert.deepEqual(prLink(store, 2), linkedB);
 });
 
 test("syncRepo paginates over the cursor overlap and stops at older rows", async (t) => {
@@ -263,49 +293,29 @@ test("syncRepo honors WINCH_GITHUB_SYNC_MAX_PAGES and maxPages override", async 
 test("syncRepo backs off on 429/403 without advancing the cursor", async (t) => {
   const { store } = await makePluginStore(t);
   seedCursor(store, { cursor: 777, synced: 111 });
-  let responseStatus = 429;
-  let headers = { "retry-after": "5" };
-  const fetchImpl = pageFetch(() => response(responseStatus, { message: "slow down" }, headers));
+  const http = { status: 429, headers: { "retry-after": "5" } };
+  const fetchImpl = pageFetch(() => response(http.status, { message: "slow down" }, http.headers));
   const at = BASE + 10_000;
-  const limited = await syncRepo({
-    store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => at,
-  });
-  assert.equal(limited.skipped, "rate_limited");
-  assert.equal(limited.backoffUntil, at + 5000);
-  assert.equal(limited.cursorUpdatedAt, 777);
-  assert.equal(limited.lastSyncedAt, 111);
-  let cursor = store.db.prepare("SELECT * FROM github_sync_cursors WHERE owner='acme'").get();
-  assert.equal(cursor.cursor_updated_at, 777);
-  assert.equal(cursor.backoff_until, at + 5000);
-  assert.equal(cursor.last_error, "HTTP 429: slow down");
 
+  assertRateLimited(await syncRepo({ store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => at }), at, 777, 111);
+  assertCursorBackoff(store, 777, at + 5000, "HTTP 429: slow down");
   // Inside the backoff window no request is made.
-  const skipped = await syncRepo({
-    store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => at + 4000,
-  });
+  const skipped = await syncRepo({ store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => at + 4000 });
   assert.equal(skipped.skipped, "backoff");
   assert.equal(fetchImpl.calls.length, 1);
-
   // Non-rate-limit 403 still backs off but reports forbidden.
   withEnv(t, {});
-  store.db.prepare("DELETE FROM github_sync_cursors").run();
-  seedCursor(store, { cursor: 555, synced: 222 });
-  responseStatus = 403;
-  headers = {};
-  const forbidden = await syncRepo({
-    store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => at,
-  });
+  resetCursor(store, 555, 222);
+  Object.assign(http, { status: 403, headers: {} });
+  const forbidden = await syncRepo({ store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => at });
   assert.equal(forbidden.skipped, "forbidden");
   assert.equal(forbidden.backoffUntil, at + 60_000);
   assert.equal(forbidden.cursorUpdatedAt, 555);
 
   // Rate-limited 403 is classified by rate-limit headers.
-  store.db.prepare("DELETE FROM github_sync_cursors").run();
-  seedCursor(store, { cursor: 556, synced: 223 });
-  headers = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(at / 1000) + 30) };
-  const rate403 = await syncRepo({
-    store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => at,
-  });
+  resetCursor(store, 556, 223);
+  http.headers = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(at / 1000) + 30) };
+  const rate403 = await syncRepo({ store, owner: "acme", repo: "site", token: "gho_t", fetchImpl, now: () => at });
   assert.equal(rate403.skipped, "rate_limited");
   assert.equal(rate403.backoffUntil, at + 31_000);
 });

@@ -77,9 +77,8 @@ test("toolUseBody keys harness:agent:session and carries optional callRef", () =
   assert.equal(toolUseBody({ harness: "opencode", agent: null, session: "s", tool: "gh", command: "gh" }), null);
 });
 
-test("reportGhInvocation posts /tool-use fire-and-forget and skips unattributed calls", async () => {
-  const calls = [];
-  const body = reportGhInvocation({
+function ghReportInput(calls) {
+  return {
     toolName: "bash",
     args: { command: "git status && gh pr view" },
     harness: "opencode",
@@ -89,7 +88,23 @@ test("reportGhInvocation posts /tool-use fire-and-forget and skips unattributed 
     baseUrl: "http://127.0.0.1:1234",
     token: "tok",
     fetchImpl: async (url, opts) => { calls.push({ url, opts }); return { ok: true }; },
-  });
+  };
+}
+
+function skipReportInput(args) {
+  return {
+    toolName: "bash",
+    args,
+    harness: "opencode",
+    agent: null,
+    session: "ses_1",
+    fetchImpl: async () => { throw new Error("should not post"); },
+  };
+}
+
+test("reportGhInvocation posts /tool-use fire-and-forget and skips unattributed calls", async () => {
+  const calls = [];
+  const body = reportGhInvocation(ghReportInput(calls));
   assert.deepEqual(body, {
     sessionKey: "opencode:build:ses_1",
     tool: "gh",
@@ -101,15 +116,7 @@ test("reportGhInvocation posts /tool-use fire-and-forget and skips unattributed 
   assert.equal(calls[0].url, "http://127.0.0.1:1234/tool-use");
   assert.equal(calls[0].opts.headers.authorization, "Bearer tok");
 
-  const unattributed = reportGhInvocation({
-    toolName: "bash",
-    args: { command: "gh --version" },
-    harness: "opencode",
-    agent: null,
-    session: "ses_1",
-    fetchImpl: async () => { throw new Error("should not post"); },
-  });
-  assert.equal(unattributed, null);
+  assert.equal(reportGhInvocation(skipReportInput({ command: "gh --version" })), null);
 
   const benign = reportGhInvocation({
     toolName: "bash",

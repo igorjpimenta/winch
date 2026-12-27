@@ -53,9 +53,7 @@ if (scriptPath) {
     const method = String(init.method ?? "GET").toUpperCase();
     const rawBody = typeof init.body === "string" ? init.body : null;
     let parsedBody = null;
-    if (rawBody) {
-      try { parsedBody = JSON.parse(rawBody); } catch {}
-    }
+    if (rawBody) { try { parsedBody = JSON.parse(rawBody); } catch {} }
     if (logPath) {
       fs.appendFileSync(logPath, JSON.stringify({
         method,

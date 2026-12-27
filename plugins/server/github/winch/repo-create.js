@@ -18,10 +18,7 @@ function booleanArg(args, key, fallback) {
   return args[key];
 }
 
-export function validateCreateArgs(args = {}) {
-  if (!args || typeof args !== "object" || Array.isArray(args)) {
-    throw new Error("create: args must be an object");
-  }
+function validateName(args) {
   if (args.name === undefined) throw new Error("create: name is required");
   if (typeof args.name !== "string") throw new Error("create: name must be a string");
   const name = args.name.trim();
@@ -29,14 +26,23 @@ export function validateCreateArgs(args = {}) {
   if (name === "." || name === ".." || !REPO_NAME.test(name)) {
     throw new Error(`create: invalid repository name: ${name}`);
   }
+  return name;
+}
 
-  let owner = null;
-  if (args.owner !== undefined) {
-    if (typeof args.owner !== "string") throw new Error("create: owner must be a string");
-    const trimmed = args.owner.trim();
-    if (!trimmed || !OWNER.test(trimmed)) throw new Error(`create: invalid repository owner: ${args.owner}`);
-    owner = trimmed;
+function validateOwner(args) {
+  if (args.owner === undefined) return null;
+  if (typeof args.owner !== "string") throw new Error("create: owner must be a string");
+  const trimmed = args.owner.trim();
+  if (!trimmed || !OWNER.test(trimmed)) throw new Error(`create: invalid repository owner: ${args.owner}`);
+  return trimmed;
+}
+
+export function validateCreateArgs(args = {}) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    throw new Error("create: args must be an object");
   }
+  const name = validateName(args);
+  const owner = validateOwner(args);
 
   if (args.description !== undefined && typeof args.description !== "string") {
     throw new Error("create: description must be a string");
@@ -103,14 +109,28 @@ export async function createGitHubRepo({
   now = Date.now,
   version = VERSION,
 } = {}) {
-  if (!itemId) throw new Error("create requires itemId");
+  assertCreateTarget(store, itemId);
   const options = validateCreateArgs(args);
+  const { body, requestUrl } = createRequestTarget(options);
+  const { response, authState } = await requestCreatedRepo({ store, requestUrl, body, state, fetchImpl, version, refreshAuth, now });
+  const data = response.data ?? {};
+  const { owner, repo, key, repoUrl, htmlUrl, base } = createdRepoUrl(data);
+  const row = await bindCreatedRepo(store, {
+    itemId, repoUrl, base, checkout: options.checkout, env, token: authState.token,
+  });
+  return createdRepoResult({ itemId, data, options, owner, repo, key, htmlUrl, row });
+}
+
+function assertCreateTarget(store, itemId) {
+  if (!itemId) throw new Error("create requires itemId");
   const task = store.task.get(itemId);
   if (!task) throw new Error(`create: not found: ${itemId}`);
   if (store.repo.get(itemId)) {
     throw new Error(`create: ${itemId} already has a bound repository — use the existing binding`);
   }
+}
 
+function createRequestTarget(options) {
   const body = {
     name: options.name,
     private: options.isPrivate,
@@ -120,24 +140,20 @@ export async function createGitHubRepo({
   const requestUrl = options.owner
     ? `${API_BASE}/orgs/${encodeURIComponent(options.owner)}/repos`
     : `${API_BASE}/user/repos`;
+  return { body, requestUrl };
+}
 
+async function requestCreatedRepo({ store, requestUrl, body, state, fetchImpl, version, refreshAuth, now }) {
+  const postRepo = (token) => githubRequest({ method: "POST", url: requestUrl, token, body, fetchImpl, version });
+  let response = await postRepo(state.token);
   let authState = state;
-  const postRepo = () => githubRequest({
-    method: "POST",
-    url: requestUrl,
-    token: authState.token,
-    body,
-    fetchImpl,
-    version,
-  });
-  let response = await postRepo();
   if (response.status === 401 && refreshAuth) {
     const refreshed = await refreshAuth();
     if (refreshed) {
       assertUsableState(refreshed);
       if (refreshed.token !== authState.token) {
         authState = refreshed;
-        response = await postRepo();
+        response = await postRepo(authState.token);
       }
     }
   }
@@ -145,25 +161,32 @@ export async function createGitHubRepo({
   if (!response.ok) {
     throw new Error(`create: GitHub repository create failed: ${response.error ?? "request failed"}`);
   }
+  return { response, authState };
+}
 
-  const data = response.data ?? {};
+function createdRepoUrl(data) {
   const { owner, repo } = createdRepoIdentity(data);
   const key = repoKey({ owner, repo });
   const repoUrl = `https://github.com/${owner}/${repo}.git`;
   const htmlUrl = typeof data.html_url === "string" && data.html_url.startsWith("https://github.com/")
     ? data.html_url
     : `https://github.com/${owner}/${repo}`;
-  const base = createdBase(data);
+  return { owner, repo, key, repoUrl, htmlUrl, base: createdBase(data) };
+}
 
+async function bindCreatedRepo(store, { itemId, repoUrl, base, checkout, env, token }) {
   store.repo.remoteAdd({ remote: repoUrl });
   let row = store.repo.bind({ itemId, remote: repoUrl, base });
-  if (options.checkout) {
+  if (checkout) {
     row = await store.repo.checkout({
       itemId,
-      env: pushEnv(env, authState.token),
+      env: pushEnv(env, token),
     });
   }
+  return row;
+}
 
+function createdRepoResult({ itemId, data, options, owner, repo, key, htmlUrl, row }) {
   return {
     itemId,
     host: HOST,

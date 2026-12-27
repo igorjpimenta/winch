@@ -12,30 +12,35 @@ export function createRepoSettings({ db, jsonIn, defaultRepoRoot }) {
     return jsonIn(row?.config_json) ?? {};
   }
 
-  function repoRoot() {
-    const configured = config().repoRoot;
-    if (typeof configured !== "string" || configured.trim() === "") return defaultRepoRoot;
-    return path.resolve(configured);
-  }
+  return {
+    enabled, config,
+    repoRoot: () => repoRootOf({ config, defaultRepoRoot }),
+    gitDirFor: (key) => gitDirForKey({ config, defaultRepoRoot, key }),
+    validate: validateRepoConfig,
+  };
+}
 
-  function gitDirFor(key) {
-    return path.join(repoRoot(), `${repoSlug(key)}.git`);
-  }
+function repoRootOf({ config, defaultRepoRoot }) {
+  const configured = config().repoRoot;
+  if (typeof configured !== "string" || configured.trim() === "") return defaultRepoRoot;
+  return path.resolve(configured);
+}
 
-  function validate(next) {
-    if (next === null || typeof next !== "object" || Array.isArray(next)) {
-      throw new Error("repo: config must be an object");
-    }
-    for (const key of Object.keys(next)) {
-      if (key !== "repoRoot") throw new Error(`repo: unknown config key: ${key}`);
-    }
-    if (next.repoRoot !== undefined) {
-      if (typeof next.repoRoot !== "string" || next.repoRoot.trim() === "") {
-        throw new Error("repo: config.repoRoot must be a non-empty string");
-      }
-      if (!path.isAbsolute(next.repoRoot)) throw new Error(`repo: config.repoRoot must be absolute: ${next.repoRoot}`);
-    }
-  }
+function gitDirForKey({ config, defaultRepoRoot, key }) {
+  return path.join(repoRootOf({ config, defaultRepoRoot }), `${repoSlug(key)}.git`);
+}
 
-  return { enabled, config, repoRoot, gitDirFor, validate };
+function validateRepoConfig(next) {
+  if (next === null || typeof next !== "object" || Array.isArray(next)) {
+    throw new Error("repo: config must be an object");
+  }
+  for (const key of Object.keys(next)) {
+    if (key !== "repoRoot") throw new Error(`repo: unknown config key: ${key}`);
+  }
+  if (next.repoRoot !== undefined) {
+    if (typeof next.repoRoot !== "string" || next.repoRoot.trim() === "") {
+      throw new Error("repo: config.repoRoot must be a non-empty string");
+    }
+    if (!path.isAbsolute(next.repoRoot)) throw new Error(`repo: config.repoRoot must be absolute: ${next.repoRoot}`);
+  }
 }

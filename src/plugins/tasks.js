@@ -25,13 +25,19 @@ export function startServerTasks({ plan, store, logger }) {
       if (stopped) return;
       stopped = true;
       controller.abort();
-      for (const handle of handles.reverse()) {
-        try {
-          if (handle && typeof handle.stop === "function") await handle.stop();
-        } catch (err) {
-          logger?.warn?.(`winch: plugin server task stop failed: ${err?.message ?? err}`);
-        }
-      }
+      await stopHandles(handles, logger);
     },
   };
+}
+
+// Stopping is best-effort per handle: one task's broken stop must not keep
+// the others (or the store close) from proceeding.
+async function stopHandles(handles, logger) {
+  for (const handle of handles.reverse()) {
+    try {
+      if (handle && typeof handle.stop === "function") await handle.stop();
+    } catch (err) {
+      logger?.warn?.(`winch: plugin server task stop failed: ${err?.message ?? err}`);
+    }
+  }
 }

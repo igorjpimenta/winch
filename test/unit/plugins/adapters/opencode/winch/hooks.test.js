@@ -108,14 +108,76 @@ test("tool.execute.before falls back to WINCH_AGENT when the session has no lear
   assert.equal(output.args.winch_session, "ses_1");
 });
 
-test("tool.execute.before reports gh shell invocations without mutating args", async (t) => {
-  setEnv(t, {
-    WINCH_AGENT: undefined,
-    WINCH_DISPATCH_URL: "http://127.0.0.1:9999",
-    WINCH_DISPATCH_TOKEN: "tok",
-  });
+function dispatchedHooks(t, vars) {
+  setEnv(t, vars);
   const calls = captureFetch(t);
   const hooks = createWinchHooks({ harness: "opencode" });
+  return { calls, hooks };
+}
+
+function assistantInfo(overrides = {}) {
+  return {
+    id: "msg_1",
+    role: "assistant",
+    finish: "stop",
+    sessionID: "ses_1",
+    agent: "build",
+    providerID: "anthropic",
+    modelID: "claude-sonnet-4-6",
+    cost: 0.25,
+    tokens: { input: 10, output: 4, cache: { read: 2, write: 0 } },
+    ...overrides,
+  };
+}
+
+function messageUpdated(hooks, info) {
+  return hooks.event({ event: { type: "message.updated", properties: { info } } });
+}
+
+function assertUsagePosted(calls) {
+  assert.equal(calls[0].url, "http://127.0.0.1:9999/usage");
+  assert.equal(calls[0].opts.headers.authorization, "Bearer tok");
+  assert.deepEqual(JSON.parse(calls[0].opts.body), {
+    sessionKey: "opencode:build:ses_1",
+    turnRef: "msg_1",
+    usage: { model: "anthropic/claude-sonnet-4-6", tokensIn: 10, tokensOut: 4, cacheRead: 2, costUsd: 0.25 },
+  });
+}
+
+async function acceptWakeThenFinal(hooks) {
+  await hooks["tool.execute.before"](
+    { tool: "winch__backlog_accept_wake", sessionID: "ses_p" },
+    { args: { admissionId: "ADM-1", attemptNo: 1 } },
+  );
+  await hooks.event({
+    event: {
+      type: "message.updated",
+      properties: {
+        info: { id: "msg_p", role: "assistant", finish: "stop", sessionID: "ses_p", agent: "planner", cost: 1, tokens: { input: 1 } },
+      },
+    },
+  });
+  await tick();
+}
+
+async function wakeThenUsagelessFinal(hooks) {
+  await hooks["tool.execute.before"](
+    { tool: "winch__backlog_get", sessionID: "ses_q" },
+    { args: { storyId: "STORY-1" } },
+  );
+  await hooks.event({
+    event: {
+      type: "message.updated",
+      properties: {
+        info: { id: "msg_q", role: "assistant", finish: "stop", sessionID: "ses_q", agent: "build", tokens: {} },
+      },
+    },
+  });
+  await tick();
+}
+
+test("tool.execute.before reports gh shell invocations without mutating args", async (t) => {
+  const { calls, hooks } = dispatchedHooks(t, { WINCH_AGENT: undefined, WINCH_DISPATCH_URL: "http://127.0.0.1:9999", WINCH_DISPATCH_TOKEN: "tok" });
   await hooks["chat.message"]({ sessionID: "ses_gh", agent: "build" });
   const output = { args: { command: "git status && gh pr view 42" } };
   await hooks["tool.execute.before"](
@@ -143,26 +205,10 @@ test("tool.execute.before reports gh shell invocations without mutating args", a
 });
 
 test("message.updated reports usage once for engaged final assistant messages", async (t) => {
-  setEnv(t, {
-    WINCH_AGENT: undefined,
-    WINCH_DISPATCH_URL: "http://127.0.0.1:9999",
-    WINCH_DISPATCH_TOKEN: "tok",
-  });
-  const calls = captureFetch(t);
-  const hooks = createWinchHooks({ harness: "opencode" });
-  const info = {
-    id: "msg_1",
-    role: "assistant",
-    finish: "stop",
-    sessionID: "ses_1",
-    agent: "build",
-    providerID: "anthropic",
-    modelID: "claude-sonnet-4-6",
-    cost: 0.25,
-    tokens: { input: 10, output: 4, cache: { read: 2, write: 0 } },
-  };
+  const { calls, hooks } = dispatchedHooks(t, { WINCH_AGENT: undefined, WINCH_DISPATCH_URL: "http://127.0.0.1:9999", WINCH_DISPATCH_TOKEN: "tok" });
+  const info = assistantInfo();
 
-  await hooks.event({ event: { type: "message.updated", properties: { info } } });
+  await messageUpdated(hooks, info);
   await tick();
   assert.equal(calls.length, 0, "an unengaged session reports nothing");
 
@@ -171,65 +217,27 @@ test("message.updated reports usage once for engaged final assistant messages", 
     { args: { taskId: "TASK-1" } },
   );
 
-  await hooks.event({ event: { type: "message.updated", properties: { info: { ...info, id: "msg_0", finish: null } } } });
+  await messageUpdated(hooks, { ...info, id: "msg_0", finish: null });
   await hooks.event({ event: { type: "session.updated", properties: { info } } });
   await hooks.event();
   await hooks.event({ event: { type: "message.updated", properties: {} } });
   await tick();
   assert.equal(calls.length, 0, "incomplete or unrelated events do not report");
 
-  await hooks.event({ event: { type: "message.updated", properties: { info } } });
-  await hooks.event({ event: { type: "message.updated", properties: { info } } });
+  await messageUpdated(hooks, info);
+  await messageUpdated(hooks, info);
   await tick();
   assert.equal(calls.length, 1, "one report per message id");
-  assert.equal(calls[0].url, "http://127.0.0.1:9999/usage");
-  assert.equal(calls[0].opts.headers.authorization, "Bearer tok");
-  assert.deepEqual(JSON.parse(calls[0].opts.body), {
-    sessionKey: "opencode:build:ses_1",
-    turnRef: "msg_1",
-    usage: {
-      model: "anthropic/claude-sonnet-4-6",
-      tokensIn: 10,
-      tokensOut: 4,
-      cacheRead: 2,
-      costUsd: 0.25,
-    },
-  });
+  assertUsagePosted(calls);
 });
 
 test("accept_wake alone does not arm reporting and usage-less messages do not post", async (t) => {
-  setEnv(t, { WINCH_AGENT: undefined, WINCH_DISPATCH_URL: "http://127.0.0.1:9999" });
-  const calls = captureFetch(t);
-  const hooks = createWinchHooks({ harness: "opencode" });
+  const { calls, hooks } = dispatchedHooks(t, { WINCH_AGENT: undefined, WINCH_DISPATCH_URL: "http://127.0.0.1:9999" });
 
-  await hooks["tool.execute.before"](
-    { tool: "winch__backlog_accept_wake", sessionID: "ses_p" },
-    { args: { admissionId: "ADM-1", attemptNo: 1 } },
-  );
-  await hooks.event({
-    event: {
-      type: "message.updated",
-      properties: {
-        info: { id: "msg_p", role: "assistant", finish: "stop", sessionID: "ses_p", agent: "planner", cost: 1, tokens: { input: 1 } },
-      },
-    },
-  });
-  await tick();
+  await acceptWakeThenFinal(hooks);
   assert.equal(calls.length, 0, "accept_wake carries no item id");
 
-  await hooks["tool.execute.before"](
-    { tool: "winch__backlog_get", sessionID: "ses_q" },
-    { args: { storyId: "STORY-1" } },
-  );
-  await hooks.event({
-    event: {
-      type: "message.updated",
-      properties: {
-        info: { id: "msg_q", role: "assistant", finish: "stop", sessionID: "ses_q", agent: "build", tokens: {} },
-      },
-    },
-  });
-  await tick();
+  await wakeThenUsagelessFinal(hooks);
   assert.equal(calls.length, 0, "a final message without numbers has nothing to report");
 });
 

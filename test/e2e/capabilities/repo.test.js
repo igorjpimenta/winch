@@ -143,6 +143,13 @@ function closing(store, itemId) {
   return cleanupClosedLayers(store);
 }
 
+function commitUnpushedWork(tree) {
+  writeFileSync(path.join(tree, "unpushed.txt"), "work\n");
+  git(["add", "."], { cwd: tree });
+  git(["commit", "-qm", "unpushed"], { cwd: tree });
+  return git(["-C", tree, "rev-parse", "HEAD"]);
+}
+
 test("bind writes no clone and checkout lands a worktree on the task's own branch", (t) => {
   const { dbPath, task } = setup(t);
   const origin = seedOrigin(t);
@@ -465,10 +472,7 @@ test("a path remote whose source learned an origin is adopted without moving the
   const first = ok(dbPath, ["capability", "repo", "checkout", "--item", task.id]);
   assert.equal(first.failed, 0);
   const tree = first.results[0].path;
-  writeFileSync(path.join(tree, "unpushed.txt"), "work\n");
-  git(["add", "."], { cwd: tree });
-  git(["commit", "-qm", "unpushed"], { cwd: tree });
-  const head = git(["-C", tree, "rev-parse", "HEAD"]);
+  const head = commitUnpushedWork(tree);
 
   git(["-C", source.work, "remote", "add", "origin", origin.bare]);
   const [listed] = ok(dbPath, ["capability", "repo", "remote", "list"]);

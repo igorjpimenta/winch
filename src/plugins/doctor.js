@@ -56,39 +56,28 @@ function readManifestForDoctor({ home, manifestPath, fsImpl }) {
   }
 }
 
-function checkPluginEntry(entry, { coreVersion, fsImpl }) {
-  const check = {
-    kind: "plugin",
-    spec: entry.spec,
-    packageDir: entry.packageDir,
-    absolute: entry.absolute,
-    declaredVersion: entry.pin,
-    installedVersion: null,
-    exportedVersion: null,
-    coreDependencyVersion: null,
-    entryFile: null,
-    status: "ok",
-    ok: true,
-    error: null,
+function entryCheckSkeleton(entry) {
+  return {
+    kind: "plugin", spec: entry.spec, packageDir: entry.packageDir, absolute: entry.absolute,
+    declaredVersion: entry.pin, installedVersion: null, exportedVersion: null,
+    coreDependencyVersion: null, entryFile: null, status: "ok", ok: true, error: null,
   };
-  const meta = readPackageMetadata(entry.packageDir, { fsImpl });
+}
+
+function packageMetaFailure(entry, meta) {
   if (!meta.exists || meta.error === "missing" || meta.error === "missing package.json") {
-    check.ok = false;
-    check.status = entry.absolute ? "manual-path" : "missing";
-    check.error = meta.error === "missing legacy" ? meta.error : `package not installed at ${entry.packageDir}`;
-    return check;
+    return {
+      status: entry.absolute ? "manual-path" : "missing",
+      error: meta.error === "missing legacy" ? meta.error : `package not installed at ${entry.packageDir}`,
+    };
   }
   if (meta.error) {
-    check.ok = false;
-    check.status = entry.absolute ? "manual-path" : "invalid-package";
-    check.error = meta.error;
-    return check;
+    return { status: entry.absolute ? "manual-path" : "invalid-package", error: meta.error };
   }
-  const { pkg, entryFile } = meta;
-  check.installedVersion = pkg.version;
-  check.coreDependencyVersion = coreDependencyVersion(pkg);
-  check.entryFile = entryFile;
+  return null;
+}
 
+function versionFailure({ entry, pkg, check, coreVersion, fsImpl }) {
   let failure = null;
   if (!entry.absolute && pkg.name !== entry.spec) {
     failure = { status: "invalid-package", error: `package.json name ${JSON.stringify(pkg.name)} does not match ${entry.spec}` };
@@ -102,16 +91,20 @@ function checkPluginEntry(entry, { coreVersion, fsImpl }) {
     };
   }
   if (!failure) {
-    if (!fsImpl.existsSync(entryFile)) {
-      failure = { status: "invalid-package", error: `entry point ${entryFile} does not exist` };
+    if (!fsImpl.existsSync(check.entryFile)) {
+      failure = { status: "invalid-package", error: `entry point ${check.entryFile} does not exist` };
     } else {
-      const exported = staticExportedVersion(entryFile, { fsImpl });
+      const exported = staticExportedVersion(check.entryFile, { fsImpl });
       check.exportedVersion = exported;
       if (exported !== null && exported !== entry.pin) {
         failure = { status: "version-mismatch", error: `exported version ${exported} != declared pin ${entry.pin}` };
       }
     }
   }
+  return failure;
+}
+
+function finalizePluginCheck({ entry, check, failure }) {
   if (entry.absolute) {
     check.status = "manual-path";
     check.ok = !failure;
@@ -126,9 +119,53 @@ function checkPluginEntry(entry, { coreVersion, fsImpl }) {
   return check;
 }
 
+function checkPluginEntry(entry, { coreVersion, fsImpl }) {
+  const check = entryCheckSkeleton(entry);
+  const meta = readPackageMetadata(entry.packageDir, { fsImpl });
+  const metaFailure = packageMetaFailure(entry, meta);
+  if (metaFailure) {
+    check.ok = false;
+    check.status = metaFailure.status;
+    check.error = metaFailure.error;
+    return check;
+  }
+  const { pkg, entryFile } = meta;
+  check.installedVersion = pkg.version;
+  check.coreDependencyVersion = coreDependencyVersion(pkg);
+  check.entryFile = entryFile;
+  const failure = versionFailure({ entry, pkg, check, coreVersion, fsImpl });
+  return finalizePluginCheck({ entry, check, failure });
+}
+
+async function diagnosePlugin(exported, { env, dbPath }) {
+  try {
+    return { info: await exported.diagnose({ env, dbPath }) };
+  } catch (err) {
+    return { error: String(err?.message ?? err) };
+  }
+}
+
+function credentialFailure(entry, exported, error) {
+  return {
+    kind: "credential", spec: entry.spec,
+    plugin: typeof exported.name === "string" ? exported.name : null,
+    status: "diagnose-failed", ok: false, disabled: null,
+    reason: "diagnose_failed", error,
+  };
+}
+// Credential state is a diagnostic, not a repair gate: report disabled
+// reasons without failing doctor or --fix, which only repairs versions.
+function credentialStatus(entry, exported, info, disabled) {
+  return {
+    kind: "credential", spec: entry.spec,
+    plugin: typeof exported.name === "string" ? exported.name : null,
+    status: disabled ? "disabled" : "ok", ok: true, disabled,
+    reason: disabled ? String(info.reason ?? "disabled") : null,
+    connected: info.connected === true,
+  };
+}
 async function credentialCheck(entry, check, { env, dbPath }) {
-  if (!check.ok) return null;
-  if (!check.entryFile) return null;
+  if (!check.ok || !check.entryFile) return null;
   let mod;
   try {
     mod = await import(pathToFileURL(check.entryFile).href);
@@ -140,35 +177,11 @@ async function credentialCheck(entry, check, { env, dbPath }) {
   }
   const exported = mod.default !== undefined ? mod.default : mod;
   if (!exported || typeof exported.diagnose !== "function") return null;
-  let info;
-  try {
-    info = await exported.diagnose({ env, dbPath });
-  } catch (err) {
-    return {
-      kind: "credential",
-      spec: entry.spec,
-      plugin: typeof exported.name === "string" ? exported.name : null,
-      status: "diagnose-failed",
-      ok: false,
-      disabled: null,
-      reason: "diagnose_failed",
-      error: String(err?.message ?? err),
-    };
-  }
+  const { info, error } = await diagnosePlugin(exported, { env, dbPath });
+  if (error) return credentialFailure(entry, exported, error);
   if (!info || typeof info !== "object") return null;
   const disabled = info.disabled === true;
-  // Credential state is a diagnostic, not a repair gate: report disabled
-  // reasons without failing doctor or --fix, which only repairs versions.
-  return {
-    kind: "credential",
-    spec: entry.spec,
-    plugin: typeof exported.name === "string" ? exported.name : null,
-    status: disabled ? "disabled" : "ok",
-    ok: true,
-    disabled,
-    reason: disabled ? String(info.reason ?? "disabled") : null,
-    connected: info.connected === true,
-  };
+  return credentialStatus(entry, exported, info, disabled);
 }
 
 async function collectChecks({ home, manifestPath, coreVersion, env, dbPath, fsImpl }) {
@@ -205,8 +218,57 @@ export async function runDoctor({
   let fixed = [];
   let unresolved = [];
   if (fix) {
-    const installErrors = new Map();
-    const attempted = new Set();
+    ({ state, fixed, unresolved } = await fixImpl.applyPluginFix({
+      home, manifestPath, coreVersion, env, dbPath, fsImpl, execFileImpl, timeoutMs, state, initialPluginChecks,
+    }));
+  }
+  const ok = state.checks.every((c) => c.ok);
+  const result = { coreVersion, ok, checks: state.checks };
+  if (fix) {
+    result.fixed = fixed;
+    result.unresolved = unresolved;
+  }
+  return result;
+}
+
+function npmInstallArgs(home, entry) {
+  const prefix = path.join(home, ".winch");
+  return [
+    "install", "--prefix", prefix, "--no-save", "--package-lock=false",
+    "--ignore-scripts", "--no-audit", "--no-fund", `${entry.spec}@${entry.pin}`,
+  ];
+}
+
+function markInstallErrors(state, installErrors) {
+  for (const check of state.checks) {
+    if (check.kind === "plugin" && installErrors.has(check.spec)) {
+      check.installError = installErrors.get(check.spec);
+      check.ok = false;
+    }
+  }
+}
+
+// Recompute fixed from each attempted entry's final plugin state.
+function recomputeFixed(attempted, initialPluginChecks, state) {
+  const fixed = [];
+  for (const spec of attempted) {
+    const before = initialPluginChecks.get(spec);
+    const after = state.checks.find((c) => c.kind === "plugin" && c.spec === spec);
+    if (!before?.ok && after?.ok) fixed.push(spec);
+  }
+  return fixed;
+}
+function tagUnresolvedInstallErrors(state, installErrors) {
+  for (const check of state.checks) {
+    if (!check.ok && check.kind === "plugin" && installErrors.has(check.spec)) {
+      check.installError = installErrors.get(check.spec);
+    }
+  }
+}
+
+const fixImpl = {
+  async applyPluginFix({ home, manifestPath, coreVersion, env, dbPath, fsImpl, execFileImpl, timeoutMs, state, initialPluginChecks }) {
+    const installErrors = new Map(), attempted = new Set();
     if (state.manifest.check.ok) {
       const eligible = state.checks
         .filter((c) => c.kind === "plugin" && !c.absolute && (c.status === "missing" || c.status === "version-mismatch"))
@@ -215,17 +277,7 @@ export async function runDoctor({
       for (const entry of eligible) {
         if (attempted.has(entry.spec)) continue;
         attempted.add(entry.spec);
-        const prefix = path.join(home, ".winch");
-        const args = [
-          "install",
-          "--prefix", prefix,
-          "--no-save",
-          "--package-lock=false",
-          "--ignore-scripts",
-          "--no-audit",
-          "--no-fund",
-          `${entry.spec}@${entry.pin}`,
-        ];
+        const args = npmInstallArgs(home, entry);
         try {
           await execFileImpl("npm", args, {
             timeout: timeoutMs,
@@ -237,32 +289,12 @@ export async function runDoctor({
           installErrors.set(entry.spec, redactError(detail, { ...process.env, ...env }));
         }
         state = await collectChecks({ home, manifestPath, coreVersion, env, dbPath, fsImpl });
-        for (const check of state.checks) {
-          if (check.kind === "plugin" && installErrors.has(check.spec)) {
-            check.installError = installErrors.get(check.spec);
-            check.ok = false;
-          }
-        }
-      }
-      // Recompute fixed from each attempted entry's final plugin state.
-      for (const spec of attempted) {
-        const before = initialPluginChecks.get(spec);
-        const after = state.checks.find((c) => c.kind === "plugin" && c.spec === spec);
-        if (!before?.ok && after?.ok) fixed.push(spec);
+        markInstallErrors(state, installErrors);
       }
     }
-    for (const check of state.checks) {
-      if (!check.ok && check.kind === "plugin" && installErrors.has(check.spec)) {
-        check.installError = installErrors.get(check.spec);
-      }
-    }
-    unresolved = state.checks.filter((c) => !c.ok);
-  }
-  const ok = state.checks.every((c) => c.ok);
-  const result = { coreVersion, ok, checks: state.checks };
-  if (fix) {
-    result.fixed = fixed;
-    result.unresolved = unresolved;
-  }
-  return result;
-}
+    const fixed = recomputeFixed(attempted, initialPluginChecks, state);
+    tagUnresolvedInstallErrors(state, installErrors);
+    const unresolved = state.checks.filter((c) => !c.ok);
+    return { state, fixed, unresolved };
+  },
+};

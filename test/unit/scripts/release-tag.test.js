@@ -41,46 +41,17 @@ test("plugin tags strip their release prefix and reject another line's tag", () 
   assert.match(wrong.error, /not release pattern winch-github-<semver>/);
 });
 
+function assertRejects(result, pattern) {
+  assert.equal(result.ok, false);
+  assert.match(result.error, pattern);
+}
+
 test("tag admission rejects malformed, mismatched, zero-padded and stale-date tags", () => {
-  const malformed = validateReleaseTag({
-    refName: "v2026.12.21",
-    packageVersion: "v2026.12.21",
-    today: "2026-12-21",
-  });
-  assert.equal(malformed.ok, false);
-  assert.match(malformed.error, /not release pattern/);
-
-  const mismatched = validateReleaseTag({
-    refName: "2026.12.21-beta.1",
-    packageVersion: "2026.12.21-beta.2",
-    today: "2026-12-21",
-  });
-  assert.equal(mismatched.ok, false);
-  assert.match(mismatched.error, /!= package\.json/);
-
-  const padded = validateReleaseTag({
-    refName: "2026.12.03",
-    packageVersion: "2026.12.03",
-    today: "2026-12-03",
-  });
-  assert.equal(padded.ok, false);
-  assert.match(padded.error, /zero-padded/);
-
-  const stale = validateReleaseTag({
-    refName: "2026.12.20-beta.1",
-    packageVersion: "2026.12.20-beta.1",
-    today: "2026-12-21",
-  });
-  assert.equal(stale.ok, false);
-  assert.match(stale.error, /tag date 2026-12-20 != UTC date 2026-12-21/);
-
-  const betaZero = validateReleaseTag({
-    refName: "2026.12.21-beta.0",
-    packageVersion: "2026.12.21-beta.0",
-    today: "2026-12-21",
-  });
-  assert.equal(betaZero.ok, false);
-  assert.match(betaZero.error, /beta\.0 — same-day rebuilds start at beta\.1/);
+  assertRejects(validateReleaseTag({ refName: "v2026.12.21", packageVersion: "v2026.12.21", today: "2026-12-21" }), /not release pattern/);
+  assertRejects(validateReleaseTag({ refName: "2026.12.21-beta.1", packageVersion: "2026.12.21-beta.2", today: "2026-12-21" }), /!= package\.json/);
+  assertRejects(validateReleaseTag({ refName: "2026.12.03", packageVersion: "2026.12.03", today: "2026-12-03" }), /zero-padded/);
+  assertRejects(validateReleaseTag({ refName: "2026.12.20-beta.1", packageVersion: "2026.12.20-beta.1", today: "2026-12-21" }), /tag date 2026-12-20 != UTC date 2026-12-21/);
+  assertRejects(validateReleaseTag({ refName: "2026.12.21-beta.0", packageVersion: "2026.12.21-beta.0", today: "2026-12-21" }), /beta\.0 — same-day rebuilds start at beta\.1/);
 });
 
 test("registry gate publishes an unseen version", () => {

@@ -7,6 +7,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os, { hostname } from "node:os";
 import path from "node:path";
+import { childResult, settleIn, wakeIn, writeWakeRecord } from "./wake-child.js";
 
 // A wake child is orphaned only when the process that spawned it is gone. A
 // child whose owner is still running is doing real work, so it must not be
@@ -45,10 +46,22 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
     try { process.kill(-pid, "SIGKILL"); }
     catch { try { process.kill(pid, "SIGKILL"); } catch {} }
   };
-
   const recordPath = (ownerPid, childPid) => path.join(stateDir, `wake-${ownerPid}-${childPid}.json`);
+  const spawnWake = spawnWakeIn({ stateDir, logger, recordPath });
+  // Core owns the wake window: it counts delivered-but-unsettled children and
+  // refuses to exceed WINCH_DISPATCH_WAKE_MAX. This map is the fail-safe for
+  // the pump/recover race — one live child per key, never a queue.
+  const inflight = new Set();
+  const settle = settleIn({ dispatchUrl, bearer, consumerId, logger });
+  const wake = wakeIn({ spawnWake, inflight, settle });
+  const reapOrphans = makeReapOrphans({ stateDir, logger, reap });
+  return { wake, reapOrphans };
+}
 
-  const spawnWake = ({ agent, message, cwd = null }) =>
+// Detached spawn of a wake child. Curried so the spawn body keeps the exact
+// nesting (and env lines) it had inside createWakeRunner.
+const spawnWakeIn = ({ stateDir, logger, recordPath }) =>
+  ({ agent, message, cwd = null }) =>
     new Promise((resolve, reject) => {
       const bin = process.env.OPENCODE_BIN || "opencode";
       // CreateProcess rejects shebang scripts; node strips them, so the
@@ -69,61 +82,18 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
         env: { ...process.env, WINCH_DISPATCH_ENABLED: "0" },
       });
       const file = child.pid ? recordPath(process.pid, child.pid) : null;
-      if (file) {
-        try {
-          mkdirSync(stateDir, { recursive: true });
-          writeFileSync(file, JSON.stringify({ pid: child.pid, ownerPid: process.pid, agent, message }));
-        } catch (err) {
-          logger?.warn?.(`winch: wake record not written: ${err?.message ?? err}`);
-        }
-      }
+      writeWakeRecord({ file, stateDir, child, agent, message, logger });
       const forget = () => { try { if (file) unlinkSync(file); } catch {} };
-      let stderr = "";
-      child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
-      child.on("error", (err) => { forget(); reject(err); });
-      child.on("exit", (code) => {
-        forget();
-        code === 0 ? resolve() : reject(new Error(`exit ${code}${stderr ? `: ${stderr.trim().split("\n").slice(-2).join(" | ")}` : ""}`));
-      });
+      childResult(child, file, forget, resolve, reject);
       // Unref: an agent run must not hold its caller's event loop open, or a
-      // daemon could not shut down while a wake is in flight. A caller that
-      // awaits wake() must therefore keep its own handle alive — the exit
-      // event will not dispatch on an otherwise empty loop.
+      // daemon could not shut down while a wake is in flight.
       child.unref();
     });
 
-  // Core owns the wake window: it counts delivered-but-unsettled children and
-  // refuses to exceed WINCH_DISPATCH_WAKE_MAX. This map is the fail-safe for
-  // the pump/recover race — one live child per key, never a queue.
-  const inflight = new Set();
-
-  const settleUrl = dispatchUrl ? `${String(dispatchUrl).replace(/\/+$/, "")}/dispatch/notify` : null;
-
-  // The window frees only when the child reports its exit.
-  const settle = ({ admissionId = null, itemId = null, attemptId = null } = {}) => {
-    if (!settleUrl || (!admissionId && !itemId)) return;
-    const headers = { "content-type": "application/json" };
-    if (bearer) headers.authorization = `Bearer ${bearer}`;
-    void fetch(settleUrl, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ type: "settle", admissionId, itemId, attemptId, consumerId }),
-      signal: AbortSignal.timeout(3000),
-    }).catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
-  };
-
-  const wake = ({ agent, message, key = null, admissionId = null, itemId = null, attemptId = null, cwd = null }) => {
-    if (key && inflight.has(key)) return Promise.resolve({ deduped: true });
-    if (key) inflight.add(key);
-    return spawnWake({ agent, message, cwd }).finally(() => {
-      if (key) inflight.delete(key);
-      settle({ admissionId, itemId, attemptId });
-    });
-  };
-
-  // Kill wake children whose spawning owner is no longer alive. Called at
-  // dispatch startup and on a sweep timer; never on close, because a child
-  // still owned by a live instance is not an orphan.
+// Kill wake children whose spawning owner is no longer alive. Called at
+// dispatch startup and on a sweep timer; never on close, because a child
+// still owned by a live instance is not an orphan.
+const makeReapOrphans = ({ stateDir, logger, reap }) =>
   function reapOrphans() {
     let names = [];
     try { names = readdirSync(stateDir); } catch { return 0; }
@@ -149,10 +119,8 @@ export function createWakeRunner({ logger = console, stateDir = wakeStateDir(), 
     }
     if (killed) logger?.warn?.(`winch: reaped ${killed} orphaned wake(s)`);
     return killed;
-  }
+  };
 
-  return { wake, reapOrphans };
-}
 
 function consumerIdFor(harness, cfg = {}) {
   return cfg.winchConsumerId ?? process.env.WINCH_CONSUMER_ID ?? `${harness}:${hostname()}`;
@@ -171,12 +139,7 @@ function start({ cfg = {}, harness, logger }) {
     return null;
   }
   const dispatch = startDispatch({
-    baseUrl: dispatchUrl,
-    harness,
-    consumerId,
-    executorId,
-    bearer,
-    wake: runner.wake,
+    baseUrl: dispatchUrl, harness, consumerId, executorId, bearer, wake: runner.wake,
     port: Number(cfg.dispatchPort ?? process.env.WINCH_DISPATCH_PORT ?? 0),
     reconcileMs: Number(cfg.dispatchReconcileMs ?? process.env.WINCH_DISPATCH_RECONCILE_MS ?? 30000),
     logger,
@@ -191,69 +154,82 @@ function start({ cfg = {}, harness, logger }) {
   return dispatch;
 }
 
+// Unconditional: unknown agent blanks the slot, the server refuses
+// rather than trusting whatever the model wrote there.
+function stampToolCall(event, agent, { cfg, harness, executorId, engaged }) {
+  const consumerId = consumerIdFor(harness, cfg);
+  if (stampWinchEvent(event, agent, consumerId, executorId) && carriesItemId(event.input)) remember(engaged, event.sessionID);
+  reportGhInvocation({
+    toolName: event.tool,
+    args: event.input,
+    harness,
+    agent,
+    session: event.sessionID ?? null,
+    callRef: event.callID ?? event.callId ?? null,
+    logger: console,
+  });
+}
+
+// The step carries no provider/model fields; resolve the model once per
+// session from the session itself.
+async function sessionModel(ctx, sessionID) {
+  try {
+    const session = await ctx.session.get({ sessionID });
+    return session?.model ?? null;
+  } catch { return null; }
+}
+
+// SessionContext (the "context" hook event) carries both sessionID and
+// the session's agent; session.get() returns a projection without the
+// agent, so the request hook is the reliable source.
+function rememberContext(event, { agents, ensureDispatch }) {
+  if (event?.sessionID && event.agent) agents.set(event.sessionID, event.agent);
+  ensureDispatch();
+}
+
+// The current host has no message.* events: it validates subscription types and
+// silently ignores unknown ones. session.step.ended is the per-step finish
+// frame and carries the same tokens/cost snapshot the legacy message.info did,
+// minus the model ref — fetched once per session from the session itself.
+// Returns { data, info }, with a null info when the step must not be reported.
+async function stepUsageInfo(ctx, event, { engaged, reported, models }) {
+  if (event?.type !== "session.step.ended") return { info: null };
+  const data = event.data ?? {};
+  if (!data.sessionID || !engaged.has(data.sessionID)) return { info: null };
+  let model = models.get(data.sessionID);
+  if (model === undefined) {
+    model = await sessionModel(ctx, data.sessionID);
+    models.set(data.sessionID, model);
+  }
+  return { data, info: infoFromStepEnded(data, model) };
+}
+
 // One package, two hosts: legacy calls server() and gets the object hooks;
 // the current host reads id/setup() and gets the domain hooks. Both stamp the
 // same identity pair.
 export default {
   id: "winch-opencode",
   async setup(ctx) {
-    // SessionContext (the "context" hook event) carries both sessionID and
-    // the session's agent; session.get() returns a projection without the
-    // agent, so the request hook is the reliable source.
     const cfg = ctx.options ?? {};
     const harness = cfg.winchHarness ?? process.env.WINCH_HARNESS ?? "opencode";
-    const consumerId = consumerIdFor(harness, cfg);
     const executorId = cfg.winchExecutorId ?? process.env.WINCH_EXECUTOR_ID ?? null;
-    const agents = new Map();
-    const reported = new Set();
-    const engaged = new Set();
-    let dispatch = null;
+    let dispatch = null; const agents = new Map(), engaged = new Set();
     const ensureDispatch = () => {
       if (dispatch) return;
       if (cfg.dispatchEnabled === false || process.env.WINCH_DISPATCH_ENABLED === "0") return;
       dispatch = start({ cfg, harness, logger: console });
     };
-    await ctx.session.hook("context", (event) => {
-      if (event?.sessionID && event.agent) agents.set(event.sessionID, event.agent);
-      ensureDispatch();
-    });
+    await ctx.session.hook("context", (event) => rememberContext(event, { agents, ensureDispatch }));
     await ctx.tool.hook("execute.before", (event) => {
       const agent = agents.get(event.sessionID) ?? process.env.WINCH_AGENT ?? null;
-      // Unconditional: unknown agent blanks the slot, the server refuses
-      // rather than trusting whatever the model wrote there.
-      if (stampWinchEvent(event, agent, consumerId, executorId) && carriesItemId(event.input)) remember(engaged, event.sessionID);
-      reportGhInvocation({
-        toolName: event.tool,
-        args: event.input,
-        harness,
-        agent,
-        session: event.sessionID ?? null,
-        callRef: event.callID ?? event.callId ?? null,
-        logger: console,
-      });
+      stampToolCall(event, agent, { cfg, harness, executorId, engaged });
     });
     if (typeof ctx.event?.subscribe === "function") {
-      const controller = new AbortController();
-      // The current host has no message.* events: it validates subscription types and
-      // silently ignores unknown ones. session.step.ended is the per-step
-      // finish frame and carries the same tokens/cost snapshot the legacy
-      // message.info did, minus the model ref — fetched once per session.
-      const models = new Map();
+      const controller = new AbortController(), models = new Map(), reported = new Set();
       void (async () => {
         try {
           for await (const event of ctx.event.subscribe({ types: ["session.step.ended"], signal: controller.signal })) {
-            if (event?.type !== "session.step.ended") continue;
-            const data = event.data ?? {};
-            if (!data.sessionID || !engaged.has(data.sessionID)) continue;
-            let model = models.get(data.sessionID);
-            if (model === undefined) {
-              try {
-                const session = await ctx.session.get({ sessionID: data.sessionID });
-                model = session?.model ?? null;
-              } catch { model = null; }
-              models.set(data.sessionID, model);
-            }
-            const info = infoFromStepEnded(data, model);
+            const { data, info } = await stepUsageInfo(ctx, event, { engaged, reported, models });
             if (!isFinalAssistant(info) || !remember(reported, info.id)) continue;
             const agent = agents.get(data.sessionID) ?? process.env.WINCH_AGENT ?? null;
             reportAssistantUsage({ info, harness, agent, logger: console });

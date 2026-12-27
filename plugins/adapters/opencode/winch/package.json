@@ -20,7 +20,9 @@
     "index.js",
     "hooks.js",
     "identity.js",
+    "wake-child.js",
     "dispatch.js",
+    "recover.js",
     "usage.js",
     "tool-use.js",
     "README.md"

@@ -1,14 +1,11 @@
 import { rmSync } from "node:fs";
 import { gitEnv, removeWorktree, unpushedBranches } from "./git.js";
 
-export function createRepoMaintenance({ db, now, appendEvent, get }) {
-  // A row's state is the checkout, not the toggle: switching the capability off
-  // stops new binds, keeps announcing the rows it has, and never deletes a tree
-  // a session is using — so a toggle has nothing to move.
-  function drain() { return 0; }
-  function promote() { return 0; }
+const impl = {
+  drain() { return 0; },
+  promote() { return 0; },
 
-  function drop(itemId, { at = now(), actor = "system" } = {}) {
+  drop({ db, now, appendEvent, get, itemId, at = now(), actor = "system" }) {
     const row = get(itemId);
     if (!row) return null;
     // Unregister before deleting: a worktree removed by `rm` leaves an entry
@@ -28,9 +25,9 @@ export function createRepoMaintenance({ db, now, appendEvent, get }) {
       });
     }
     return row;
-  }
+  },
 
-  function closedActive(limit = 50) {
+  closedActive({ db, now, limit = 50 }) {
     return db.prepare(`
       SELECT w.item_id AS id, c.path
         FROM repo_checkouts c
@@ -42,12 +39,12 @@ export function createRepoMaintenance({ db, now, appendEvent, get }) {
        ORDER BY s.closed_at ASC
        LIMIT ?
     `).all(now(), limit);
-  }
+  },
 
   // The shared clone outlives its tasks by design; only an explicit prune
   // removes it, and only when no checkout still points at it — and only when
   // it holds no branch the network has never seen.
-  function prune({ olderThanMs = 0, dryRun = false, force = false, at = now() } = {}) {
+  prune({ db, now, olderThanMs = 0, dryRun = false, force = false, at = now() }) {
     const idle = db.prepare(`
       SELECT r.id, r.git_dir, r.updated_at
         FROM repos r
@@ -69,7 +66,15 @@ export function createRepoMaintenance({ db, now, appendEvent, get }) {
       pruned.push({ id: row.id, branches, git_dir: row.git_dir });
     }
     return { pruned, kept, dryRun };
-  }
+  },
+};
 
-  return { drain, promote, drop, closedActive, prune };
+export function createRepoMaintenance({ db, now, appendEvent, get }) {
+  return {
+    drain: impl.drain,
+    promote: impl.promote,
+    drop: (itemId, opts = {}) => impl.drop({ db, now, appendEvent, get, itemId, ...opts }),
+    closedActive: (limit = 50) => impl.closedActive({ db, now, limit }),
+    prune: (opts = {}) => impl.prune({ db, now, ...opts }),
+  };
 }

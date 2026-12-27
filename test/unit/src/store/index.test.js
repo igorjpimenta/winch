@@ -6,8 +6,8 @@ import { kindForEvent } from "../../../../src/dispatch/envelope.js";
 import Database from "better-sqlite3";
 import { tempDb } from "./_helpers.js";
 
-test("legacy data is copied into the recursive tree without losing ids or event order", (t) => {
-  const { dir, dbPath } = tempDb("winch-migration-");
+function seedLegacyDb(prefix) {
+  const { dir, dbPath } = tempDb(prefix);
   {
     const db = new Database(dbPath);
     // Replay the migrations before 0006, then seed one row at each level:
@@ -34,15 +34,10 @@ test("legacy data is copied into the recursive tree without losing ids or event 
       INSERT INTO __drizzle_migrations(hash, created_at) VALUES ('0005-ledger', 1793063101061);`);
     db.close();
   }
-  const store = createStore({ dbPath });
-  // Close before removing: Windows refuses to unlink an open file (EBUSY),
-  // and after() hooks run in registration order — the rm hook registered
-  // at the top would otherwise fire first.
-  t.after(() => {
-    try { store.close(); } catch {}
-    rmSync(dir, { recursive: true, force: true });
-  });
+  return { dir, dbPath };
+}
 
+function assertLegacyMapping(store) {
   const epic = store.item.get("EPIC-1", { includeDeleted: true });
   const story = store.item.get("STORY-1", { includeDeleted: true });
   const task = store.item.get("TASK-1", { includeDeleted: true });
@@ -60,6 +55,20 @@ test("legacy data is copied into the recursive tree without losing ids or event 
   assert.deepEqual(story.tags, ["verify"]);
   assert.deepEqual(task.tags, ["build"]);
   assert.equal(store.dep.listOutgoing("TASK-1")[0].to_id, "EPIC-1");
+}
+
+test("legacy data is copied into the recursive tree without losing ids or event order", (t) => {
+  const { dir, dbPath } = seedLegacyDb("winch-migration-");
+  const store = createStore({ dbPath });
+  // Close before removing: Windows refuses to unlink an open file (EBUSY),
+  // and after() hooks run in registration order — the rm hook registered
+  // at the top would otherwise fire first.
+  t.after(() => {
+    try { store.close(); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  assertLegacyMapping(store);
 
   const attempts = store.attempt.list({ itemId: "TASK-1" });
   assert.equal(attempts.length, 1);

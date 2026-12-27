@@ -54,6 +54,21 @@ function commitIn(work, file, content, message) {
   return git(["-C", work, "rev-parse", "HEAD"]);
 }
 
+function bindOrigin(t, store, task) {
+  const origin = makeOrigin(t);
+  const bound = store.repo.bind({ itemId: task.id, remote: origin.bare, at: 1000 });
+  return { origin, bound };
+}
+
+function commitLocalAndPushUpstream(row, origin) {
+  writeFileSync(path.join(row.path, "local.txt"), "work\n");
+  git(["-C", row.path, "add", "."]);
+  git(["-C", row.path, "commit", "-qm", "local work"]);
+  const updatedHead = commitIn(origin.work, "upstream.txt", "new\n", "upstream");
+  git(["-C", origin.work, "push", "-q", origin.bare, "main"]);
+  return updatedHead;
+}
+
 test("checkout refuses unbound items and the capability when off", async (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
@@ -68,8 +83,7 @@ test("checkout refuses unbound items and the capability when off", async (t) => 
 test("checkout clones, fetches later updates and leaves a clean tree alone", async (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
-  const origin = makeOrigin(t);
-  const bound = store.repo.bind({ itemId: task.id, remote: origin.bare, at: 1000 });
+  const { origin, bound } = bindOrigin(t, store, task);
 
   const row = await store.repo.checkout({ itemId: task.id, at: 2000 });
   assert.equal(row.state, "ready");
@@ -86,12 +100,7 @@ test("checkout clones, fetches later updates and leaves a clean tree alone", asy
   assert.equal(repo.updated_at, 2000);
   assert.equal(existsSync(path.join(repo.git_dir, "HEAD")), true);
 
-  writeFileSync(path.join(row.path, "local.txt"), "work\n");
-  git(["-C", row.path, "add", "."]);
-  git(["-C", row.path, "commit", "-qm", "local work"]);
-  const updatedHead = commitIn(origin.work, "upstream.txt", "new\n", "upstream");
-  git(["-C", origin.work, "push", "-q", origin.bare, "main"]);
-
+  const updatedHead = commitLocalAndPushUpstream(row, origin);
   const again = await store.repo.checkout({ itemId: task.id, at: 3000 });
   assert.equal(again.state, "ready");
   assert.equal(again.updated_at, 3000);

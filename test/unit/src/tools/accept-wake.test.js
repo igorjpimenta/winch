@@ -146,7 +146,7 @@ test("a thrown store error is logged and returned as an error result", async () 
   assert.deepEqual(logs, ["backlog_accept_wake failed: database is locked"]);
 });
 
-test("accepts a live planner wake against the store and fences the lease epoch", async (t) => {
+function setupAcceptWake(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "winch-accept-wake-"));
   const store = createStore({
     dbPath: path.join(dir, "store.sqlite"),
@@ -156,27 +156,15 @@ test("accepts a live planner wake against the store and fences the lease epoch",
     store.close();
     rmSync(dir, { recursive: true, force: true });
   });
-
   const epic = store.epic.create({ title: "E", status: "in_progress" });
   const row = store.admission.enqueue({ kind: "story", itemId: epic.id, harness: "test", agentId: "planner" });
   const offered = store.admission.markOffered(row.id, Date.now());
   const { backlog_accept_wake } = createAcceptWakeTools({ store, logger: null });
   const identity = { harness: "test", agent: "planner", session: "s", consumer: "cons_1" };
+  return { store, offered, backlog_accept_wake, identity };
+}
 
-  const first = await backlog_accept_wake(
-    { admissionId: offered.id, attemptNo: offered.attempt_no, leaseEpoch: 0 },
-    identity,
-    store.config,
-  );
-  assert.equal(first.details.status, "ok");
-  const body = JSON.parse(first.content[0].text);
-  assert.equal(body.admissionId, offered.id);
-  assert.equal(body.attemptNo, offered.attempt_no);
-  assert.equal(body.consumerId, "cons_1");
-  assert.equal(body.leaseEpoch, 1);
-  assert.equal(first.details.leaseEpoch, 1);
-  assert.equal(body.leaseUntil - body.acceptedAt, 9000);
-
+async function assertStaleRejections(store, offered, identity, backlog_accept_wake) {
   const staleEpoch = await backlog_accept_wake(
     { admissionId: offered.id, attemptNo: offered.attempt_no, leaseEpoch: 0 },
     identity,
@@ -198,4 +186,24 @@ test("accepts a live planner wake against the store and fences the lease epoch",
   );
   assert.equal(wrongAttempt.details.reason, "stale_lease");
   assert.match(wrongAttempt.content[0].text, /is not live; re-read recover\./);
+}
+
+test("accepts a live planner wake against the store and fences the lease epoch", async (t) => {
+  const { store, offered, backlog_accept_wake, identity } = setupAcceptWake(t);
+
+  const first = await backlog_accept_wake(
+    { admissionId: offered.id, attemptNo: offered.attempt_no, leaseEpoch: 0 },
+    identity,
+    store.config,
+  );
+  assert.equal(first.details.status, "ok");
+  const body = JSON.parse(first.content[0].text);
+  assert.equal(body.admissionId, offered.id);
+  assert.equal(body.attemptNo, offered.attempt_no);
+  assert.equal(body.consumerId, "cons_1");
+  assert.equal(body.leaseEpoch, 1);
+  assert.equal(first.details.leaseEpoch, 1);
+  assert.equal(body.leaseUntil - body.acceptedAt, 9000);
+
+  await assertStaleRejections(store, offered, identity, backlog_accept_wake);
 });

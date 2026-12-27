@@ -32,6 +32,17 @@ function makeOrigin(t, branch = "main") {
   return bare;
 }
 
+function bindAndCheckoutOrigin(t, store, task) {
+  const source = makeOrigin(t);
+  const target = makeOrigin(t);
+  store.repo.bind({ itemId: task.id, remote: source });
+  return store.repo.checkout({ itemId: task.id }).then((before) => {
+    const clone = store.repo.getRepo(source).git_dir;
+    const head = git(["--git-dir", clone, "rev-parse", `refs/heads/winch/${task.id}`]).trim();
+    return { source, target, before, clone, head };
+  });
+}
+
 test("a remote is identified by host and path, not by transport", () => {
   assert.equal(canonicalRemote("https://github.com/Acme/Site.git"), "github.com/Acme/Site");
   assert.equal(canonicalRemote("git@github.com:Acme/Site.git"), "github.com/Acme/Site");
@@ -426,15 +437,8 @@ test("prune keeps a clone whose branches the network has never seen", async (t) 
 test("a path remote adopts the origin its source learned, in place", async (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
-  const source = makeOrigin(t);
-  const target = makeOrigin(t);
-
-  store.repo.bind({ itemId: task.id, remote: source });
-  const before = await store.repo.checkout({ itemId: task.id });
+  const { source, target, before, clone, head } = await bindAndCheckoutOrigin(t, store, task);
   assert.equal(before.state, "ready");
-  const clone = store.repo.getRepo(source).git_dir;
-  const head = git(["--git-dir", clone, "rev-parse", `refs/heads/winch/${task.id}`]).trim();
-
   // The local repository gets a remote after the task is already checked out.
   git(["-C", source, "remote", "add", "origin", target]);
   assert.deepEqual(store.repo.adoptable(source), { adoptable: true, from: source, to: target, url: target });

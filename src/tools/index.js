@@ -21,6 +21,23 @@ import { createReportTools } from "./report.js";
 export { TOOL_DEFS } from "./definitions.js";
 export { collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
 
+// Implicit session bind: an item-touching call binds the session to that
+// item, so a later POST /usage attributes to the last-touched item.
+function bindImplicitSession(store, logger, args, identity) {
+  try {
+    const fromArgs = (typeof args?.taskId === "string" || typeof args?.id === "string" ||
+      typeof args?.epicId === "string" || typeof args?.storyId === "string");
+    const itemId = fromArgs
+      ? (args?.taskId ?? args?.id ?? args?.epicId ?? args?.storyId)
+      : null;
+    if (fromArgs && itemId) {
+      store.session.ensure({ harness: identity.harness, agentId: identity.agent, externalSessionId: identity.session, itemId, kind: "claim" });
+    }
+  } catch (e) {
+    logger?.warn?.(`winch: session bind failed: ${e?.message}`);
+  }
+}
+
 export function createToolHandlers(store, logger) {
   const baseConfig = store.config;
   const handlers = {
@@ -37,20 +54,7 @@ export function createToolHandlers(store, logger) {
   async function handle(name, args, identity, meta = null) {
     assertCleanTriple(identity, `caller identity for ${name}`);
     const cfg = resolveRequestConfig(baseConfig, meta);
-    // Implicit session bind: an item-touching call binds the session to that
-    // item, so a later POST /usage attributes to the last-touched item.
-    try {
-      const fromArgs = (typeof args?.taskId === "string" || typeof args?.id === "string" ||
-        typeof args?.epicId === "string" || typeof args?.storyId === "string");
-      const itemId = fromArgs
-        ? (args?.taskId ?? args?.id ?? args?.epicId ?? args?.storyId)
-        : null;
-      if (fromArgs && itemId) {
-        store.session.ensure({ harness: identity.harness, agentId: identity.agent, externalSessionId: identity.session, itemId, kind: "claim" });
-      }
-    } catch (e) {
-      logger?.warn?.(`winch: session bind failed: ${e?.message}`);
-    }
+    bindImplicitSession(store, logger, args, identity);
     const fn = handlers[name];
     if (!fn) return err(`unknown tool: ${name}`, "unknown_tool");
     return fn(args, identity, cfg);

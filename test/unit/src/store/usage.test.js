@@ -18,10 +18,7 @@ test("usage.record returns null without usage or item id and writes nothing", (t
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM usage_events").get().n, 0);
 });
 
-test("usage.record persists identity, metrics, source default, and mapped list fields", (t) => {
-  const store = makeStore(t);
-  const { epic, story } = hierarchy(store);
-
+function seedRichAndMinimal(store, epic, story) {
   const id = store.usage.record({
     harness: "claude",
     agent: "atlas",
@@ -31,9 +28,6 @@ test("usage.record persists identity, metrics, source default, and mapped list f
     turnRef: "turn-1",
     at: 1234,
   });
-  assert.equal(typeof id, "number");
-  assert.ok(id > 0);
-
   const minimal = store.usage.record({
     harness: "h2",
     agent: "a2",
@@ -41,10 +35,10 @@ test("usage.record persists identity, metrics, source default, and mapped list f
     itemId: story.id,
     usage: {},
   });
-  assert.equal(typeof minimal, "number");
+  return { id, minimal };
+}
 
-  const rows = store.usage.list();
-  assert.equal(rows.length, 2);
+function assertRichRow(rows, id, epic) {
   const rich = rows.find((r) => r.id === id);
   assert.deepEqual(rich, {
     id,
@@ -65,6 +59,9 @@ test("usage.record persists identity, metrics, source default, and mapped list f
     turnRef: "turn-1",
     at: 1234,
   });
+}
+
+function assertBareRow(rows, minimal) {
   const bare = rows.find((r) => r.id === minimal);
   assert.equal(bare.itemKind, "story");
   assert.equal(bare.model, null);
@@ -78,6 +75,20 @@ test("usage.record persists identity, metrics, source default, and mapped list f
   assert.equal(bare.sessionId, null);
   assert.equal(bare.attemptId, null);
   assert.ok(bare.at > 0);
+}
+
+test("usage.record persists identity, metrics, source default, and mapped list fields", (t) => {
+  const store = makeStore(t);
+  const { epic, story } = hierarchy(store);
+  const { id, minimal } = seedRichAndMinimal(store, epic, story);
+  assert.equal(typeof id, "number");
+  assert.ok(id > 0);
+  assert.equal(typeof minimal, "number");
+
+  const rows = store.usage.list();
+  assert.equal(rows.length, 2);
+  assertRichRow(rows, id, epic);
+  assertBareRow(rows, minimal);
 });
 
 test("usage.record ignores duplicate turn references per identity triple", (t) => {
@@ -143,15 +154,7 @@ test("usage.list filters by item, harness, agent, session, and model", (t) => {
   assert.deepEqual(store.usage.list({ itemId: epic.id, harness: "h1", agent: "a2" }).map((r) => r.id), [r3]);
 });
 
-test("usage.summary aggregates filtered metrics and zeroes empty sums", (t) => {
-  const store = makeStore(t);
-  const { epic, story } = hierarchy(store);
-
-  const empty = store.usage.summary();
-  assert.deepEqual(empty, {
-    calls: 0, tokens_in: 0, tokens_out: 0, cache_read: 0, cost_usd: 0, tool_calls: 0,
-  });
-
+function seedSummaryRows(store, epic, story) {
   store.usage.record({
     harness: "h1", agent: "a1", session: "s1", itemId: epic.id,
     usage: { tokensIn: 10, tokensOut: 5, cacheRead: 2, costUsd: 0.25, toolCalls: 1 }, at: 100,
@@ -164,15 +167,9 @@ test("usage.summary aggregates filtered metrics and zeroes empty sums", (t) => {
     harness: "h2", agent: "a2", session: "s2", itemId: story.id,
     usage: { tokensIn: 5 }, at: 300,
   });
+}
 
-  const all = store.usage.summary();
-  assert.equal(all.calls, 3);
-  assert.equal(all.tokens_in, 35);
-  assert.equal(all.tokens_out, 12);
-  assert.equal(all.cache_read, 5);
-  assert.equal(all.cost_usd, 0.75);
-  assert.equal(all.tool_calls, 3);
-
+function assertScopedSummaries(store, epic, story) {
   const epicOnly = store.usage.summary({ itemId: epic.id });
   assert.equal(epicOnly.calls, 2);
   assert.equal(epicOnly.tokens_in, 30);
@@ -192,4 +189,26 @@ test("usage.summary aggregates filtered metrics and zeroes empty sums", (t) => {
   assert.equal(storyOnly.cache_read, 0);
   assert.equal(storyOnly.cost_usd, 0);
   assert.equal(storyOnly.tool_calls, 0);
+}
+
+test("usage.summary aggregates filtered metrics and zeroes empty sums", (t) => {
+  const store = makeStore(t);
+  const { epic, story } = hierarchy(store);
+
+  const empty = store.usage.summary();
+  assert.deepEqual(empty, {
+    calls: 0, tokens_in: 0, tokens_out: 0, cache_read: 0, cost_usd: 0, tool_calls: 0,
+  });
+
+  seedSummaryRows(store, epic, story);
+
+  const all = store.usage.summary();
+  assert.equal(all.calls, 3);
+  assert.equal(all.tokens_in, 35);
+  assert.equal(all.tokens_out, 12);
+  assert.equal(all.cache_read, 5);
+  assert.equal(all.cost_usd, 0.75);
+  assert.equal(all.tool_calls, 3);
+
+  assertScopedSummaries(store, epic, story);
 });

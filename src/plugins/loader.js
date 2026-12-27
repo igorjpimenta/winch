@@ -71,74 +71,108 @@ function makeRegistrationApi({
       pluginMigrations.push(...list.map((m) => ({ id: m.id, sql: m.sql })));
     },
     extendCapability(target, extension) {
-      if (typeof target !== "string" || !CAPABILITIES[target]) {
-        throw new Error(`${pluginName}: extendCapability targets unknown capability ${JSON.stringify(target)}`);
-      }
-      if (!isPlainObject(extension)) {
-        throw new Error(`${pluginName}: extendCapability(${target}) expects an object`);
-      }
-      for (const key of Object.keys(extension)) {
-        if (!["verbs", "actions", "read"].includes(key)) {
-          throw new Error(`${pluginName}: extendCapability(${target}) unknown key ${JSON.stringify(key)}`);
-        }
-      }
-      const targetState = extensions.get(target) ?? { verbs: {}, actions: {}, reads: [] };
-      const coreVerbs = CAPABILITIES[target].meta?.verbs ?? {};
-      const verbs = extension.verbs ?? {};
-      const actions = extension.actions ?? {};
-      if (!isPlainObject(verbs)) throw new Error(`${pluginName}: extendCapability(${target}).verbs must be an object`);
-      if (!isPlainObject(actions)) throw new Error(`${pluginName}: extendCapability(${target}).actions must be an object`);
-      const pendingVerbs = {};
-      for (const [verb, meta] of Object.entries(verbs)) {
-        if (!verb || verb.trim() === "") throw new Error(`${pluginName}: ${target} verb name must be non-empty`);
-        if (Object.prototype.hasOwnProperty.call(coreVerbs, verb) || Object.prototype.hasOwnProperty.call(targetState.verbs, verb)) {
-          throw new Error(`${pluginName}: duplicate verb ${target}.${verb}`);
-        }
-        validateVerbMeta(pluginName, target, verb, meta);
-        if (typeof actions[verb] !== "function") {
-          throw new Error(`${pluginName}: ${target}.${verb} has no action handler`);
-        }
-        pendingVerbs[verb] = meta;
-      }
-      for (const [verb, handler] of Object.entries(actions)) {
-        if (!Object.prototype.hasOwnProperty.call(verbs, verb)) {
-          throw new Error(`${pluginName}: ${target}.${verb} action has no declared verb`);
-        }
-        if (typeof handler !== "function") throw new Error(`${pluginName}: ${target}.${verb} action must be a function`);
-      }
-      for (const verb of Object.keys(pendingVerbs)) {
-        targetState.verbs[verb] = pendingVerbs[verb];
-        targetState.actions[verb] = actions[verb];
-      }
-      if (extension.read !== undefined) {
-        if (typeof extension.read !== "function") {
-          throw new Error(`${pluginName}: extendCapability(${target}).read must be a function`);
-        }
-        targetState.reads.push(extension.read);
-      }
-      extensions.set(target, targetState);
+      return extendCapabilityFor({ pluginName, extensions, target, extension });
     },
     registerCommands(namespace, handler) {
-      if (typeof namespace !== "string" || !COMMAND_NAMESPACE_RE.test(namespace)) {
-        throw new Error(`${pluginName}: command namespace must match ${COMMAND_NAMESPACE_RE}`);
-      }
-      if (typeof handler !== "function") throw new Error(`${pluginName}: command ${namespace} handler must be a function`);
-      if (allCommands.has(namespace)) {
-        throw new Error(`${pluginName}: duplicate plugin command namespace ${JSON.stringify(namespace)}`);
-      }
-      allCommands.set(namespace, { pluginName, handler });
-      pluginCommands.set(namespace, handler);
+      return registerPluginCommands({ pluginName, allCommands, pluginCommands, namespace, handler });
     },
     registerServerTask(name, start) {
-      if (typeof name !== "string" || name.trim() === "") {
-        throw new Error(`${pluginName}: server task name must be non-empty`);
-      }
-      if (typeof start !== "function") throw new Error(`${pluginName}: server task ${name} start must be a function`);
-      if (allTasks.has(name)) throw new Error(`${pluginName}: duplicate server task ${JSON.stringify(name)}`);
-      allTasks.set(name, { pluginName, start });
-      pluginTasks.set(name, start);
+      return registerServerTaskEntry({ pluginName, allTasks, pluginTasks, name, start });
     },
   };
+}
+
+// extendCapability validates a plugin's verb/action/read additions against
+// the core capability's own verbs, then stages them for the registry to
+// apply; nothing reaches the frozen declaration.
+function extendCapabilityFor({ pluginName, extensions, target, extension }) {
+  if (typeof target !== "string" || !CAPABILITIES[target]) {
+    throw new Error(`${pluginName}: extendCapability targets unknown capability ${JSON.stringify(target)}`);
+  }
+  if (!isPlainObject(extension)) {
+    throw new Error(`${pluginName}: extendCapability(${target}) expects an object`);
+  }
+  for (const key of Object.keys(extension)) {
+    if (!["verbs", "actions", "read"].includes(key)) {
+      throw new Error(`${pluginName}: extendCapability(${target}) unknown key ${JSON.stringify(key)}`);
+    }
+  }
+  const targetState = extensions.get(target) ?? { verbs: {}, actions: {}, reads: [] };
+  const coreVerbs = CAPABILITIES[target].meta?.verbs ?? {};
+  const verbs = extension.verbs ?? {};
+  const actions = extension.actions ?? {};
+  if (!isPlainObject(verbs)) throw new Error(`${pluginName}: extendCapability(${target}).verbs must be an object`);
+  if (!isPlainObject(actions)) throw new Error(`${pluginName}: extendCapability(${target}).actions must be an object`);
+  const pendingVerbs = collectPendingVerbs({ pluginName, target, verbs, actions, coreVerbs, targetState });
+  assertActionHandlers({ pluginName, target, verbs, actions });
+  applyPendingVerbs({ targetState, pendingVerbs, actions });
+  appendCapabilityRead({ pluginName, target, extension, targetState });
+  extensions.set(target, targetState);
+}
+
+// Every declared verb must be new (core or earlier extension), carry valid
+// metadata, and have its action handler declared in the same call.
+function collectPendingVerbs({ pluginName, target, verbs, actions, coreVerbs, targetState }) {
+  const pendingVerbs = {};
+  for (const [verb, meta] of Object.entries(verbs)) {
+    if (!verb || verb.trim() === "") throw new Error(`${pluginName}: ${target} verb name must be non-empty`);
+    if (Object.prototype.hasOwnProperty.call(coreVerbs, verb) || Object.prototype.hasOwnProperty.call(targetState.verbs, verb)) {
+      throw new Error(`${pluginName}: duplicate verb ${target}.${verb}`);
+    }
+    validateVerbMeta(pluginName, target, verb, meta);
+    if (typeof actions[verb] !== "function") {
+      throw new Error(`${pluginName}: ${target}.${verb} has no action handler`);
+    }
+    pendingVerbs[verb] = meta;
+  }
+  return pendingVerbs;
+}
+
+function assertActionHandlers({ pluginName, target, verbs, actions }) {
+  for (const [verb, handler] of Object.entries(actions)) {
+    if (!Object.prototype.hasOwnProperty.call(verbs, verb)) {
+      throw new Error(`${pluginName}: ${target}.${verb} action has no declared verb`);
+    }
+    if (typeof handler !== "function") throw new Error(`${pluginName}: ${target}.${verb} action must be a function`);
+  }
+}
+
+function applyPendingVerbs({ targetState, pendingVerbs, actions }) {
+  for (const verb of Object.keys(pendingVerbs)) {
+    targetState.verbs[verb] = pendingVerbs[verb];
+    targetState.actions[verb] = actions[verb];
+  }
+}
+
+function appendCapabilityRead({ pluginName, target, extension, targetState }) {
+  if (extension.read !== undefined) {
+    if (typeof extension.read !== "function") {
+      throw new Error(`${pluginName}: extendCapability(${target}).read must be a function`);
+    }
+    targetState.reads.push(extension.read);
+  }
+}
+
+function registerPluginCommands({ pluginName, allCommands, pluginCommands, namespace, handler }) {
+  if (typeof namespace !== "string" || !COMMAND_NAMESPACE_RE.test(namespace)) {
+    throw new Error(`${pluginName}: command namespace must match ${COMMAND_NAMESPACE_RE}`);
+  }
+  if (typeof handler !== "function") throw new Error(`${pluginName}: command ${namespace} handler must be a function`);
+  if (allCommands.has(namespace)) {
+    throw new Error(`${pluginName}: duplicate plugin command namespace ${JSON.stringify(namespace)}`);
+  }
+  allCommands.set(namespace, { pluginName, handler });
+  pluginCommands.set(namespace, handler);
+}
+
+function registerServerTaskEntry({ pluginName, allTasks, pluginTasks, name, start }) {
+  if (typeof name !== "string" || name.trim() === "") {
+    throw new Error(`${pluginName}: server task name must be non-empty`);
+  }
+  if (typeof start !== "function") throw new Error(`${pluginName}: server task ${name} start must be a function`);
+  if (allTasks.has(name)) throw new Error(`${pluginName}: duplicate server task ${JSON.stringify(name)}`);
+  allTasks.set(name, { pluginName, start });
+  pluginTasks.set(name, start);
 }
 
 function initialPlan({ manifest, coreVersion }) {

@@ -5,11 +5,14 @@
 // work guard, so duplicate delivery is harmless.
 
 import { hostname } from "node:os";
+import { reconcile } from "./recover.js";
+
+export { recoverOnce } from "./recover.js";
 
 export const ROUTE_PATH = "/api/winch/dispatch";
 export const DEFAULT_DISPATCH_URL = "http://127.0.0.1:38293";
 const MAX_BODY_BYTES = 1024 * 1024;
-const INFLIGHT_TTL_MS = 35 * 60 * 1000;
+export const INFLIGHT_TTL_MS = 35 * 60 * 1000;
 
 function readJson(req, res) {
   return (async () => {
@@ -45,79 +48,68 @@ function routeUrl(baseUrl) {
   return `${String(baseUrl).replace(/\/+$/, "")}${ROUTE_PATH}`;
 }
 
+// Expired inflight keys are dropped so a retry after the TTL can start again.
+function pruneInflight(started, now) {
+  for (const [k, at] of started ?? []) if (now - at > INFLIGHT_TTL_MS) started.delete(k);
+}
+
+// Fire-and-forget wake for an accepted delivery; a failed wake releases its
+// key so a later delivery (or recover) can retry.
+function launchWake({ body, key, baseUrl, wake, started, logger }) {
+  Promise.resolve()
+    .then(async () => {
+      const { cwd, note } = await sessionContext({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
+      const prompt = wakeMessage(body);
+      return wake({
+        agent: body.agent,
+        message: note ? `${prompt}\n\n${note}` : prompt,
+        sessionKey: body.itemId,
+        kind: body.kind,
+        admissionId: body.admissionId,
+        attemptNo: body.attemptNo,
+        leaseEpoch: body.leaseEpoch ?? 0,
+        itemId: body.itemId,
+        cwd,
+      });
+    })
+    .catch((err) => {
+      started?.delete(key);
+      logger?.warn?.(`winch: wake ${body.itemId} failed: ${err?.message ?? err}`);
+    });
+}
+
 export function registerReceiver({ api, bearer, wake, started, baseUrl = process.env.WINCH_DISPATCH_URL ?? DEFAULT_DISPATCH_URL, logger = console }) {
   api.registerHttpRoute({
     path: ROUTE_PATH,
     auth: "plugin",
     match: "exact",
     handler: async (req, res) => {
-      if (req.method !== "POST") {
-        res.statusCode = 405;
-        res.setHeader("allow", "POST");
-        res.end(JSON.stringify({ error: "method not allowed" }));
-        return;
-      }
+      if (req.method !== "POST") { res.statusCode = 405; res.setHeader("allow", "POST"); res.end(JSON.stringify({ error: "method not allowed" })); return; }
       const auth = req.headers?.authorization ?? "";
-      if (!auth.startsWith("Bearer ") || auth.slice(7) !== bearer) {
-        json(res, 401, { error: "unauthorized" });
-        return;
-      }
+      if (!auth.startsWith("Bearer ") || auth.slice(7) !== bearer) { json(res, 401, { error: "unauthorized" }); return; }
       const body = await readJson(req, res);
       if (body === undefined) return;
-      if (body?.type === "ping") {
-        json(res, 200, { ok: true, test: true });
-        return;
-      }
-      if (body?.type !== "wake" || !body.admissionId || !body.itemId || !body.agent) {
-        json(res, 400, { error: "wake payload requires admissionId, itemId, agent" });
-        return;
-      }
-      if (body.execution === "standby") {
-        json(res, 202, { ok: true, admissionId: body.admissionId, standby: true });
-        return;
-      }
+      if (body?.type === "ping") { json(res, 200, { ok: true, test: true }); return; }
+      if (body?.type !== "wake" || !body.admissionId || !body.itemId || !body.agent) { json(res, 400, { error: "wake payload requires admissionId, itemId, agent" }); return; }
+      if (body.execution === "standby") { json(res, 202, { ok: true, admissionId: body.admissionId, standby: true }); return; }
       const key = `start:${body.admissionId}:${body.attemptNo ?? "none"}`;
       const now = Date.now();
-      for (const [k, at] of started ?? []) if (now - at > INFLIGHT_TTL_MS) started.delete(k);
-      if (started?.has(key)) {
-        json(res, 202, { ok: true, admissionId: body.admissionId, duplicate: true });
-        return;
-      }
+      pruneInflight(started, now);
+      if (started?.has(key)) { json(res, 202, { ok: true, admissionId: body.admissionId, duplicate: true }); return; }
       started?.set(key, now);
-      Promise.resolve()
-        .then(async () => {
-          const { cwd, note } = await sessionContext({ baseUrl, itemId: body.itemId, capabilities: body.capabilities, logger });
-          const prompt = wakeMessage(body);
-          return wake({
-            agent: body.agent,
-            message: note ? `${prompt}\n\n${note}` : prompt,
-            sessionKey: body.itemId,
-            kind: body.kind,
-            admissionId: body.admissionId,
-            attemptNo: body.attemptNo,
-            leaseEpoch: body.leaseEpoch ?? 0,
-            itemId: body.itemId,
-            cwd,
-          });
-        })
-        .catch((err) => {
-          started?.delete(key);
-          logger?.warn?.(`winch: wake ${body.itemId} failed: ${err?.message ?? err}`);
-        });
+      launchWake({ body, key, baseUrl, wake, started, logger });
       json(res, 202, { ok: true, admissionId: body.admissionId });
     },
   });
 }
 
-function dispatchAuthHeaders() {
+export function dispatchAuthHeaders() {
   const headers = { "content-type": "application/json" };
   const token = String(process.env.WINCH_DISPATCH_TOKEN ?? "").trim();
   if (token) headers.authorization = `Bearer ${token}`;
   return headers;
 }
 
-// Best-effort by design: any failure returns null and the session starts
-// without a workspace, because a missed read must not lose the wake.
 export async function workspaceCwd({ baseUrl, itemId, capabilities, logger = console, timeoutMs = 3000 }) {
   if (!itemId || !Array.isArray(capabilities) || !capabilities.includes("workspace")) return null;
   try {
@@ -188,7 +180,7 @@ export async function sessionCwd(opts) {
   return (await sessionContext(opts)).cwd;
 }
 
-function wakeMessage({ itemId, kind, admissionId, attemptNo, leaseEpoch }) {
+export function wakeMessage({ itemId, kind, admissionId, attemptNo, leaseEpoch }) {
   if (kind === "story" || kind === "append" || kind === "review") {
     return `Call backlog_accept_wake with admissionId "${admissionId}", attemptNo ${attemptNo}, and leaseEpoch ${leaseEpoch ?? 0} before working on ${itemId}.`;
   }
@@ -206,72 +198,6 @@ export async function registerExecutor({ baseUrl, harness, consumerId, executorI
   });
   if (!res.ok) throw new Error(`dispatch register ${res.status}`);
   return res.json();
-}
-
-export async function recoverOnce({ baseUrl, harness, consumerId, executorId, wake, started, logger = console, timeoutMs = 5000 }) {
-  const res = await fetch(`${String(baseUrl).replace(/\/+$/, "")}/dispatch/recover`, {
-    method: "POST",
-    headers: dispatchAuthHeaders(),
-    body: JSON.stringify({ harness, consumerId, executorId }),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) throw new Error(`dispatch recover ${res.status}`);
-  const body = await res.json();
-  const now = Date.now();
-  for (const [key, at] of started) if (now - at > INFLIGHT_TTL_MS) started.delete(key);
-
-  for (const row of body?.resume ?? []) {
-    if (!row?.task?.id) continue;
-    const key = `resume:${row.task.id}:${row.attemptId ?? "none"}`;
-    if (started.has(key)) continue;
-    started.set(key, now);
-    Promise.resolve()
-      .then(async () => {
-        const { cwd, note } = await sessionContext({ baseUrl, itemId: row.task.id, capabilities: row.capabilities, logger });
-        const prompt = resumePrompt(row);
-        return wake({
-          agent: row.task.assignee_agent,
-          message: note ? `${prompt}\n\n${note}` : prompt,
-          sessionKey: row.task.id,
-          kind: "resume",
-          itemId: row.task.id,
-          attemptId: row.attemptId,
-          cwd,
-        });
-      })
-      .catch((err) => {
-        started.delete(key);
-        logger?.warn?.(`winch: resume ${row.task.id} failed: ${err?.message ?? err}`);
-      });
-  }
-
-  for (const row of body?.start ?? []) {
-    if (!row?.admissionId || !row?.itemId) continue;
-    const key = `start:${row.admissionId}:${row.attemptNo ?? "none"}`;
-    if (started.has(key)) continue;
-    started.set(key, now);
-    Promise.resolve()
-      .then(async () => {
-        const { cwd, note } = await sessionContext({ baseUrl, itemId: row.itemId, capabilities: row.capabilities, logger });
-        const prompt = wakeMessage(row);
-        return wake({
-          agent: row.agent,
-          message: note ? `${prompt}\n\n${note}` : prompt,
-          sessionKey: row.itemId,
-          kind: row.kind,
-          admissionId: row.admissionId,
-          attemptNo: row.attemptNo,
-          leaseEpoch: row.leaseEpoch ?? 0,
-          itemId: row.itemId,
-          cwd,
-        });
-      })
-      .catch((err) => {
-        started.delete(key);
-        logger?.warn?.(`winch: wake ${row.itemId} failed: ${err?.message ?? err}`);
-      });
-  }
-  return body;
 }
 
 export function resumePrompt(row) {
@@ -321,6 +247,24 @@ export function postSettle({ baseUrl, admissionId = null, itemId = null, attempt
   }).catch((err) => logger?.warn?.(`winch: settle ${admissionId ?? itemId} failed: ${err?.message ?? err}`));
 }
 
+// Register the executor; a failed pass is logged and skips the recover.
+async function registerFresh({ baseUrl, harness, consumerId, executorId, url, bearer, fresh, logger }) {
+  try {
+    await registerExecutor({ baseUrl, harness, consumerId, executorId, url, bearer, fresh });
+  } catch (err) {
+    logger?.warn?.(`winch: dispatch register failed: ${err?.message ?? err}`);
+    return false;
+  }
+  return true;
+}
+
+function startReconcileTimer(run, intervalMs) {
+  void run();
+  const timer = intervalMs > 0 ? setInterval(() => { void run(); }, intervalMs) : null;
+  timer?.unref?.();
+  return timer;
+}
+
 // Registered from plugin register(), before the gateway binds its HTTP server: a
 // route attached from service start never reaches the live listener. This owns
 // only the register/reconcile loop.
@@ -338,33 +282,13 @@ export function startDispatch({ cfg = {}, harness = cfg.winchHarness ?? process.
 
   let fresh = true;
   const run = async () => {
-    try {
-      await registerExecutor({
-        baseUrl,
-        harness,
-        consumerId,
-        executorId,
-        url: routeUrl(publicBaseUrl),
-        bearer,
-        fresh,
-      });
-      fresh = false;
-    } catch (err) {
-      logger?.warn?.(`winch: dispatch register failed: ${err?.message ?? err}`);
-      return;
-    }
-    try {
-      await recoverOnce({ baseUrl, harness, consumerId, executorId, wake, started, logger });
-    } catch (err) {
-      logger?.warn?.(`winch: dispatch recover failed: ${err?.message ?? err}`);
-    }
+    const registered = await registerFresh({ baseUrl, harness, consumerId, executorId, url: routeUrl(publicBaseUrl), bearer, fresh, logger });
+    if (registered) fresh = false;
+    else return;
+    await reconcile({ baseUrl, harness, consumerId, executorId, wake, started, logger });
   };
 
-  void run();
-  const intervalMs = Number(cfg.dispatchReconcileMs ?? 30000);
-  const timer = intervalMs > 0 ? setInterval(() => { void run(); }, intervalMs) : null;
-  timer?.unref?.();
-
+  const timer = startReconcileTimer(run, Number(cfg.dispatchReconcileMs ?? 30000));
   return {
     close() {
       if (timer) clearInterval(timer);

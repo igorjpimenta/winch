@@ -49,6 +49,11 @@ function taskWithoutLayer(store, title = "task") {
   return store.task.create({ storyId: story.id, title, status: "backlog" });
 }
 
+function seedClosedTasks(store) {
+  const make = (title) => seedTask(store, title).task;
+  return [make("a"), make("b"), make("c"), make("d"), make("e"), make("f"), make("g")];
+}
+
 test("create writes an active row and directory, and is idempotent on repeat", (t) => {
   const { store, settings, reads, lifecycle } = layerFor(t);
   const task = taskWithoutLayer(store);
@@ -187,14 +192,7 @@ test("closedActive selects closed layers inside the retention window in close or
   store.capability.set("workspace", { config: { retentionMs: 1000 } });
   setClock(10000);
 
-  const make = (title) => seedTask(store, title).task;
-  const a = make("a");
-  const b = make("b");
-  const c = make("c");
-  const d = make("d");
-  const e = make("e");
-  const f = make("f");
-  const g = make("g");
+  const [a, b, c, d, e, f, g] = seedClosedTasks(store);
 
   const close = (task, status, closedAt, state = "active") => {
     store.db.prepare("UPDATE item_state SET status=?, closed_at=? WHERE item_id=?").run(status, closedAt, task.id);

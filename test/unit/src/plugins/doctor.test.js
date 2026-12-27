@@ -10,6 +10,22 @@ function pluginCheck(result, spec) {
   return result.checks.find((c) => c.kind === "plugin" && c.spec === spec);
 }
 
+function fakeInstaller({ home, spec, calls }) {
+  return async (cmd, args) => {
+    calls.push([cmd, args]);
+    // Simulate npm install --prefix <winch> <spec>@<version>.
+    const target = args[args.length - 1];
+    const prefix = args[args.indexOf("--prefix") + 1];
+    assert.equal(prefix, path.join(home, ".winch"));
+    assert.equal(target, `${spec}@${CORE_VERSION}`);
+    const pkgDir = path.join(prefix, "node_modules", ...spec.split("/"));
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(pkgDir, { recursive: true });
+    writePlugin(home, { spec });
+    return { stdout: "", stderr: "" };
+  };
+}
+
 test("absent manifest is ok and opens nothing", async (t) => {
   const { home } = tempHome(t);
   const result = await runDoctor({ home, coreVersion: CORE_VERSION });
@@ -54,25 +70,8 @@ test("--fix installs missing and mismatched packages at the exact pin without ed
   const manifestPath = path.join(winchDir, "plugins.json");
   const before = readFileSync(manifestPath, "utf8");
   const calls = [];
-  const execFileImpl = async (cmd, args) => {
-    calls.push([cmd, args]);
-    // Simulate npm install --prefix <winch> <spec>@<version>.
-    const target = args[args.length - 1];
-    const prefix = args[args.indexOf("--prefix") + 1];
-    assert.equal(prefix, path.join(home, ".winch"));
-    assert.equal(target, `${spec}@${CORE_VERSION}`);
-    const pkgDir = path.join(prefix, "node_modules", ...spec.split("/"));
-    const { mkdirSync } = await import("node:fs");
-    mkdirSync(pkgDir, { recursive: true });
-    writePlugin(home, { spec });
-    return { stdout: "", stderr: "" };
-  };
-  const result = await runDoctor({
-    home,
-    coreVersion: CORE_VERSION,
-    fix: true,
-    execFileImpl,
-  });
+  const execFileImpl = fakeInstaller({ home, spec, calls });
+  const result = await runDoctor({ home, coreVersion: CORE_VERSION, fix: true, execFileImpl });
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.deepEqual(result.fixed, [spec]);
   assert.deepEqual(result.unresolved, []);

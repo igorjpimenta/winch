@@ -77,6 +77,50 @@ export function declaredFromEnv(env = process.env) {
  * the hook layer owns stamping, not config, and unidentified callers are
  * never given keys.
  */
+// Whole pairs only: a meta half never splices with an args half, so no
+// call can assemble an identity across trust channels.
+function pickPair({ mAgent, mSession, amAgent, amSession, aAgent, aSession }) {
+  return (mAgent && mSession)
+    ? { agent: mAgent, session: mSession, source: "meta" }
+    : (amAgent && amSession)
+      ? { agent: amAgent, session: amSession, source: "args-meta" }
+      : (aAgent && aSession)
+        ? { agent: aAgent, session: aSession, source: "args" }
+        : null;
+}
+
+// No whole pair anywhere: the refusal names the failure shape — halves in
+// different channels (which would splice if accepted) or a missing half.
+function refuseCallerIdentity({ mAgent, amAgent, aAgent, mSession, amSession, aSession }) {
+  if ((mAgent || amAgent || aAgent) && (mSession || amSession || aSession)) {
+    throw new Error(
+      "winch: refused caller identity (halves in different channels — pairs never splice). " +
+        "Stamp a whole agent+session in one channel: _meta.winch or winch_agent/winch_session args."
+    );
+  }
+  const bad = [];
+  if (!mAgent && !amAgent && !aAgent) bad.push("agent");
+  if (!mSession && !amSession && !aSession) bad.push("session");
+  throw new Error(
+    `winch: refused caller identity (unresolved ${bad.join(" and ")}). ` +
+      "The calling harness must stamp agent and session on each call — " +
+      "via _meta.winch where reachable, else stamped winch_agent/winch_session args. " +
+      "Unidentified callers fail; they are never given default keys."
+  );
+}
+
+// consumer/instance ride the same channel that carried the winning pair;
+// values from the losing channels are never mixed in.
+function channelPairValues({ pair, mConsumer, amConsumer, aConsumer, mInstance, amInstance, aInstance }) {
+  const consumer = pair.source === "meta" ? mConsumer
+    : pair.source === "args-meta" ? amConsumer
+      : aConsumer;
+  const instance = pair.source === "meta" ? mInstance
+    : pair.source === "args-meta" ? amInstance
+      : aInstance;
+  return { consumer, instance };
+}
+
 export function resolveIdentity({ meta, args, base }) {
   const declared = assertDeclaration(base);
   const m = meta?.winch ?? meta ?? null;
@@ -89,38 +133,11 @@ export function resolveIdentity({ meta, args, base }) {
   const aConsumer = usable("consumer", args?.winch_consumer);
   const mInstance = usable("instance", m?.instance), amInstance = usable("instance", am?.instance);
   const aInstance = usable("instance", args?.winch_instance);
-  // Whole pairs only: a meta half never splices with an args half, so no
-  // call can assemble an identity across trust channels.
-  const pair = (mAgent && mSession)
-    ? { agent: mAgent, session: mSession, source: "meta" }
-    : (amAgent && amSession)
-      ? { agent: amAgent, session: amSession, source: "args-meta" }
-      : (aAgent && aSession)
-        ? { agent: aAgent, session: aSession, source: "args" }
-        : null;
-  if (!pair) {
-    if ((mAgent || amAgent || aAgent) && (mSession || amSession || aSession)) {
-      throw new Error(
-        "winch: refused caller identity (halves in different channels — pairs never splice). " +
-          "Stamp a whole agent+session in one channel: _meta.winch or winch_agent/winch_session args."
-      );
-    }
-    const bad = [];
-    if (!mAgent && !amAgent && !aAgent) bad.push("agent");
-    if (!mSession && !amSession && !aSession) bad.push("session");
-    throw new Error(
-      `winch: refused caller identity (unresolved ${bad.join(" and ")}). ` +
-        "The calling harness must stamp agent and session on each call — " +
-        "via _meta.winch where reachable, else stamped winch_agent/winch_session args. " +
-        "Unidentified callers fail; they are never given default keys."
-    );
-  }
-  const consumer = pair.source === "meta" ? mConsumer
-    : pair.source === "args-meta" ? amConsumer
-      : aConsumer;
-  const instance = pair.source === "meta" ? mInstance
-    : pair.source === "args-meta" ? amInstance
-      : aInstance;
+  const pair = pickPair({ mAgent, mSession, amAgent, amSession, aAgent, aSession });
+  if (!pair) refuseCallerIdentity({ mAgent, amAgent, aAgent, mSession, amSession, aSession });
+  const { consumer, instance } = channelPairValues({
+    pair, mConsumer, amConsumer, aConsumer, mInstance, amInstance, aInstance,
+  });
   return {
     harness: declared.harness,
     agent: pair.agent,

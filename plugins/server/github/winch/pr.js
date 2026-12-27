@@ -3,12 +3,20 @@
 // bodies stay user prose. Token material rides only in the Authorization
 // header of API requests and is redacted from any echoed error text.
 
-import { existsSync } from "node:fs";
-import path from "node:path";
-import { attachArtifact } from "./core.js";
-import { HOST, assertUsableState, markTokenInvalidated } from "./tokens.js";
+import { HOST, markTokenInvalidated } from "./tokens.js";
 import { redact } from "./oauth.js";
 import { VERSION } from "./version.js";
+import { parseJsonOrNull } from "./oauth-http.js";
+import {
+  applyExisting,
+  assertOpenPrTarget,
+  assertRemoteBranch,
+  createPullRequest,
+  fetchOpenPrs,
+  makeAuthRequest,
+  openPrResult,
+  persistPullRequest,
+} from "./pr-open.js";
 
 export const API_BASE = "https://api.github.com";
 export const RESERVED_MARKER_LINE = /^\s*(?:Backlog(?:-Task)?|Release):/im;
@@ -52,6 +60,42 @@ export function validatePrArgs(args = {}) {
   }
 }
 
+function githubHeaders({ token, version, hasBody }) {
+  const headers = {
+    accept: "application/vnd.github+json",
+    authorization: `Bearer ${token}`,
+    "x-github-api-version": "2022-11-28",
+    "user-agent": `winch-github/${version}`,
+  };
+  if (hasBody) headers["content-type"] = "application/json";
+  return headers;
+}
+
+async function sendGitHubRequest({ fetchImpl, url, method, headers, body, timeoutMs }) {
+  try {
+    const res = await fetchImpl(url, {
+      method,
+      headers,
+      ...(body !== null ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return { res, text: await res.text() };
+  } catch (err) {
+    return { error: err };
+  }
+}
+
+function networkFailure(token, err) {
+  return {
+    ok: false,
+    status: 0,
+    headers: null,
+    data: null,
+    text: "",
+    error: `network error: ${redact(err?.message ?? err, [token])}`,
+  };
+}
+
 export async function githubRequest({
   method = "GET",
   url,
@@ -61,52 +105,27 @@ export async function githubRequest({
   timeoutMs = 15_000,
   version = VERSION,
 } = {}) {
-  const headers = {
-    accept: "application/vnd.github+json",
-    authorization: `Bearer ${token}`,
-    "x-github-api-version": "2022-11-28",
-    "user-agent": `winch-github/${version}`,
-  };
-  if (body !== null) headers["content-type"] = "application/json";
-  let res;
-  let text = "";
-  try {
-    res = await fetchImpl(url, {
-      method,
-      headers,
-      ...(body !== null ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    text = await res.text();
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      headers: null,
-      data: null,
-      text: "",
-      error: `network error: ${redact(err?.message ?? err, [token])}`,
-    };
-  }
-  let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch {}
+  const headers = githubHeaders({ token, version, hasBody: body !== null });
+  const sent = await sendGitHubRequest({ fetchImpl, url, method, headers, body, timeoutMs });
+  if (sent.error) return networkFailure(token, sent.error);
+  const data = parseJsonOrNull(sent.text);
   return {
-    ok: res.ok,
-    status: res.status,
-    headers: res.headers,
+    ok: sent.res.ok,
+    status: sent.res.status,
+    headers: sent.res.headers,
     data,
-    text: redact(text, [token]),
-    error: res.ok ? null : `HTTP ${res.status}${data?.message ? `: ${redact(data.message, [token])}` : ""}`,
+    text: redact(sent.text, [token]),
+    error: sent.res.ok ? null : `HTTP ${sent.res.status}${data?.message ? `: ${redact(data.message, [token])}` : ""}`,
   };
 }
 
-function apiErrorMessage(response, fallback) {
+export function apiErrorMessage(response, fallback) {
   if (response?.error) return response.error;
   if (response?.data?.message) return redact(response.data.message);
   return fallback;
 }
 
-function markRejected(store, now) {
+export function markRejected(store, now) {
   markTokenInvalidated(store, HOST, "token_rejected", now);
   const err = new Error("plugin disabled: token_rejected");
   err.code = "plugin_disabled";
@@ -168,11 +187,11 @@ export function upsertPullRequestRow(store, record) {
   ).get(record.host, record.owner, record.repo, record.number);
 }
 
-function refPath(branch) {
+export function refPath(branch) {
   return String(branch).split("/").map((part) => encodeURIComponent(part)).join("/");
 }
 
-function defaultBase(row) {
+export function defaultBase(row) {
   const base = row.base ?? "main";
   return base.startsWith("origin/") ? base.slice("origin/".length) : base;
 }
@@ -188,168 +207,19 @@ export async function openPullRequest({
   version = VERSION,
   refreshAuth = null,
 } = {}) {
-  if (!itemId) throw new Error("pr_open requires itemId");
-  validatePrArgs(args);
-  const task = store.task.get(itemId);
-  if (!task) throw new Error(`pr_open: not found: ${itemId}`);
-  const row = store.repo.get(itemId);
-  if (!row) throw new Error(`pr_open: ${itemId} has no bound repository — bind and checkout first`);
-  const parsed = parseGitHubRepo(row.repo_id);
-  if (!parsed) throw new Error(`pr_open: unsupported host for ${row.repo_id} — only github.com is supported`);
-  if (!row.branch) throw new Error(`pr_open: ${itemId} has no bound branch`);
-  if (row.state !== "ready" || !row.path || !existsSync(path.join(row.path, ".git"))) {
-    throw new Error(`pr_open: ${itemId} has no ready worktree — run capability repo checkout first`);
-  }
-  const epicId = task.epic_id ?? null;
-  const { owner, repo } = parsed;
-  const branch = row.branch;
-
-  let authState = state;
-  const authRequest = async (request) => {
-    const first = await githubRequest({
-      ...request,
-      token: authState.token,
-      fetchImpl,
-      version,
-    });
-    if (first.status !== 401 || !refreshAuth) return first;
-    const refreshed = await refreshAuth();
-    if (!refreshed) return first;
-    assertUsableState(refreshed);
-    if (refreshed.token === authState.token) return first;
-    authState = refreshed;
-    return githubRequest({
-      ...request,
-      token: authState.token,
-      fetchImpl,
-      version,
-    });
-  };
-  const fetchOpenPrs = async () => {
-    const url = `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls` +
-      `?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`;
-    const response = await authRequest({ url });
-    if (response.status === 401) throw markRejected(store, now());
-    if (!response.ok) {
-      throw new Error(`pr_open: open PR lookup failed: ${apiErrorMessage(response, "request failed")}`);
-    }
-    const list = Array.isArray(response.data) ? response.data : [];
-    return list.find((p) => p?.head?.ref === branch) ?? list[0] ?? null;
-  };
-
-  const refResponse = await authRequest({
-    url: `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/ref/heads/${refPath(branch)}`,
-  });
-  if (refResponse.status === 401) throw markRejected(store, now());
-  if (refResponse.status === 404) {
-    throw new Error(`pr_open: remote branch ${branch} does not exist on github.com/${owner}/${repo} — run push first`);
-  }
-  if (!refResponse.ok) {
-    throw new Error(`pr_open: branch check failed: ${apiErrorMessage(refResponse, "request failed")}`);
-  }
-
-  let existing = await fetchOpenPrs();
-  let pr = null;
-  let created = false;
-  let updated = false;
-  let desiredBase = args.base !== undefined ? args.base.trim() : defaultBase(row);
-
-  const applyExisting = async (found) => {
-    const url = found.html_url ?? `https://github.com/${owner}/${repo}/pull/${found.number}`;
-    const parentId = task.story_id ?? task.parent_id ?? task.id;
-    const child = store.item.byChild(parentId, `hitl:pr:${url}`, 0);
-    const artifactAttached = store.artifact.listFor(task.id).some((a) => a.uri === url);
-    const alreadyAttached = Boolean(child) && artifactAttached;
-    if (task.status !== "in_progress" && !alreadyAttached) {
-      throw new Error(`pr_open: ${task.id} is ${task.status}, not in_progress — attach the PR artifact while in_progress`);
-    }
-    const patch = {};
-    if (args.title !== undefined) patch.title = args.title;
-    if (args.base !== undefined) patch.base = desiredBase;
-    if (args.body !== undefined) patch.body = renderBody(args.body);
-    if (Object.keys(patch).length === 0) return { pr: found, updated: false };
-    if (args.base !== undefined) desiredBase = args.base.trim();
-    const patchResponse = await authRequest({
-      method: "PATCH",
-      url: `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${found.number}`,
-      body: patch,
-    });
-    if (patchResponse.status === 401) throw markRejected(store, now());
-    if (!patchResponse.ok) {
-      throw new Error(`pr_open: PR update failed: ${apiErrorMessage(patchResponse, "request failed")}`);
-    }
-    return { pr: { ...found, ...patchResponse.data }, updated: true };
-  };
-
-  if (existing) {
-    const result = await applyExisting(existing);
-    pr = result.pr;
-    updated = result.updated;
-  } else {
-    if (task.status !== "in_progress") {
-      throw new Error(`pr_open: ${task.id} is ${task.status}, not in_progress — attach the PR artifact while in_progress`);
-    }
-    const body = typeof args.body === "string" ? renderBody(args.body) : "";
-    if (body.trim() === "") {
-      throw new Error("pr_open: body is required when opening a PR — describe what changed and how it was verified");
-    }
-    const title = args.title ?? task.title;
-    const postBody = { title, body, head: branch, base: desiredBase };
-    const postResponse = await authRequest({
-      method: "POST",
-      url: `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`,
-      body: postBody,
-    });
-    if (postResponse.status === 401) throw markRejected(store, now());
-    if (postResponse.status === 422) {
-      const winner = await fetchOpenPrs();
-      if (winner) {
-        pr = winner;
-        existing = winner;
-        created = false;
-      } else {
-        throw new Error(`pr_open: PR create failed: ${apiErrorMessage(postResponse, "request failed")}`);
-      }
-    } else if (!postResponse.ok) {
-      throw new Error(`pr_open: PR create failed: ${apiErrorMessage(postResponse, "request failed")}`);
-    } else {
-      pr = postResponse.data;
-      created = true;
-    }
-  }
-
+  const { task, row, epicId, owner, repo, branch } = assertOpenPrTarget(store, itemId, args);
+  const authRequest = makeAuthRequest({ store, state, fetchImpl, version, refreshAuth });
+  await assertRemoteBranch({ authRequest, owner, repo, branch, store, now });
+  const existing = await fetchOpenPrs({ authRequest, owner, repo, branch, store, now });
+  const desiredBase = args.base !== undefined ? args.base.trim() : defaultBase(row);
+  const { pr, created, updated, desiredBase: finalBase } = existing
+    ? await applyExisting({ store, task, owner, repo, args, desiredBase, authRequest, now, found: existing })
+    : await createPullRequest({ store, task, owner, repo, branch, args, desiredBase, authRequest, now, fetchOpen: fetchOpenPrs });
   if (!pr || typeof pr.number !== "number") {
     throw new Error("pr_open: GitHub returned no PR number");
   }
-  const stamp = now();
-  const record = normalizePullRequest(
-    { ...pr, head: pr.head ?? { ref: branch }, base: pr.base ?? { ref: desiredBase } },
-    { owner, repo, now: stamp, epicId, taskId: task.id },
-  );
-  if (record.state === "OPEN" && pr.merged_at == null) record.state = "OPEN";
-  record.head = pr.head?.ref ?? branch;
-  record.base = pr.base?.ref ?? desiredBase;
-  if (typeof pr.title === "string") record.title = pr.title;
-  upsertPullRequestRow(store, record);
-  attachArtifact(store, {
-    itemId: task.id,
-    kind: "pr",
-    uri: record.url,
-    label: `PR #${record.number}`,
+  const record = persistPullRequest(store, {
+    pr, owner, repo, branch, desiredBase: finalBase, epicId, taskId: task.id, now,
   });
-  return {
-    itemId: task.id,
-    host: HOST,
-    owner,
-    repo,
-    number: record.number,
-    url: record.url,
-    state: record.state,
-    title: record.title,
-    head: record.head,
-    base: record.base,
-    updatedAt: record.updated_at,
-    created,
-    updated,
-  };
+  return openPrResult({ task, owner, repo, record, created, updated });
 }

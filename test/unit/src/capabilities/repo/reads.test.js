@@ -55,6 +55,67 @@ function makeReads(store, adoptable = () => ({ adoptable: false })) {
   return createRepoReads({ db: store.db, scope, adoptable });
 }
 
+function bindWithCredentials(store, task) {
+  return store.repo.bind({
+    itemId: task.id,
+    remote: "https://git:secret@github.com/Acme/Site.git",
+    base: "develop",
+    branch: "feature/read",
+    at: 1234,
+  });
+}
+
+function bindOriginAndCheckout(t, store, task) {
+  const origin = makeOrigin(t);
+  store.repo.bind({ itemId: task.id, remote: origin.bare, at: 2000 });
+  return store.repo.checkout({ itemId: task.id, at: 3000 }).then(() => origin);
+}
+
+function readAfterTreeRemoval(reads, task, ready) {
+  rmSync(path.join(ready.path, ".git"), { recursive: true, force: true });
+  return reads.read(task.id);
+}
+
+function makeListScenario(t, store) {
+  const { story, task } = seedHierarchy(store);
+  const second = store.task.create({ storyId: story.id, title: "second", status: "ready", assigned: "agent-b", assigneeHarness: "system" });
+  const broken = store.task.create({ storyId: story.id, title: "broken", status: "ready", assigned: "agent-c", assigneeHarness: "system" });
+  const credential = store.task.create({ storyId: story.id, title: "credential", status: "ready", assigned: "agent-d", assigneeHarness: "system" });
+  // The repo key is the canonical remote — a resolved path — so the
+  // adoptable callback and row expectations key on the resolved form.
+  const origin = "/tmp/winch-reads-origin";
+  const originKey = path.resolve(origin);
+  const brokenRemote = "/tmp/winch-reads-broken";
+  const reads = makeReads(store, (id) =>
+    id === originKey ? { adoptable: true, to: "github.com/Acme/Site" } : { adoptable: false, reason: "no-origin" });
+
+  const firstRow = store.repo.bind({ itemId: task.id, remote: origin, base: "main", at: 1000 });
+  store.repo.bind({ itemId: second.id, remote: origin, base: "develop", at: 1100 });
+  const brokenRow = store.repo.bind({ itemId: broken.id, remote: brokenRemote, at: 1200 });
+  mkdirSync(brokenRow.path, { recursive: true });
+  writeFileSync(path.join(brokenRow.path, "junk.txt"), "not a repo\n");
+  store.repo.bind({ itemId: credential.id, remote: "https://git:secret@github.com/Acme/Site.git", at: 1300 });
+  return { task, second, broken, credential, origin, originKey, firstRow, reads };
+}
+
+function expectedListRow(task, origin, originKey, firstRow) {
+  return {
+    item_id: task.id,
+    remote: origin,
+    key: originKey,
+    branch: `winch/${task.id}`,
+    base: "main",
+    path: firstRow.path,
+    state: "bound",
+    since: 1000,
+    exists: false,
+    dirty: false,
+    remote_unpushed: [],
+    adoptable: true,
+    adopt_to: "github.com/Acme/Site",
+  };
+}
+
 test("read returns an empty shape for unbound and unknown items", (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
@@ -78,16 +139,8 @@ test("read reflects credentials redaction, binding fields and live existence", a
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
   const reads = makeReads(store);
-  const bound = store.repo.bind({
-    itemId: task.id,
-    remote: "https://git:secret@github.com/Acme/Site.git",
-    base: "develop",
-    branch: "feature/read",
-    at: 1234,
-  });
-
-  const before = reads.read(task.id);
-  assert.deepEqual(before, {
+  const bound = bindWithCredentials(store, task);
+  assert.deepEqual(reads.read(task.id), {
     remote: "https://github.com/Acme/Site.git",
     key: "github.com/Acme/Site",
     base: "develop",
@@ -98,10 +151,7 @@ test("read reflects credentials redaction, binding fields and live existence", a
     exists: false,
     error: null,
   });
-
-  const origin = makeOrigin(t);
-  store.repo.bind({ itemId: task.id, remote: origin.bare, at: 2000 });
-  await store.repo.checkout({ itemId: task.id, at: 3000 });
+  const origin = await bindOriginAndCheckout(t, store, task);
   const ready = reads.read(task.id);
   assert.equal(ready.remote, origin.bare);
   assert.equal(ready.key, origin.bare);
@@ -111,9 +161,7 @@ test("read reflects credentials redaction, binding fields and live existence", a
   assert.equal(ready.since, 3000);
   assert.equal(ready.exists, true);
   assert.equal(ready.error, null);
-
-  rmSync(path.join(ready.path, ".git"), { recursive: true, force: true });
-  const gone = reads.read(task.id);
+  const gone = readAfterTreeRemoval(reads, task, ready);
   assert.equal(gone.exists, false);
   assert.equal(gone.state, "ready");
 });
@@ -136,54 +184,19 @@ test("read carries the error and failure state from a checkout", async (t) => {
 
 test("list reports fields, disk truth, broken trees and adoptability", (t) => {
   const store = makeStore(t);
-  const { story, task } = seedHierarchy(store);
-  const second = store.task.create({ storyId: story.id, title: "second", status: "ready", assigned: "agent-b", assigneeHarness: "system" });
-  const broken = store.task.create({ storyId: story.id, title: "broken", status: "ready", assigned: "agent-c", assigneeHarness: "system" });
-  const credential = store.task.create({ storyId: story.id, title: "credential", status: "ready", assigned: "agent-d", assigneeHarness: "system" });
-  // The repo key is the canonical remote — a resolved path — so the
-  // adoptable callback and row expectations key on the resolved form.
-  const origin = "/tmp/winch-reads-origin";
-  const originKey = path.resolve(origin);
-  const brokenRemote = "/tmp/winch-reads-broken";
-  const reads = makeReads(store, (id) =>
-    id === originKey ? { adoptable: true, to: "github.com/Acme/Site" } : { adoptable: false, reason: "no-origin" });
-
-  const firstRow = store.repo.bind({ itemId: task.id, remote: origin, base: "main", at: 1000 });
-  store.repo.bind({ itemId: second.id, remote: origin, base: "develop", at: 1100 });
-  const brokenRow = store.repo.bind({ itemId: broken.id, remote: brokenRemote, at: 1200 });
-  mkdirSync(brokenRow.path, { recursive: true });
-  writeFileSync(path.join(brokenRow.path, "junk.txt"), "not a repo\n");
-  store.repo.bind({ itemId: credential.id, remote: "https://git:secret@github.com/Acme/Site.git", at: 1300 });
-
+  const { task, second, broken, credential, origin, originKey, firstRow, reads } = makeListScenario(t, store);
   const rows = reads.list();
   assert.deepEqual(rows.map((row) => row.item_id), [task.id, second.id, broken.id, credential.id].sort());
   const byId = new Map(rows.map((row) => [row.item_id, row]));
-
-  assert.deepEqual(byId.get(task.id), {
-    item_id: task.id,
-    remote: origin,
-    key: originKey,
-    branch: `winch/${task.id}`,
-    base: "main",
-    path: firstRow.path,
-    state: "bound",
-    since: 1000,
-    exists: false,
-    dirty: false,
-    remote_unpushed: [],
-    adoptable: true,
-    adopt_to: "github.com/Acme/Site",
-  });
+  assert.deepEqual(byId.get(task.id), expectedListRow(task, origin, originKey, firstRow));
   assert.equal(byId.get(second.id).base, "develop");
   assert.equal(byId.get(second.id).adoptable, true);
-
   const brokenListed = byId.get(broken.id);
   assert.equal(brokenListed.state, "bound");
   assert.equal(brokenListed.exists, false);
   assert.equal(brokenListed.dirty, false);
   assert.equal(brokenListed.adoptable, false);
   assert.equal(brokenListed.adopt_to, null);
-
   const credentialListed = byId.get(credential.id);
   assert.equal(credentialListed.remote, "https://github.com/Acme/Site.git");
   assert.equal(credentialListed.key, "github.com/Acme/Site");

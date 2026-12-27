@@ -4,21 +4,13 @@
 // git's child environment.
 
 import crypto from "node:crypto";
+import { decodeTokenPayload, decryptToken, encodeTokenPayload, encryptToken, validBase64Key } from "./token-crypto.js";
+
+export { encryptToken, decryptToken } from "./token-crypto.js";
 
 export const HOST = "github.com";
 export const AAD_PREFIX = "winch-github-token:v1:";
 export const REFRESH_LEASE_PREFIX = "token_refresh:";
-
-function validBase64Key(raw) {
-  if (/^[A-Za-z0-9+/]{43}=$/.test(raw) || /^[A-Za-z0-9+/]{43}$/.test(raw)) {
-    const buf = Buffer.from(raw, "base64");
-    if (buf.length !== 32) return null;
-    const canonical = buf.toString("base64");
-    if (canonical !== raw && canonical.replace(/=$/, "") !== raw) return null;
-    return buf;
-  }
-  return null;
-}
 
 export function parseTokenKey(env = process.env) {
   const raw = env?.WINCH_GITHUB_TOKEN_KEY;
@@ -38,76 +30,15 @@ export function parseTokenKey(env = process.env) {
   return { ok: true, key, fingerprint, reason: null };
 }
 
-export function encryptToken(token, key, host = HOST) {
-  if (!Buffer.isBuffer(key) || key.length !== 32) throw new Error("github: token key must be 32 bytes");
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
-  cipher.setAAD(Buffer.from(`${AAD_PREFIX}${host}`, "utf8"));
-  const ciphertext = Buffer.concat([cipher.update(String(token), "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return {
-    token_ciphertext: ciphertext.toString("base64"),
-    token_iv: iv.toString("base64"),
-    token_tag: tag.toString("base64"),
-  };
-}
-
-export function decryptToken(encrypted, key, host = HOST) {
-  if (!Buffer.isBuffer(key) || key.length !== 32) throw new Error("github: token key must be 32 bytes");
-  const iv = Buffer.from(encrypted.token_iv, "base64");
-  const tag = Buffer.from(encrypted.token_tag, "base64");
-  const ciphertext = Buffer.from(encrypted.token_ciphertext, "base64");
-  if (iv.length !== 12 || tag.length !== 16) throw new Error("github: malformed token ciphertext");
-  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
-  decipher.setAAD(Buffer.from(`${AAD_PREFIX}${host}`, "utf8"));
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
-}
-
-function encodeTokenPayload({
-  token,
-  tokenType = null,
-  scope = null,
-  refreshToken = null,
-  tokenExpiresAt = null,
-  refreshTokenExpiresAt = null,
-}) {
-  return JSON.stringify({
-    v: 2,
+function encryptedTokenPayload({ token, tokenType, scope, refreshToken, tokenExpiresAt, refreshTokenExpiresAt, keyInfo, host }) {
+  return encryptToken(encodeTokenPayload({
     token,
-    tokenType: typeof tokenType === "string" && tokenType !== "" ? tokenType : null,
-    scope: typeof scope === "string" ? scope : null,
-    refreshToken: typeof refreshToken === "string" && refreshToken !== "" ? refreshToken : null,
-    tokenExpiresAt: Number.isFinite(tokenExpiresAt) ? Math.trunc(tokenExpiresAt) : null,
-    refreshTokenExpiresAt: Number.isFinite(refreshTokenExpiresAt) ? Math.trunc(refreshTokenExpiresAt) : null,
-  });
-}
-
-function decodeTokenPayload(text) {
-  if (typeof text !== "string" || text === "") throw new Error("empty token payload");
-  if (!text.startsWith("{")) {
-    return {
-      token: text,
-      tokenType: null,
-      scope: null,
-      refreshToken: null,
-      tokenExpiresAt: null,
-      refreshTokenExpiresAt: null,
-    };
-  }
-  let data = null;
-  try { data = JSON.parse(text); } catch {}
-  if (!data || data.v !== 2 || typeof data.token !== "string" || data.token === "") {
-    throw new Error("malformed token payload");
-  }
-  return {
-    token: data.token,
-    tokenType: typeof data.tokenType === "string" && data.tokenType !== "" ? data.tokenType : null,
-    scope: typeof data.scope === "string" ? data.scope : null,
-    refreshToken: typeof data.refreshToken === "string" && data.refreshToken !== "" ? data.refreshToken : null,
-    tokenExpiresAt: Number.isFinite(data.tokenExpiresAt) ? data.tokenExpiresAt : null,
-    refreshTokenExpiresAt: Number.isFinite(data.refreshTokenExpiresAt) ? data.refreshTokenExpiresAt : null,
-  };
+    tokenType,
+    scope,
+    refreshToken,
+    tokenExpiresAt,
+    refreshTokenExpiresAt,
+  }), keyInfo.key, host);
 }
 
 function tableExists(store, name) {
@@ -138,14 +69,12 @@ export function writeTokenRow(store, {
   at = Date.now(),
 } = {}) {
   if (!keyInfo?.ok) throw new Error(`plugin disabled: ${keyInfo?.reason ?? "token_key_invalid"}`);
-  const encrypted = encryptToken(encodeTokenPayload({
-    token,
-    tokenType,
-    scope,
-    refreshToken,
-    tokenExpiresAt,
-    refreshTokenExpiresAt,
-  }), keyInfo.key, host);
+  const encrypted = encryptedTokenPayload({ token, tokenType, scope, refreshToken, tokenExpiresAt, refreshTokenExpiresAt, keyInfo, host });
+  upsertTokenRow(store, { host, accountLogin, encrypted, keyInfo, at });
+  return readTokenRow(store, host);
+}
+
+function upsertTokenRow(store, { host, accountLogin, encrypted, keyInfo, at }) {
   store.db.prepare(`
     INSERT INTO github_tokens(
       host, account_login, token_ciphertext, token_iv, token_tag,
@@ -169,7 +98,6 @@ export function writeTokenRow(store, {
     keyInfo.fingerprint,
     at,
   );
-  return readTokenRow(store, host);
 }
 
 export function writeRefreshedTokenRow(store, {
@@ -189,14 +117,11 @@ export function writeRefreshedTokenRow(store, {
   if (typeof expectedTokenCiphertext !== "string" || expectedTokenCiphertext === "") {
     throw new Error("github: expected token ciphertext is required");
   }
-  const encrypted = encryptToken(encodeTokenPayload({
-    token,
-    tokenType,
-    scope,
-    refreshToken,
-    tokenExpiresAt,
-    refreshTokenExpiresAt,
-  }), keyInfo.key, host);
+  const encrypted = encryptedTokenPayload({ token, tokenType, scope, refreshToken, tokenExpiresAt, refreshTokenExpiresAt, keyInfo, host });
+  return updateRefreshedTokenRow(store, { host, accountLogin, encrypted, keyInfo, at, expectedTokenCiphertext });
+}
+
+function updateRefreshedTokenRow(store, { host, accountLogin, encrypted, keyInfo, at, expectedTokenCiphertext }) {
   const result = store.db.prepare(`
     UPDATE github_tokens
        SET token_ciphertext=?,
@@ -308,44 +233,28 @@ function tokenState({
   };
 }
 
+function rowState({ host, keyInfo, row = null, disabled, reason, unauthenticated = false }) {
+  return tokenState({
+    host,
+    keyInfo,
+    keyFingerprint: keyInfo.fingerprint,
+    row,
+    disabled,
+    reason,
+    unauthenticated,
+  });
+}
+
 export function evaluateTokenRow({ row, keyInfo, host = HOST }) {
   if (!keyInfo?.ok) {
-    return tokenState({
-      host,
-      keyInfo,
-      disabled: true,
-      reason: keyInfo?.reason ?? "token_key_invalid",
-    });
+    return tokenState({ host, keyInfo, disabled: true, reason: keyInfo?.reason ?? "token_key_invalid" });
   }
-  if (!row) {
-    return tokenState({
-      host,
-      keyInfo,
-      keyFingerprint: keyInfo.fingerprint,
-      disabled: true,
-      reason: "unauthenticated",
-      unauthenticated: true,
-    });
-  }
-  if (row.invalidated_at != null) {
-    return tokenState({
-      host,
-      keyInfo,
-      keyFingerprint: keyInfo.fingerprint,
-      row,
-      disabled: true,
-      reason: row.invalidated_reason || "token_invalidated",
-    });
+  if (!row) return rowState({ host, keyInfo, row: null, disabled: true, reason: "unauthenticated", unauthenticated: true });
+  if (row.invalidated_at !== null && row.invalidated_at !== undefined) {
+    return rowState({ host, keyInfo, row, disabled: true, reason: row.invalidated_reason || "token_invalidated" });
   }
   if (row.key_fingerprint !== keyInfo.fingerprint) {
-    return tokenState({
-      host,
-      keyInfo,
-      keyFingerprint: keyInfo.fingerprint,
-      row,
-      disabled: true,
-      reason: "token_undecryptable",
-    });
+    return rowState({ host, keyInfo, row, disabled: true, reason: "token_undecryptable" });
   }
   try {
     const payload = decodeTokenPayload(decryptToken(row, keyInfo.key, host));
@@ -359,14 +268,7 @@ export function evaluateTokenRow({ row, keyInfo, host = HOST }) {
       connected: true,
     });
   } catch {
-    return tokenState({
-      host,
-      keyInfo,
-      keyFingerprint: keyInfo.fingerprint,
-      row,
-      disabled: true,
-      reason: "token_undecryptable",
-    });
+    return rowState({ host, keyInfo, row, disabled: true, reason: "token_undecryptable" });
   }
 }
 

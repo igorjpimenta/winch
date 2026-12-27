@@ -28,8 +28,8 @@ function capture(t) {
   return { logs, errors, exits };
 }
 
-function fakeStore(calls = []) {
-  const endpoint = {
+function fakeEndpoint() {
+  return {
     topic: "dispatch",
     id: "exec-1",
     harness: "openclaw",
@@ -46,36 +46,61 @@ function fakeStore(calls = []) {
     leaseUntil: null,
     managed: true,
   };
+}
+
+function fakeWebhookApi(endpoint, calls) {
+  return {
+    list(query) {
+      calls.push({ list: query });
+      return [endpoint];
+    },
+    upsert(input) {
+      calls.push({ upsert: input });
+      return { ...endpoint, ...input, generated: undefined };
+    },
+    remove(query) {
+      calls.push({ remove: query });
+      return query.id === "exec-1";
+    },
+  };
+}
+
+function fakeDeliveryRow() {
+  return {
+    id: "d1", admission_id: "ADM-1", attempt_no: 1, event_id: "E1",
+    consumer_id: "CON-1", status: "dead", attempts: 3, next_at: 10,
+    last_status: 502, last_error: "boom", delivered_at: null, dead_at: 20,
+  };
+}
+
+function fakeDeliveryApi(calls) {
+  return {
+    list(query) {
+      calls.push({ deliveries: query });
+      return [fakeDeliveryRow()];
+    },
+  };
+}
+
+function fakeStore(calls = []) {
+  const endpoint = fakeEndpoint();
   const store = {
     calls,
     closed: false,
     config: { webhookTimeoutMs: 1500 },
-    webhook: {
-      list(query) {
-        calls.push({ list: query });
-        return [endpoint];
-      },
-      upsert(input) {
-        calls.push({ upsert: input });
-        return { ...endpoint, ...input, generated: undefined };
-      },
-      remove(query) {
-        calls.push({ remove: query });
-        return query.id === "exec-1";
-      },
-    },
-    delivery: {
-      list(query) {
-        calls.push({ deliveries: query });
-        return [{
-          id: "d1", admission_id: "ADM-1", attempt_no: 1, event_id: "E1",
-          consumer_id: "CON-1", status: "dead", attempts: 3, next_at: 10,
-          last_status: 502, last_error: "boom", delivered_at: null, dead_at: 20,
-        }];
-      },
-    },
+    webhook: fakeWebhookApi(endpoint, calls),
+    delivery: fakeDeliveryApi(calls),
     close() { store.closed = true; },
   };
+  return store;
+}
+
+async function assertRegisterRefusal(rest) {
+  const store = fakeStore();
+  await assert.rejects(
+    () => runWebhook({ rest, openStore: () => store, plan: {} }),
+    /exit:2/,
+  );
   return store;
 }
 
@@ -155,19 +180,11 @@ test("register generates a bearer when none is given and defaults dispatch ids",
   assert.equal(printed.bearer, call.upsert.bearer);
   assert.equal(store.closed, true);
 
-  const missing = fakeStore();
-  await assert.rejects(
-    () => runWebhook({ rest: ["register", "--harness", "openclaw"], openStore: () => missing, plan: {} }),
-    /exit:2/,
-  );
+  const missing = await assertRegisterRefusal(["register", "--harness", "openclaw"]);
   assert.match(errors.at(-1), /requires --url/);
   assert.equal(missing.closed, true);
 
-  const noHarness = fakeStore();
-  await assert.rejects(
-    () => runWebhook({ rest: ["register", "--url", "http://gw/wake"], openStore: () => noHarness, plan: {} }),
-    /exit:2/,
-  );
+  const noHarness = await assertRegisterRefusal(["register", "--url", "http://gw/wake"]);
   assert.match(errors.at(-1), /requires --harness/);
   assert.equal(noHarness.closed, true);
   assert.deepEqual(exits, [2, 2]);

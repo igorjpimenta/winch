@@ -36,80 +36,84 @@ function extractBalanced(command, start) {
 // Splits a shell string into command segments and the contents of any
 // command substitutions, respecting quotes and escapes. Operators inside
 // quotes stay data, except `$(...)` and backticks which execute.
+// Scan state for one split pass; the readers below advance the index and
+// mutate it in place.
 function splitCommand(command) {
-  const segments = [];
-  const substitutions = [];
-  let tokens = [];
-  let token = "";
-  let hasToken = false;
-  let quote = null;
+  const state = { segments: [], substitutions: [], tokens: [], token: "", hasToken: false, quote: null };
   const pushToken = () => {
-    if (hasToken) { tokens.push(token); token = ""; hasToken = false; }
+    if (state.hasToken) { state.tokens.push(state.token); state.token = ""; state.hasToken = false; }
   };
   const pushSegment = () => {
     pushToken();
-    if (tokens.length) { segments.push(tokens); tokens = []; }
+    if (state.tokens.length) { state.segments.push(state.tokens); state.tokens = []; }
   };
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i];
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      else { token += ch; hasToken = true; }
-      continue;
-    }
-    if (quote === '"') {
-      if (ch === '"') { quote = null; continue; }
-      if (ch === "\\" && i + 1 < command.length) { token += command[++i]; hasToken = true; continue; }
-      if (ch === "$" && command[i + 1] === "(") {
-        const sub = extractBalanced(command, i + 2);
-        substitutions.push(sub.inner);
-        i = sub.end;
-        token += "$()";
-        hasToken = true;
-        continue;
-      }
-      if (ch === "`") {
-        const end = command.indexOf("`", i + 1);
-        if (end !== -1) { substitutions.push(command.slice(i + 1, end)); i = end; token += "``"; hasToken = true; continue; }
-      }
-      token += ch;
-      hasToken = true;
-      continue;
-    }
-    if (ch === "'" || ch === '"') { quote = ch; hasToken = true; continue; }
-    if (ch === "\\" && i + 1 < command.length) { token += command[++i]; hasToken = true; continue; }
-    if (ch === "$" && command[i + 1] === "(") {
-      const sub = extractBalanced(command, i + 2);
-      substitutions.push(sub.inner);
-      i = sub.end;
-      token += "$()";
-      hasToken = true;
-      continue;
-    }
-    if (ch === "`") {
-      const end = command.indexOf("`", i + 1);
-      if (end !== -1) { substitutions.push(command.slice(i + 1, end)); i = end; token += "``"; hasToken = true; continue; }
-    }
-    if (ch === "&" && command[i + 1] === "&") {
-      pushSegment();
-      i++;
-      continue;
-    }
-    if (ch === "&" && (command[i - 1] === ">" || command[i - 1] === "<" || command[i + 1] === ">")) {
-      token += ch;
-      hasToken = true;
-      continue;
-    }
-    if (ch === ";" || ch === "|" || ch === "&" || ch === "\n" || ch === "\r" || ch === "(" || ch === ")") {
-      pushSegment();
-      continue;
-    }
-    if (ch === " " || ch === "\t") { pushToken(); continue; }
-    token += ch;
-    hasToken = true;
+  for (let i = 0; i < command.length;) {
+    if (state.quote !== null) i = readQuoted(command, i, state);
+    else i = readBare(command, i, state, pushToken, pushSegment);
   }
   pushSegment();
-  return { segments, substitutions };
+  return { segments: state.segments, substitutions: state.substitutions };
+}
+
+// One character inside quotes: operators stay data, but `$(...)` and backticks execute even in double quotes. Returns the next scan index.
+function readQuoted(command, i, state) {
+  const ch = command[i];
+  if (state.quote === "'") {
+    if (ch === "'") state.quote = null;
+    else { state.token += ch; state.hasToken = true; }
+    return i + 1;
+  }
+  if (ch === '"') { state.quote = null; return i + 1; }
+  if (ch === "\\" && i + 1 < command.length) { state.token += command[i + 1]; state.hasToken = true; return i + 2; }
+  if (ch === "$" && command[i + 1] === "(") {
+    const sub = extractBalanced(command, i + 2);
+    state.substitutions.push(sub.inner);
+    state.token += "$()";
+    state.hasToken = true;
+    return sub.end + 1;
+  }
+  if (ch === "`") {
+    const end = command.indexOf("`", i + 1);
+    if (end !== -1) {
+      state.substitutions.push(command.slice(i + 1, end));
+      state.token += "``";
+      state.hasToken = true;
+      return end + 1;
+    }
+  }
+  state.token += ch;
+  state.hasToken = true;
+  return i + 1;
+}
+
+// One bare (unquoted) character: quote openers, escapes, substitutions and segment operators. Returns the next scan index.
+function readBare(command, i, state, pushToken, pushSegment) {
+  const ch = command[i];
+  if (ch === "'" || ch === '"') { state.quote = ch; state.hasToken = true; return i + 1; }
+  if (ch === "\\" && i + 1 < command.length) { state.token += command[i + 1]; state.hasToken = true; return i + 2; }
+  if (ch === "$" && command[i + 1] === "(") {
+    const sub = extractBalanced(command, i + 2);
+    state.substitutions.push(sub.inner);
+    state.token += "$()";
+    state.hasToken = true;
+    return sub.end + 1;
+  }
+  if (ch === "`") {
+    const end = command.indexOf("`", i + 1);
+    if (end !== -1) {
+      state.substitutions.push(command.slice(i + 1, end));
+      state.token += "``";
+      state.hasToken = true;
+      return end + 1;
+    }
+  }
+  if (ch === "&" && command[i + 1] === "&") { pushSegment(); return i + 2; }
+  if (ch === "&" && (command[i - 1] === ">" || command[i - 1] === "<" || command[i + 1] === ">")) { state.token += ch; state.hasToken = true; return i + 1; }
+  if (ch === ";" || ch === "|" || ch === "&" || ch === "\n" || ch === "\r" || ch === "(" || ch === ")") { pushSegment(); return i + 1; }
+  if (ch === " " || ch === "\t") { pushToken(); return i + 1; }
+  state.token += ch;
+  state.hasToken = true;
+  return i + 1;
 }
 
 function isAssignment(token) {

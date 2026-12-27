@@ -63,13 +63,19 @@ export function runLongLivedServer({ store, plan, logger, closeServer, watchStdi
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
   if (watchStdin) {
-    let ended = false;
-    const onEnd = () => {
-      if (ended) return;
-      ended = true;
-      void cleanup().then(() => { process.exitCode = 0; });
-    };
-    process.stdin.once("end", onEnd);
-    process.stdin.once("close", onEnd);
+    watchStdinForEnd(() => { void cleanup().then(() => { process.exitCode = 0; }); });
   }
+}
+
+// The spawner closes our stdin when the harness exits: that end-of-stream is
+// the shutdown signal for stdio servers, deduplicated like the signals are.
+function watchStdinForEnd(onEnd) {
+  let ended = false;
+  const handle = () => {
+    if (ended) return;
+    ended = true;
+    onEnd();
+  };
+  process.stdin.once("end", handle);
+  process.stdin.once("close", handle);
 }

@@ -29,6 +29,255 @@ function seed(store) {
   return { epic, story, task };
 }
 
+function seedDecorate(store) {
+  const epic = store.item.create({
+    kind: "epic", title: "E", priority: 80, ownerTeam: "core", createdBy: "atlas",
+    state: { wait: { kind: "deps" } }, emit: false, tags: ["zeta", "alpha"],
+  });
+  const story = store.item.create({
+    kind: "story", parentId: epic.id, title: "S", emit: false, tags: ["mid", "alto"],
+  });
+  const task = store.item.create({
+    kind: "task", parentId: story.id, title: "T", emit: false, tags: ["build"],
+  });
+  return { epic, story, task };
+}
+
+function assertEpicProjection(row, epic) {
+  assert.equal(row.kind, "epic");
+  assert.equal(row.owner_team, "core");
+  assert.equal(row.created_by, "atlas");
+  assert.deepEqual(row.tags, ["alpha", "zeta"]);
+  assert.deepEqual(row.state_json, { wait: { kind: "deps" } });
+  assert.equal(row.story_id, null);
+  assert.equal(row.epic_id, epic.id);
+}
+
+function assertStoryProjection(row, epic) {
+  assert.deepEqual(row.tags, ["alto", "mid"]);
+  assert.equal(row.story_id, null);
+  assert.equal(row.epic_id, epic.id);
+}
+
+function assertTaskProjection(row, story, epic) {
+  assert.equal(row.parent_id, story.id);
+  assert.deepEqual(row.tags, ["build"]);
+  assert.deepEqual(row.state_json, {});
+  assert.deepEqual(row.execution_args, {});
+  assert.ok(row.capabilities.includes("workspace"));
+  assert.deepEqual(row.capabilities_declared, []);
+  assert.deepEqual(row.capabilities_missing, []);
+  assert.equal(row.assigned, null);
+  assert.equal(row.attempt_count, 0);
+  assert.equal(row.claimed_at, null);
+  assert.equal(row.claim_expires_at, null);
+  assert.equal(row.lease_seconds, null);
+  assert.equal(row.last_heartbeat, null);
+  assert.equal(row.gate_type, null);
+  assert.equal(row.blocked_at, null);
+  assert.equal(row.result_summary, null);
+  assert.equal(row.attempt_id, null);
+  assert.equal(row.session_id, null);
+  assert.equal(row.flow_id, null);
+  assert.equal(row.task_run_id, null);
+  assert.equal(row.story_id, story.id);
+  assert.equal(row.epic_id, epic.id);
+}
+
+function assertFirstAttemptProjectsLease(core, task) {
+  const sess1 = core.ensureSession({ harness: "test", agentId: "a", externalSessionId: "s1", itemId: task.id });
+  const first = core.createAttempt({
+    itemId: task.id, sessionId: sess1.id, status: "running", claimedAt: 1000,
+    leaseSeconds: 30, result: { summary: "first" },
+  });
+  const row = core.getRow(task.id);
+  assert.equal(row.attempt_count, 1);
+  assert.equal(row.attempt_id, first.id);
+  assert.equal(row.session_id, sess1.id);
+  assert.equal(row.claimed_at, 1000);
+  assert.equal(row.claim_expires_at, 1000 + 30 * 1000);
+  assert.equal(row.lease_seconds, 30);
+  assert.equal(row.last_heartbeat, 1000);
+  assert.equal(row.result_summary, "first");
+  return { sess1, first };
+}
+
+function assertReleasedAttemptKeepsResult(core, task, sess1, first) {
+  const row = core.getRow(task.id);
+  assert.equal(row.attempt_count, 1);
+  assert.equal(row.attempt_id, first.id);
+  assert.equal(row.session_id, sess1.id);
+  assert.equal(row.claimed_at, null);
+  assert.equal(row.claim_expires_at, null);
+  assert.equal(row.lease_seconds, 30);
+  assert.equal(row.last_heartbeat, 1000);
+  assert.equal(row.result_summary, "first");
+}
+
+function assertSecondAttemptProjectsLease(core, task) {
+  const sess2 = core.ensureSession({ harness: "test", agentId: "a", externalSessionId: "s2", itemId: task.id });
+  const second = core.createAttempt({
+    itemId: task.id, sessionId: sess2.id, status: "gated", claimedAt: 2000,
+    leaseSeconds: 90, result: { summary: "second" },
+  });
+  const row = core.getRow(task.id);
+  assert.equal(row.attempt_count, 2);
+  assert.equal(row.attempt_id, second.id);
+  assert.equal(row.session_id, sess2.id);
+  assert.equal(row.claimed_at, 2000);
+  assert.equal(row.claim_expires_at, 2000 + 90 * 1000);
+  assert.equal(row.lease_seconds, 90);
+  assert.equal(row.last_heartbeat, null);
+  assert.equal(row.result_summary, "second");
+}
+
+function seedGatedAttempt(store, core, task) {
+  const session = core.ensureSession({ harness: "test", agentId: "a", externalSessionId: "s1", itemId: task.id });
+  const gated = core.createAttempt({
+    itemId: task.id, sessionId: session.id, status: "gated", claimedAt: 2000,
+    leaseSeconds: 90, gateRecord: { type: "architecture" },
+  });
+  core.endAttempt(gated.id, { status: "gated", endedAt: 2500 });
+  return { session, gated };
+}
+
+function seedReleasedAttempt(store, core, story) {
+  const plain = store.item.create({
+    kind: "task", parentId: story.id, title: "T2", status: "blocked", emit: false,
+  });
+  const otherSession = core.ensureSession({ harness: "test", agentId: "a", externalSessionId: "s2", itemId: plain.id });
+  const released = core.createAttempt({
+    itemId: plain.id, sessionId: otherSession.id, status: "released", claimedAt: 100,
+    leaseSeconds: 10, endedAt: 200, result: { summary: "x" },
+  });
+  return { plain, released };
+}
+
+function trackEvents(core) {
+  const seen = [];
+  core.setEventHook((id) => seen.push(id));
+  return seen;
+}
+
+function firstEvent(core, epic) {
+  const id1 = core.appendEvent({
+    itemId: epic.id, fromStatus: null, toStatus: "backlog", kind: "epic.created",
+    actor: "atlas", note: "created", payload: { why: "test" }, at: 1234,
+  });
+  return { id1, row: core.eventById(id1) };
+}
+
+function blankEvent(core, epic) {
+  const id2 = core.appendEvent({ itemId: epic.id, toStatus: "ready", at: 1235 });
+  return { id2, blank: core.eventById(id2) };
+}
+
+function defaultedEvent(core, epic) {
+  const before = Date.now();
+  const id3 = core.appendEvent({ itemId: epic.id, toStatus: "backlog" });
+  const after = Date.now();
+  return { before, after, defaulted: core.eventById(id3) };
+}
+
+function assertCreatedSession(core, task) {
+  const created = core.ensureSession({ harness: "h", agentId: "a", externalSessionId: "ext", itemId: task.id });
+  assert.match(created.id, /^SES-/);
+  assert.equal(created.item_id, task.id);
+  assert.equal(created.harness, "h");
+  assert.equal(created.agent_id, "a");
+  assert.equal(created.external_session_id, "ext");
+  assert.equal(created.kind, "claim");
+  assert.equal(created.parent_session_id, null);
+  assert.equal(created.session_key, "h:a:ext");
+  assert.ok(created.created_at > 0);
+  return created;
+}
+
+function assertReusedSession(core, story, created) {
+  const reused = core.ensureSession({
+    harness: "h", agentId: "a", externalSessionId: "ext", itemId: story.id, kind: "system",
+  });
+  assert.equal(reused.id, created.id);
+  assert.equal(reused.item_id, story.id);
+  assert.equal(reused.kind, "claim");
+  assert.equal(reused.parent_session_id, null);
+}
+
+function assertFanoutSession(core, epic, task, created) {
+  const parent = core.ensureSession({ harness: "h", agentId: "parent", externalSessionId: "p", itemId: epic.id });
+  const fanout = core.ensureSession({
+    harness: "h", agentId: "a", externalSessionId: "ext", itemId: task.id, parentSessionId: parent.id,
+  });
+  assert.equal(fanout.id, created.id);
+  assert.equal(fanout.item_id, task.id);
+  assert.equal(fanout.parent_session_id, parent.id);
+  assert.equal(fanout.kind, "fanout");
+  return parent;
+}
+
+function assertKeptFanout(core, epic, task, parent) {
+  const otherParent = core.ensureSession({ harness: "h", agentId: "parent2", externalSessionId: "p2", itemId: epic.id });
+  const kept = core.ensureSession({
+    harness: "h", agentId: "a", externalSessionId: "ext", itemId: task.id, parentSessionId: otherParent.id,
+  });
+  assert.equal(kept.parent_session_id, parent.id);
+  assert.equal(kept.kind, "fanout");
+}
+
+function assertBornFanout(core, task, parent, created) {
+  const separate = core.ensureSession({ harness: "h2", agentId: "a", externalSessionId: "ext", itemId: task.id });
+  assert.notEqual(separate.id, created.id);
+  const bornFanout = core.ensureSession({
+    harness: "h", agentId: "b", externalSessionId: "ext2", itemId: task.id,
+    kind: "claim", parentSessionId: parent.id,
+  });
+  assert.equal(bornFanout.kind, "fanout");
+  assert.equal(bornFanout.parent_session_id, parent.id);
+}
+
+function attemptFixture(store) {
+  const core = coreFor(store);
+  const { story, task } = seed(store);
+  const t2 = store.item.create({ kind: "task", parentId: story.id, title: "T2", emit: false });
+  const session = core.ensureSession({ harness: "h", agentId: "a", externalSessionId: "s", itemId: task.id });
+  return { core, task, t2, session };
+}
+
+function assertSecondAttemptNumbering(core, task, session, a1) {
+  core.endAttempt(a1.id, { status: "done", endedAt: 1500 });
+  const a2 = core.createAttempt({
+    itemId: task.id, sessionId: session.id, status: "gated", claimedAt: 2000, leaseSeconds: 30,
+  });
+  assert.equal(a2.attempt_no, 2);
+  assert.equal(a2.heartbeat_at, null);
+  assert.equal(a2.expires_at, 32000);
+  assert.equal(a2.consumer_id, null);
+  assert.equal(a2.owner_instance, null);
+  assert.equal(a2.lease_epoch, 0);
+  assert.equal(a2.gate_record_json, null);
+  assert.equal(a2.result_json, null);
+}
+
+function assertIndependentNumbering(core, t2) {
+  const other = core.createAttempt({
+    itemId: t2.id, sessionId: core.systemSession(t2.id).id, status: "running",
+    claimedAt: 500, leaseSeconds: 10,
+  });
+  assert.equal(other.attempt_no, 1);
+  assert.equal(other.expires_at, 10500);
+}
+
+function endAttemptFixture(store) {
+  const core = coreFor(store);
+  const { task } = seed(store);
+  const session = core.ensureSession({ harness: "h", agentId: "a", externalSessionId: "s", itemId: task.id });
+  const attempt = core.createAttempt({
+    itemId: task.id, sessionId: session.id, claimedAt: 1000, leaseSeconds: 60,
+    result: { summary: "initial" }, errorType: "initial-error", gateRecord: { type: "architecture" },
+  });
+  return { core, attempt };
+}
+
 test("core exports the status vocabulary and time helper", () => {
   assert.equal(MAX_ATTEMPTS, 3);
   assert.equal(STATUSES_BY_KIND.epic, EPIC_STATUSES);
@@ -93,54 +342,10 @@ test("ancestors walks from an item up to its epic", (t) => {
 test("decorate projects parsed state, sorted tags, hierarchy ids, and empty attempts", (t) => {
   const store = makeStore(t);
   const core = coreFor(store);
-  const epic = store.item.create({
-    kind: "epic", title: "E", priority: 80, ownerTeam: "core", createdBy: "atlas",
-    state: { wait: { kind: "deps" } }, emit: false, tags: ["zeta", "alpha"],
-  });
-  const story = store.item.create({
-    kind: "story", parentId: epic.id, title: "S", emit: false, tags: ["mid", "alto"],
-  });
-  const task = store.item.create({
-    kind: "task", parentId: story.id, title: "T", emit: false, tags: ["build"],
-  });
-
-  const epicRow = core.getRow(epic.id);
-  assert.equal(epicRow.kind, "epic");
-  assert.equal(epicRow.owner_team, "core");
-  assert.equal(epicRow.created_by, "atlas");
-  assert.deepEqual(epicRow.tags, ["alpha", "zeta"]);
-  assert.deepEqual(epicRow.state_json, { wait: { kind: "deps" } });
-  assert.equal(epicRow.story_id, null);
-  assert.equal(epicRow.epic_id, epic.id);
-
-  const storyRow = core.getRow(story.id);
-  assert.deepEqual(storyRow.tags, ["alto", "mid"]);
-  assert.equal(storyRow.story_id, null);
-  assert.equal(storyRow.epic_id, epic.id);
-
-  const row = core.getRow(task.id);
-  assert.equal(row.parent_id, story.id);
-  assert.deepEqual(row.tags, ["build"]);
-  assert.deepEqual(row.state_json, {});
-  assert.deepEqual(row.execution_args, {});
-  assert.ok(row.capabilities.includes("workspace"));
-  assert.deepEqual(row.capabilities_declared, []);
-  assert.deepEqual(row.capabilities_missing, []);
-  assert.equal(row.assigned, null);
-  assert.equal(row.attempt_count, 0);
-  assert.equal(row.claimed_at, null);
-  assert.equal(row.claim_expires_at, null);
-  assert.equal(row.lease_seconds, null);
-  assert.equal(row.last_heartbeat, null);
-  assert.equal(row.gate_type, null);
-  assert.equal(row.blocked_at, null);
-  assert.equal(row.result_summary, null);
-  assert.equal(row.attempt_id, null);
-  assert.equal(row.session_id, null);
-  assert.equal(row.flow_id, null);
-  assert.equal(row.task_run_id, null);
-  assert.equal(row.story_id, story.id);
-  assert.equal(row.epic_id, epic.id);
+  const { epic, story, task } = seedDecorate(store);
+  assertEpicProjection(core.getRow(epic.id), epic);
+  assertStoryProjection(core.getRow(story.id), epic);
+  assertTaskProjection(core.getRow(task.id), story, epic);
 
   store.db.prepare("UPDATE items SET execution_args='not-json' WHERE id=?").run(story.id);
   const malformed = core.getRow(story.id);
@@ -167,59 +372,17 @@ test("decorate projects live and latest attempt lease, session, and result field
   const store = makeStore(t);
   const core = coreFor(store);
   const { task } = seed(store);
-  const sess1 = core.ensureSession({ harness: "test", agentId: "a", externalSessionId: "s1", itemId: task.id });
-  const first = core.createAttempt({
-    itemId: task.id, sessionId: sess1.id, status: "running", claimedAt: 1000,
-    leaseSeconds: 30, result: { summary: "first" },
-  });
-
-  let row = core.getRow(task.id);
-  assert.equal(row.attempt_count, 1);
-  assert.equal(row.attempt_id, first.id);
-  assert.equal(row.session_id, sess1.id);
-  assert.equal(row.claimed_at, 1000);
-  assert.equal(row.claim_expires_at, 1000 + 30 * 1000);
-  assert.equal(row.lease_seconds, 30);
-  assert.equal(row.last_heartbeat, 1000);
-  assert.equal(row.result_summary, "first");
-
+  const { sess1, first } = assertFirstAttemptProjectsLease(core, task);
   core.endAttempt(first.id, { status: "released", endedAt: 1500 });
-  row = core.getRow(task.id);
-  assert.equal(row.attempt_count, 1);
-  assert.equal(row.attempt_id, first.id);
-  assert.equal(row.session_id, sess1.id);
-  assert.equal(row.claimed_at, null);
-  assert.equal(row.claim_expires_at, null);
-  assert.equal(row.lease_seconds, 30);
-  assert.equal(row.last_heartbeat, 1000);
-  assert.equal(row.result_summary, "first");
-
-  const sess2 = core.ensureSession({ harness: "test", agentId: "a", externalSessionId: "s2", itemId: task.id });
-  const second = core.createAttempt({
-    itemId: task.id, sessionId: sess2.id, status: "gated", claimedAt: 2000,
-    leaseSeconds: 90, result: { summary: "second" },
-  });
-  row = core.getRow(task.id);
-  assert.equal(row.attempt_count, 2);
-  assert.equal(row.attempt_id, second.id);
-  assert.equal(row.session_id, sess2.id);
-  assert.equal(row.claimed_at, 2000);
-  assert.equal(row.claim_expires_at, 2000 + 90 * 1000);
-  assert.equal(row.lease_seconds, 90);
-  assert.equal(row.last_heartbeat, null);
-  assert.equal(row.result_summary, "second");
+  assertReleasedAttemptKeepsResult(core, task, sess1, first);
+  assertSecondAttemptProjectsLease(core, task);
 });
 
 test("decorate projects gate metadata only for a blocked item with a gated attempt", (t) => {
   const store = makeStore(t);
   const core = coreFor(store);
   const { story, task } = seed(store);
-  const session = core.ensureSession({ harness: "test", agentId: "a", externalSessionId: "s1", itemId: task.id });
-  const gated = core.createAttempt({
-    itemId: task.id, sessionId: session.id, status: "gated", claimedAt: 2000,
-    leaseSeconds: 90, gateRecord: { type: "architecture" },
-  });
-  core.endAttempt(gated.id, { status: "gated", endedAt: 2500 });
+  const { session, gated } = seedGatedAttempt(store, core, task);
   store.db.prepare("UPDATE item_state SET status='blocked' WHERE item_id=?").run(task.id);
 
   const blockedRow = core.getRow(task.id);
@@ -233,14 +396,7 @@ test("decorate projects gate metadata only for a blocked item with a gated attem
   assert.equal(blockedRow.attempt_id, gated.id);
   assert.equal(blockedRow.session_id, session.id);
 
-  const plain = store.item.create({
-    kind: "task", parentId: story.id, title: "T2", status: "blocked", emit: false,
-  });
-  const otherSession = core.ensureSession({ harness: "test", agentId: "a", externalSessionId: "s2", itemId: plain.id });
-  const released = core.createAttempt({
-    itemId: plain.id, sessionId: otherSession.id, status: "released", claimedAt: 100,
-    leaseSeconds: 10, endedAt: 200, result: { summary: "x" },
-  });
+  const { plain, released } = seedReleasedAttempt(store, core, story);
   const plainRow = core.getRow(plain.id);
   assert.equal(plainRow.gate_type, null);
   assert.equal(plainRow.blocked_at, null);
@@ -310,16 +466,10 @@ test("appendEvent stores payload JSON, fires the hook, and reads back by id", (t
   const store = makeStore(t);
   const core = coreFor(store);
   const { epic } = seed(store);
-  const seen = [];
-  core.setEventHook((id) => seen.push(id));
-
-  const id1 = core.appendEvent({
-    itemId: epic.id, fromStatus: null, toStatus: "backlog", kind: "epic.created",
-    actor: "atlas", note: "created", payload: { why: "test" }, at: 1234,
-  });
+  const seen = trackEvents(core);
+  const { id1, row } = firstEvent(core, epic);
   assert.equal(typeof id1, "number");
   assert.deepEqual(seen, [id1]);
-  const row = core.eventById(id1);
   assert.equal(row.item_id, epic.id);
   assert.equal(row.from_status, null);
   assert.equal(row.to_status, "backlog");
@@ -330,21 +480,15 @@ test("appendEvent stores payload JSON, fires the hook, and reads back by id", (t
   assert.equal(row.created_at, 1234);
   assert.equal(row.attempt_id, null);
   assert.equal(row.session_id, null);
-
-  const id2 = core.appendEvent({ itemId: epic.id, toStatus: "ready", at: 1235 });
+  const { id2, blank } = blankEvent(core, epic);
   assert.deepEqual(seen, [id1, id2]);
-  const blank = core.eventById(id2);
   assert.equal(blank.kind, null);
   assert.equal(blank.actor, null);
   assert.equal(blank.note, null);
   assert.equal(blank.payload_json, null);
-
   core.setEventHook(null);
-  const before = Date.now();
-  const id3 = core.appendEvent({ itemId: epic.id, toStatus: "backlog" });
-  const after = Date.now();
+  const { before, after, defaulted } = defaultedEvent(core, epic);
   assert.deepEqual(seen, [id1, id2]);
-  const defaulted = core.eventById(id3);
   assert.ok(defaulted.created_at >= before && defaulted.created_at <= after);
   assert.equal(core.eventById(999999), null);
 });
@@ -388,50 +532,11 @@ test("ensureSession reuses identity, retargets the item, and promotes a fanout",
   const store = makeStore(t);
   const core = coreFor(store);
   const { epic, story, task } = seed(store);
-
-  const created = core.ensureSession({ harness: "h", agentId: "a", externalSessionId: "ext", itemId: task.id });
-  assert.match(created.id, /^SES-/);
-  assert.equal(created.item_id, task.id);
-  assert.equal(created.harness, "h");
-  assert.equal(created.agent_id, "a");
-  assert.equal(created.external_session_id, "ext");
-  assert.equal(created.kind, "claim");
-  assert.equal(created.parent_session_id, null);
-  assert.equal(created.session_key, "h:a:ext");
-  assert.ok(created.created_at > 0);
-
-  const reused = core.ensureSession({
-    harness: "h", agentId: "a", externalSessionId: "ext", itemId: story.id, kind: "system",
-  });
-  assert.equal(reused.id, created.id);
-  assert.equal(reused.item_id, story.id);
-  assert.equal(reused.kind, "claim");
-  assert.equal(reused.parent_session_id, null);
-
-  const parent = core.ensureSession({ harness: "h", agentId: "parent", externalSessionId: "p", itemId: epic.id });
-  const fanout = core.ensureSession({
-    harness: "h", agentId: "a", externalSessionId: "ext", itemId: task.id, parentSessionId: parent.id,
-  });
-  assert.equal(fanout.id, created.id);
-  assert.equal(fanout.item_id, task.id);
-  assert.equal(fanout.parent_session_id, parent.id);
-  assert.equal(fanout.kind, "fanout");
-
-  const otherParent = core.ensureSession({ harness: "h", agentId: "parent2", externalSessionId: "p2", itemId: epic.id });
-  const kept = core.ensureSession({
-    harness: "h", agentId: "a", externalSessionId: "ext", itemId: task.id, parentSessionId: otherParent.id,
-  });
-  assert.equal(kept.parent_session_id, parent.id);
-  assert.equal(kept.kind, "fanout");
-
-  const separate = core.ensureSession({ harness: "h2", agentId: "a", externalSessionId: "ext", itemId: task.id });
-  assert.notEqual(separate.id, created.id);
-  const bornFanout = core.ensureSession({
-    harness: "h", agentId: "b", externalSessionId: "ext2", itemId: task.id,
-    kind: "claim", parentSessionId: parent.id,
-  });
-  assert.equal(bornFanout.kind, "fanout");
-  assert.equal(bornFanout.parent_session_id, parent.id);
+  const created = assertCreatedSession(core, task);
+  assertReusedSession(core, story, created);
+  const parent = assertFanoutSession(core, epic, task, created);
+  assertKeptFanout(core, epic, task, parent);
+  assertBornFanout(core, task, parent, created);
 });
 
 test("systemSession creates a reusable system session per identity", (t) => {
@@ -457,11 +562,7 @@ test("systemSession creates a reusable system session per identity", (t) => {
 
 test("createAttempt numbers attempts monotonically and sets heartbeat only for non-gated", (t) => {
   const store = makeStore(t);
-  const core = coreFor(store);
-  const { story, task } = seed(store);
-  const t2 = store.item.create({ kind: "task", parentId: story.id, title: "T2", emit: false });
-  const session = core.ensureSession({ harness: "h", agentId: "a", externalSessionId: "s", itemId: task.id });
-
+  const { core, task, t2, session } = attemptFixture(store);
   const a1 = core.createAttempt({
     itemId: task.id, sessionId: session.id, status: "running", claimedAt: 1000,
     leaseSeconds: 60, consumerId: "c1", ownerInstance: "i1", leaseEpoch: 4,
@@ -482,38 +583,13 @@ test("createAttempt numbers attempts monotonically and sets heartbeat only for n
   assert.equal(a1.consumer_id, "c1");
   assert.equal(a1.owner_instance, "i1");
   assert.equal(a1.lease_epoch, 4);
-
-  core.endAttempt(a1.id, { status: "done", endedAt: 1500 });
-  const a2 = core.createAttempt({
-    itemId: task.id, sessionId: session.id, status: "gated", claimedAt: 2000, leaseSeconds: 30,
-  });
-  assert.equal(a2.attempt_no, 2);
-  assert.equal(a2.heartbeat_at, null);
-  assert.equal(a2.expires_at, 32000);
-  assert.equal(a2.consumer_id, null);
-  assert.equal(a2.owner_instance, null);
-  assert.equal(a2.lease_epoch, 0);
-  assert.equal(a2.gate_record_json, null);
-  assert.equal(a2.result_json, null);
-
-  const other = core.createAttempt({
-    itemId: t2.id, sessionId: core.systemSession(t2.id).id, status: "running",
-    claimedAt: 500, leaseSeconds: 10,
-  });
-  assert.equal(other.attempt_no, 1);
-  assert.equal(other.expires_at, 10500);
+  assertSecondAttemptNumbering(core, task, session, a1);
+  assertIndependentNumbering(core, t2);
 });
 
 test("endAttempt uses COALESCE to preserve or overwrite result fields and defaults endedAt", (t) => {
   const store = makeStore(t);
-  const core = coreFor(store);
-  const { task } = seed(store);
-  const session = core.ensureSession({ harness: "h", agentId: "a", externalSessionId: "s", itemId: task.id });
-  const attempt = core.createAttempt({
-    itemId: task.id, sessionId: session.id, claimedAt: 1000, leaseSeconds: 60,
-    result: { summary: "initial" }, errorType: "initial-error", gateRecord: { type: "architecture" },
-  });
-
+  const { core, attempt } = endAttemptFixture(store);
   core.endAttempt(attempt.id, { status: "failed", endedAt: 2000 });
   let row = store.db.prepare("SELECT * FROM attempts WHERE id=?").get(attempt.id);
   assert.equal(row.status, "failed");
@@ -521,25 +597,19 @@ test("endAttempt uses COALESCE to preserve or overwrite result fields and defaul
   assert.deepEqual(JSON.parse(row.result_json), { summary: "initial" });
   assert.equal(row.error_type, "initial-error");
   assert.equal(row.gate_type, "architecture");
-
-  core.endAttempt(attempt.id, {
-    status: "done", endedAt: 3000, result: { summary: "final" },
-    errorType: "timeout", gateRecord: { type: "release" },
-  });
+  core.endAttempt(attempt.id, { status: "done", endedAt: 3000, result: { summary: "final" }, errorType: "timeout", gateRecord: { type: "release" } });
   row = store.db.prepare("SELECT * FROM attempts WHERE id=?").get(attempt.id);
   assert.equal(row.status, "done");
   assert.equal(row.ended_at, 3000);
   assert.equal(row.result_summary, "final");
   assert.equal(row.error_type, "timeout");
   assert.equal(row.gate_type, "release");
-
   const before = Date.now();
   core.endAttempt(attempt.id, { status: "cancelled" });
   const after = Date.now();
   row = store.db.prepare("SELECT * FROM attempts WHERE id=?").get(attempt.id);
   assert.equal(row.status, "cancelled");
   assert.ok(row.ended_at >= before && row.ended_at <= after);
-
   core.endAttempt("ATT-missing", { status: "done" });
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM attempts").get().n, 1);
 });

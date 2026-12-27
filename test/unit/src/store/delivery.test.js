@@ -11,12 +11,17 @@ function admit(store, task, harness = "h1") {
   }).id;
 }
 
-test("delivery.ensure creates one pending row per grain and coalesces eventId", (t) => {
-  const store = makeStore(t);
+function seedPendingDelivery(store) {
   const { task } = seedHierarchy(store);
   const admissionId = admit(store, task);
-
   const row = store.delivery.ensure({ admissionId, attemptNo: 1, consumerId: "c1", at: 100 });
+  return { admissionId, row };
+}
+
+test("delivery.ensure creates one pending row per grain and coalesces eventId", (t) => {
+  const store = makeStore(t);
+  const { admissionId, row } = seedPendingDelivery(store);
+
   assert.equal(row.status, "pending");
   assert.equal(row.attempts, 0);
   assert.equal(row.next_at, 100);
@@ -124,24 +129,33 @@ test("delivery.releaseStale returns stale delivering rows to pending without tou
   assert.equal(store.delivery.get(pending.id).updated_at, 50);
 });
 
-test("delivery.recordAttempt stores attempts and attempt queries split pending from all", (t) => {
-  const store = makeStore(t);
+function seedConsumers(store) {
   const { task } = seedHierarchy(store);
-  const a1 = admit(store, task, "h1");
+  const admissionId = admit(store, task);
+  const c1 = store.delivery.ensure({ admissionId, attemptNo: 1, consumerId: "c1", at: 100 });
+  const c2 = store.delivery.ensure({ admissionId, attemptNo: 1, consumerId: "c2", at: 200 });
+  const otherAttempt = store.delivery.ensure({ admissionId, attemptNo: 2, consumerId: "c1", at: 50 });
+  return { a1: admissionId, c1, c2, otherAttempt };
+}
 
-  const c1 = store.delivery.ensure({ admissionId: a1, attemptNo: 1, consumerId: "c1", at: 100 });
-  const c2 = store.delivery.ensure({ admissionId: a1, attemptNo: 1, consumerId: "c2", at: 200 });
-  const otherAttempt = store.delivery.ensure({ admissionId: a1, attemptNo: 2, consumerId: "c1", at: 50 });
-
+function recordAttempts(store, deliveryId) {
   store.delivery.recordAttempt({
-    deliveryId: c1.id,
+    deliveryId,
     attemptNo: 1,
     status: "failed",
     responseStatus: 500,
     error: "timeout",
     at: 110,
   });
-  store.delivery.recordAttempt({ deliveryId: c1.id, attemptNo: 2, status: "ok", at: 120 });
+  store.delivery.recordAttempt({ deliveryId, attemptNo: 2, status: "ok", at: 120 });
+}
+
+test("delivery.recordAttempt stores attempts and attempt queries split pending from all", (t) => {
+  const store = makeStore(t);
+  const { a1, c1, c2, otherAttempt } = seedConsumers(store);
+
+  recordAttempts(store, c1.id);
+
   const attempts = store.db.prepare("SELECT * FROM webhook_delivery_attempts ORDER BY id").all();
   assert.equal(attempts.length, 2);
   assert.equal(attempts[0].delivery_id, c1.id);
@@ -269,8 +283,7 @@ test("delivery.settleOrphans marks only handed-off rows past their lease as dead
   assert.equal(store.delivery.get(fresh.id).status, "dead");
 });
 
-test("delivery running queries count distinct admissions within the lease window", (t) => {
-  const store = makeStore(t);
+function seedRunningDeliveries(store) {
   const { story, task } = seedHierarchy(store);
   const task2 = store.task.create({
     storyId: story.id,
@@ -281,11 +294,16 @@ test("delivery running queries count distinct admissions within the lease window
   });
   const a1 = admit(store, task, "h1");
   const a2 = admit(store, task2, "h1");
-
   store.delivery.markRunning({ admissionId: a1, attemptNo: 1, consumerId: "c1", at: 100 });
   store.delivery.markRunning({ admissionId: a1, attemptNo: 2, consumerId: "c1", at: 200 });
   store.delivery.markRunning({ admissionId: a1, attemptNo: 1, consumerId: "c2", at: 300 });
   store.delivery.markRunning({ admissionId: a2, attemptNo: 1, consumerId: "c1", at: 400 });
+  return { task, task2, a1, a2 };
+}
+
+test("delivery running queries count distinct admissions within the lease window", (t) => {
+  const store = makeStore(t);
+  const { task, task2, a1, a2 } = seedRunningDeliveries(store);
 
   assert.deepEqual(new Set(store.delivery.liveItemIds()), new Set([task.id, task2.id]));
   assert.deepEqual(store.delivery.liveItemIds({ after: 400 }), [task2.id]);
