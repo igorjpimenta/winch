@@ -1,14 +1,14 @@
-export function createRepoScope({ db, workspace, settings }) {
-  // The worktree is inside the workspace directory, so the dependency is
-  // structural: without a workspace row there is no path to own and
-  // `workspace.drop` would delete the tree out from under the row.
-  function owningWorkspace(itemId) {
-    if (!settings.enabled("workspace")) throw new Error("repo: workspace is off — repo cannot exist without it");
-    const row = workspace.ensure(itemId);
-    if (!row) throw new Error(`repo: no workspace for ${itemId}`);
-    return row;
-  }
+// The worktree is inside the workspace directory, so the dependency is
+// structural: without a workspace row there is no path to own and
+// `workspace.drop` would delete the tree out from under the row.
+function owningWorkspace({ workspace, settings, itemId }) {
+  if (!settings.enabled("workspace")) throw new Error("repo: workspace is off — repo cannot exist without it");
+  const row = workspace.ensure(itemId);
+  if (!row) throw new Error(`repo: no workspace for ${itemId}`);
+  return row;
+}
 
+export function createRepoScope({ db, workspace, settings }) {
   // A story binds its tasks, an epic the tasks under its stories. `--item` is
   // the same function with one element, so the bulk path cannot diverge.
   function taskIds({ itemId, storyId, epicId } = {}) {
@@ -32,5 +32,5 @@ export function createRepoScope({ db, workspace, settings }) {
     throw new Error("repo: one of --item, --story or --epic is required");
   }
 
-  return { owningWorkspace, taskIds };
+  return { owningWorkspace: (itemId) => owningWorkspace({ workspace, settings, itemId }), taskIds };
 }

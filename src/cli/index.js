@@ -27,6 +27,18 @@ const COMMANDS = {
   plugins: runPluginsCommand,
 };
 
+// Plugin discovery happens for every DB-backed command; a broken plugin
+// environment fails the command before the store opens.
+async function loadPluginPlan() {
+  try {
+    return await loadPlugins({
+      logger: { info: () => {}, warn: (...a) => console.error(...a) },
+    });
+  } catch (err) {
+    fail(String(err?.message ?? err), 1);
+  }
+}
+
 export async function runCli(argv) {
   const [cmd, ...rest] = argv;
   if (cmd === undefined || cmd === "--help" || cmd === "-h" || cmd === "help") {
@@ -37,14 +49,7 @@ export async function runCli(argv) {
     await runDoctorCommand({ rest });
     return;
   }
-  let plan;
-  try {
-    plan = await loadPlugins({
-      logger: { info: () => {}, warn: (...a) => console.error(...a) },
-    });
-  } catch (err) {
-    fail(String(err?.message ?? err), 1);
-  }
+  const plan = await loadPluginPlan();
   const logger = makeLogger();
   const openStore = (explicitConfig) => createStore({
     dbPath: resolveDbPath(),

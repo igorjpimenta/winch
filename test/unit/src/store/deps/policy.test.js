@@ -72,18 +72,25 @@ test("addDep allows a diamond DAG", (t) => {
   assert.equal(store.dep.all().length, 4);
 });
 
-test("addDep respects config.dfsNodes while searching for cycles", (t) => {
+function makeDfsStore(t, dfsNodes) {
   const dir = mkdtempSync(path.join(tmpdir(), "winch-policy-"));
-  const store = createStore({ dbPath: path.join(dir, "store.sqlite"), config: { dfsNodes: 2 } });
+  const store = createStore({ dbPath: path.join(dir, "store.sqlite"), config: { dfsNodes } });
   t.after(() => {
     store.close();
     rmSync(dir, { recursive: true, force: true });
   });
+  return store;
+}
+
+function seedPolicyTasks(store, names) {
   const epic = store.epic.create({ title: "E", status: "in_progress" });
   const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
-  const a = addTask(store, story, "a");
-  const b = addTask(store, story, "b");
-  const c = addTask(store, story, "c");
+  return names.map((name) => addTask(store, story, name));
+}
+
+test("addDep respects config.dfsNodes while searching for cycles", (t) => {
+  const store = makeDfsStore(t, 2);
+  const [a, b, c] = seedPolicyTasks(store, ["a", "b", "c"]);
   assert.deepEqual(addDep(store, a.id, b.id), { ok: true });
   assert.deepEqual(addDep(store, b.id, c.id), { ok: true });
   const cycle = addDep(store, c.id, a.id);
@@ -91,18 +98,8 @@ test("addDep respects config.dfsNodes while searching for cycles", (t) => {
   assert.equal(cycle.code, "cycle");
   assert.deepEqual(cycle.path, [c.id, a.id, b.id, c.id]);
 
-  const deepDir = mkdtempSync(path.join(tmpdir(), "winch-policy-"));
-  const deepStore = createStore({ dbPath: path.join(deepDir, "store.sqlite"), config: { dfsNodes: 2 } });
-  t.after(() => {
-    deepStore.close();
-    rmSync(deepDir, { recursive: true, force: true });
-  });
-  const deepEpic = deepStore.epic.create({ title: "E", status: "in_progress" });
-  const deepStory = deepStore.story.create({ epicId: deepEpic.id, title: "S", status: "in_progress" });
-  const d1 = addTask(deepStore, deepStory, "d1");
-  const d2 = addTask(deepStore, deepStory, "d2");
-  const d3 = addTask(deepStore, deepStory, "d3");
-  const d4 = addTask(deepStore, deepStory, "d4");
+  const deepStore = makeDfsStore(t, 2);
+  const [d1, d2, d3, d4] = seedPolicyTasks(deepStore, ["d1", "d2", "d3", "d4"]);
   assert.deepEqual(addDep(deepStore, d1.id, d2.id), { ok: true });
   assert.deepEqual(addDep(deepStore, d2.id, d3.id), { ok: true });
   assert.deepEqual(addDep(deepStore, d3.id, d4.id), { ok: true });

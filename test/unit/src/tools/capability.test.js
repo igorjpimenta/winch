@@ -8,6 +8,14 @@ let h;
 beforeEach(() => { h = makeHarness("winch-cap-"); });
 afterEach(() => h.teardown());
 
+async function registerRemote(raw) {
+  const added = await h.call("backlog_capability_admin", {
+    capability: "repo", verb: "remote_add", args: { remote: raw },
+  }, ATLAS);
+  assert.equal(added.details.status, "ok");
+  return JSON.parse(added.content[0].text);
+}
+
 test("backlog_capability_list names what the deployment implements and whether it is on", async () => {
   const res = await h.call("backlog_capability_list", {}, ATLAS);
   assert.equal(res.details.status, "ok");
@@ -134,11 +142,7 @@ test("bind admits only registered keys; admin refuses bind and supports remote_a
   assert.equal(refused.details.reason, "rejected");
   assert.match(refused.content[0].text, /not a registered remote/);
 
-  const added = await h.call("backlog_capability_admin", {
-    capability: "repo", verb: "remote_add", args: { remote: raw },
-  }, ATLAS);
-  assert.equal(added.details.status, "ok");
-  const registered = JSON.parse(added.content[0].text);
+  const registered = await registerRemote(raw);
 
   const bound = await h.call("backlog_capability_bind", {
     capability: "repo", verb: "bind", itemId: task.id, args: { remote: registered.id, base: "trunk" },
@@ -240,9 +244,21 @@ test("workspace provision repairs a missing directory and is a no-op when presen
   assert.ok(body.path);
 });
 
-test("read verbs: list returns rows with disk truth, check reports without cloning, read returns the row", async () => {
+function seedBoundRepo(prefix) {
   const { task } = h.seedReadyTask();
-  h.store.repo.bind({ itemId: task.id, remote: `/tmp/winch-missing-${task.id}` });
+  h.store.repo.bind({ itemId: task.id, remote: `${prefix}-${task.id}` });
+  return task;
+}
+
+async function assertReadRejectsPrepare(itemId) {
+  const wrong = await h.call("backlog_capability_read", {
+    name: "repo", verb: "checkout", itemId,
+  }, ATLAS);
+  assert.match(wrong.content[0].text, /repo: checkout is a prepare verb — call backlog_capability_prepare/);
+}
+
+test("read verbs: list returns rows with disk truth, check reports without cloning, read returns the row", async () => {
+  const task = seedBoundRepo("/tmp/winch-missing");
 
   const listed = await h.call("backlog_capability_read", {
     name: "repo", verb: "list", args: { itemId: task.id },
@@ -266,10 +282,7 @@ test("read verbs: list returns rows with disk truth, check reports without cloni
   assert.equal(row.details.status, "ok");
   assert.equal(JSON.parse(row.content[0].text).declared, false);
 
-  const wrong = await h.call("backlog_capability_read", {
-    name: "repo", verb: "checkout", itemId: task.id,
-  }, ATLAS);
-  assert.match(wrong.content[0].text, /repo: checkout is a prepare verb — call backlog_capability_prepare/);
+  await assertReadRejectsPrepare(task.id);
 });
 
 test("admin prune reports without deleting when dryRun", async () => {

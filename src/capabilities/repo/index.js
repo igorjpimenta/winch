@@ -136,6 +136,13 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
     return db.prepare("SELECT * FROM repos WHERE id=?").get(id) ?? null;
   }
 
+  const wired = wireRepo({ db, now, appendEvent, jsonIn, workspace, defaultRepoRoot, get, getRepo });
+  return repoApi({ get, getRepo, wired });
+}
+
+// Each layer factory above builds one slice of the repo capability; wiring
+// them together here keeps createRepoLayer a composition, not a build site.
+function wireRepo({ db, now, appendEvent, jsonIn, workspace, defaultRepoRoot, get, getRepo }) {
   const { adoptable, adopt } = createAdoption({ db, appendEvent, getRepo });
   const settings = createRepoSettings({ db, jsonIn, defaultRepoRoot });
   const scope = createRepoScope({ db, workspace, settings });
@@ -144,7 +151,12 @@ export function createRepoLayer({ core, workspace, defaultRepoRoot }) {
   const checkout = createRepoCheckout({ db, now, settings, scope, get, getRepo, adopt });
   const reads = createRepoReads({ db, scope, adoptable });
   const maintenance = createRepoMaintenance({ db, now, appendEvent, get });
+  return { adoptable, adopt, settings, scope, remotes, bind, checkout, reads, maintenance };
+}
 
+// The public layer surface, assembled once so no member is forgotten.
+function repoApi({ get, getRepo, wired }) {
+  const { adoptable, settings, scope, remotes, bind, checkout, reads, maintenance } = wired;
   // No state change here, so a wake cannot resurrect a capability that is off
   // and a read never provisions.
   function ensure(itemId) {

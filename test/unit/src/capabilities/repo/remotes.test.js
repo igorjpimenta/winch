@@ -16,6 +16,23 @@ function makeRemotes(t, adoptable = () => ({ adoptable: false })) {
   return { store, db: store.db, settings, getRepo, remotes };
 }
 
+function makeRemoteListScenario(t) {
+  const a = "/tmp/winch/remotes-a";
+  const aKey = path.resolve(a);
+  const b = "/tmp/winch/remotes-b";
+  const { store, remotes, settings } = makeRemotes(t, (id) =>
+    id === aKey ? { adoptable: true, to: "github.com/Acme/Site" } : { adoptable: false, reason: "no-origin" });
+  const { task } = seedHierarchy(store);
+
+  remotes.remoteAdd({ remote: a, at: 100 });
+  remotes.remoteAdd({ remote: "https://git:secret@github.com/Acme/Site.git", at: 200 });
+  const gitDir = settings.gitDirFor(aKey);
+  mkdirSync(gitDir, { recursive: true });
+  writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+  store.repo.bind({ itemId: task.id, remote: a });
+  return { remotes, aKey };
+}
+
 test("resolveRemote accepts a known key or a new URL", (t) => {
   const { remotes } = makeRemotes(t);
 
@@ -97,19 +114,7 @@ test("remoteAdd reports whether the clone already has a HEAD marker", (t) => {
 });
 
 test("remoteList reports disk truth, checkout counts, unpushed refs and adoptability", (t) => {
-  const a = "/tmp/winch/remotes-a";
-  const aKey = path.resolve(a);
-  const b = "/tmp/winch/remotes-b";
-  const { store, remotes, settings } = makeRemotes(t, (id) =>
-    id === aKey ? { adoptable: true, to: "github.com/Acme/Site" } : { adoptable: false, reason: "no-origin" });
-  const { task } = seedHierarchy(store);
-
-  remotes.remoteAdd({ remote: a, at: 100 });
-  remotes.remoteAdd({ remote: "https://git:secret@github.com/Acme/Site.git", at: 200 });
-  const gitDir = settings.gitDirFor(aKey);
-  mkdirSync(gitDir, { recursive: true });
-  writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
-  store.repo.bind({ itemId: task.id, remote: a });
+  const { remotes, aKey } = makeRemoteListScenario(t);
 
   const listed = remotes.remoteList();
   assert.deepEqual(listed.map((row) => row.id), [aKey, "github.com/Acme/Site"]);

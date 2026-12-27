@@ -120,28 +120,30 @@ async function waitForServer(port) {
   throw new Error(`winch MCP server did not answer on ${port}`);
 }
 
-function runHarness(prompt, { continueSession }) {
-  const bin = "opencode";
-  // A private server keeps the run off the user's background service, which
-  // would otherwise read the real config instead of the scratch roots.
+// A private server keeps the run off the user's background service, which
+// would otherwise read the real config instead of the scratch roots.
+function harnessChild(prompt, { continueSession }) {
   const argv = ["run", "--auto", "--standalone"];
   if (continueSession) argv.push("--continue");
   argv.push(prompt);
+  return spawn("opencode", argv, {
+    cwd: project,
+    // All three roots must point into the scratch tree. Without the data
+    // and state ones the harness reads the real ~/.local/share/opencode,
+    // so the copied auth is dead and the run writes into live state.
+    env: {
+      ...process.env,
+      XDG_CONFIG_HOME: cfgHome,
+      XDG_DATA_HOME: dataHome,
+      XDG_STATE_HOME: stateHome,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
 
+function runHarness(prompt, { continueSession }) {
+  const child = harnessChild(prompt, { continueSession });
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, argv, {
-      cwd: project,
-      // All three roots must point into the scratch tree. Without the data
-      // and state ones the harness reads the real ~/.local/share/opencode,
-      // so the copied auth is dead and the run writes into live state.
-      env: {
-        ...process.env,
-        XDG_CONFIG_HOME: cfgHome,
-        XDG_DATA_HOME: dataHome,
-        XDG_STATE_HOME: stateHome,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {

@@ -512,6 +512,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | Delivery backoff / max / attempts / failure threshold / claim lease | `WINCH_DISPATCH_DELIVERY_BACKOFF_MS` / `WINCH_DISPATCH_DELIVERY_MAX_BACKOFF_MS` / `WINCH_DISPATCH_DELIVERY_MAX_ATTEMPTS` / `WINCH_DISPATCH_DELIVERY_FAILURE_THRESHOLD` / `WINCH_DISPATCH_DELIVERY_LEASE_MS` | 30000 / 300000 ms / 5 / 4 / 300000 ms |
 | Webhook delivery timeout | `WINCH_WEBHOOK_TIMEOUT_MS` | 3000 ms |
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
+| Dispatch notify base URL | `WINCH_DISPATCH_URL` | `http://127.0.0.1:$WINCH_DISPATCH_PORT` |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
 | MCP HTTP proxied Host allowlist (comma-separated hostnames) | `WINCH_ALLOWED_HOSTS` | unset (loopback, IP literals and the bound host only) |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |

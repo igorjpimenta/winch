@@ -41,31 +41,68 @@ function createdRepo(overrides = {}) {
   };
 }
 
-test("validateCreateArgs applies defaults and rejects unsafe names and flags before network", () => {
-  assert.deepEqual(validateCreateArgs({ name: "New-Repo_1.test" }), {
-    name: "New-Repo_1.test",
-    owner: null,
-    description: undefined,
-    isPrivate: true,
-    autoInit: true,
-    checkout: true,
-  });
-  assert.deepEqual(validateCreateArgs({
-    name: " site ",
-    owner: "acme-org",
-    description: "desc",
-    private: false,
-    auto_init: false,
-    checkout: false,
-  }), {
-    name: "site",
-    owner: "acme-org",
-    description: "desc",
-    isPrivate: false,
-    autoInit: false,
-    checkout: false,
-  });
+function failCheckout(store) {
+  store.repo.checkout = async (opts) => {
+    const row = store.repo.get(opts.itemId);
+    store.db.prepare("UPDATE repo_checkouts SET state='failed', error=? WHERE id=?").run("fatal: clone failed", row.id);
+    return store.repo.get(opts.itemId);
+  };
+}
 
+function assertCheckoutTokenEnv(checkoutEnv, token) {
+  assert.equal(checkoutEnv.GIT_CONFIG_COUNT, "2");
+  assert.equal(checkoutEnv.GIT_CONFIG_KEY_0, "a.b");
+  assert.equal(checkoutEnv.GIT_CONFIG_KEY_1, "http.https://github.com/.extraHeader");
+  assert.equal(checkoutEnv.GIT_CONFIG_VALUE_1, authHeader(token));
+  assert.equal(checkoutEnv.GIT_TERMINAL_PROMPT, "0");
+  assert.equal(JSON.stringify(checkoutEnv).includes(token), false);
+}
+
+function assertCreateResult(result, task, store) {
+  assert.equal(result.itemId, task.id);
+  assert.equal(result.host, HOST);
+  assert.equal(result.owner, "acme");
+  assert.equal(result.repo, "new-app");
+  assert.equal(result.key, "github.com/acme/new-app");
+  assert.equal(result.url, "https://github.com/acme/new-app");
+  assert.equal(result.private, true);
+  assert.equal(result.branch, `winch/${task.id}`);
+  assert.equal(result.base, "trunk");
+  assert.equal(result.state, "ready");
+  assert.equal(result.error, null);
+  assert.equal(result.checkedOut, true);
+  assert.equal(result.created, true);
+  assert.equal(result.path, store.repo.get(task.id).path);
+}
+
+function createRepoFetch(token) {
+  return fakeFetch(({ url, opts }) => {
+    assert.equal(url, "https://api.github.com/user/repos");
+    assert.equal(opts.method, "POST");
+    assert.equal(opts.headers.authorization, `Bearer ${token}`);
+    assert.equal(opts.headers.accept, "application/vnd.github+json");
+    assert.deepEqual(JSON.parse(opts.body), {
+      name: "new-app", private: true, auto_init: true, description: "New application",
+    });
+    return response(201, createdRepo({ default_branch: "trunk" }));
+  });
+}
+
+function orgRepoFetch() {
+  return fakeFetch(({ url, opts }) => {
+    assert.equal(url, "https://api.github.com/orgs/acme-org/repos");
+    assert.deepEqual(JSON.parse(opts.body), { name: "empty-repo", private: false, auto_init: false });
+    return response(201, {
+      name: "empty-repo",
+      full_name: "acme-org/empty-repo",
+      owner: { login: "acme-org" },
+      default_branch: null,
+      private: false,
+    });
+  });
+}
+
+function assertCreateArgThrows() {
   assert.throws(() => validateCreateArgs(null), /args must be an object/);
   assert.throws(() => validateCreateArgs([]), /args must be an object/);
   assert.throws(() => validateCreateArgs({}), /name is required/);
@@ -86,6 +123,22 @@ test("validateCreateArgs applies defaults and rejects unsafe names and flags bef
     () => validateCreateArgs({ name: "site", auto_init: false, checkout: true }),
     /auto_init must be true when checkout is true/,
   );
+}
+
+test("validateCreateArgs applies defaults and rejects unsafe names and flags before network", () => {
+  assert.deepEqual(validateCreateArgs({ name: "New-Repo_1.test" }), {
+    name: "New-Repo_1.test", owner: null, description: undefined,
+    isPrivate: true, autoInit: true, checkout: true,
+  });
+  assert.deepEqual(validateCreateArgs({
+    name: " site ", owner: "acme-org", description: "desc",
+    private: false, auto_init: false, checkout: false,
+  }), {
+    name: "site", owner: "acme-org", description: "desc",
+    isPrivate: false, autoInit: false, checkout: false,
+  });
+
+  assertCreateArgThrows();
 });
 
 test("createGitHubRepo posts to /user/repos, binds the remote and checks out with token env", async (t) => {
@@ -93,60 +146,20 @@ test("createGitHubRepo posts to /user/repos, binds the remote and checks out wit
   const { task } = seedTask(store);
   const checkoutCalls = captureReadyCheckout(store);
   const token = "gho_create_secret";
-  const fetchImpl = fakeFetch(({ url, opts }) => {
-    assert.equal(url, "https://api.github.com/user/repos");
-    assert.equal(opts.method, "POST");
-    assert.equal(opts.headers.authorization, `Bearer ${token}`);
-    assert.equal(opts.headers.accept, "application/vnd.github+json");
-    assert.deepEqual(JSON.parse(opts.body), {
-      name: "new-app",
-      private: true,
-      auto_init: true,
-      description: "New application",
-    });
-    return response(201, createdRepo({ default_branch: "trunk" }));
-  });
-  const baseEnv = {
-    PATH: "/bin",
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "a.b",
-    GIT_CONFIG_VALUE_0: "c",
-  };
+  const fetchImpl = createRepoFetch(token);
+  const baseEnv = { PATH: "/bin", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "a.b", GIT_CONFIG_VALUE_0: "c" };
 
   const result = await createGitHubRepo({
-    store,
-    itemId: task.id,
-    args: { name: "new-app", description: "New application" },
-    state: { connected: true, token },
-    env: baseEnv,
-    fetchImpl,
+    store, itemId: task.id, args: { name: "new-app", description: "New application" },
+    state: { connected: true, token }, env: baseEnv, fetchImpl,
   });
 
   assert.equal(fetchImpl.calls.length, 1);
-  assert.equal(result.itemId, task.id);
-  assert.equal(result.host, HOST);
-  assert.equal(result.owner, "acme");
-  assert.equal(result.repo, "new-app");
-  assert.equal(result.key, "github.com/acme/new-app");
-  assert.equal(result.url, "https://github.com/acme/new-app");
-  assert.equal(result.private, true);
-  assert.equal(result.branch, `winch/${task.id}`);
-  assert.equal(result.base, "trunk");
-  assert.equal(result.state, "ready");
-  assert.equal(result.error, null);
-  assert.equal(result.checkedOut, true);
-  assert.equal(result.created, true);
-  assert.equal(result.path, store.repo.get(task.id).path);
+  assertCreateResult(result, task, store);
 
   assert.equal(checkoutCalls.length, 1);
   assert.equal(checkoutCalls[0].itemId, task.id);
-  const checkoutEnv = checkoutCalls[0].env;
-  assert.equal(checkoutEnv.GIT_CONFIG_COUNT, "2");
-  assert.equal(checkoutEnv.GIT_CONFIG_KEY_0, "a.b");
-  assert.equal(checkoutEnv.GIT_CONFIG_KEY_1, "http.https://github.com/.extraHeader");
-  assert.equal(checkoutEnv.GIT_CONFIG_VALUE_1, authHeader(token));
-  assert.equal(checkoutEnv.GIT_TERMINAL_PROMPT, "0");
-  assert.equal(JSON.stringify(checkoutEnv).includes(token), false);
+  assertCheckoutTokenEnv(checkoutCalls[0].env, token);
 
   const bound = store.repo.get(task.id);
   assert.equal(bound.repo_id, "github.com/acme/new-app");
@@ -159,34 +172,12 @@ test("createGitHubRepo targets /orgs/{owner}/repos and skips checkout when asked
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
   const checkoutCalls = captureReadyCheckout(store);
-  const fetchImpl = fakeFetch(({ url, opts }) => {
-    assert.equal(url, "https://api.github.com/orgs/acme-org/repos");
-    assert.deepEqual(JSON.parse(opts.body), {
-      name: "empty-repo",
-      private: false,
-      auto_init: false,
-    });
-    return response(201, {
-      name: "empty-repo",
-      full_name: "acme-org/empty-repo",
-      owner: { login: "acme-org" },
-      default_branch: null,
-      private: false,
-    });
-  });
+  const fetchImpl = orgRepoFetch();
 
   const result = await createGitHubRepo({
-    store,
-    itemId: task.id,
-    args: {
-      name: "empty-repo",
-      owner: "acme-org",
-      private: false,
-      auto_init: false,
-      checkout: false,
-    },
-    state: { connected: true, token: "gho_org_token" },
-    fetchImpl,
+    store, itemId: task.id,
+    args: { name: "empty-repo", owner: "acme-org", private: false, auto_init: false, checkout: false },
+    state: { connected: true, token: "gho_org_token" }, fetchImpl,
   });
 
   assert.equal(result.owner, "acme-org");
@@ -248,15 +239,8 @@ test("createGitHubRepo rotates a 401 token once and uses the fresh token for che
   let refreshes = 0;
 
   const result = await createGitHubRepo({
-    store,
-    itemId: task.id,
-    args: { name: "new-app" },
-    state: { connected: true, token: "gho_old_token" },
-    fetchImpl,
-    refreshAuth: async () => {
-      refreshes++;
-      return { connected: true, disabled: false, token: "gho_fresh_token" };
-    },
+    store, itemId: task.id, args: { name: "new-app" }, state: { connected: true, token: "gho_old_token" }, fetchImpl,
+    refreshAuth: async () => { refreshes++; return { connected: true, disabled: false, token: "gho_fresh_token" }; },
   });
 
   assert.equal(refreshes, 1);
@@ -279,16 +263,9 @@ test("createGitHubRepo invalidates token_rejected after a retried 401", async (t
 
   await assert.rejects(
     () => createGitHubRepo({
-      store,
-      itemId: task.id,
-      args: { name: "new-app" },
-      state: { connected: true, token: "gho_rejected" },
-      fetchImpl,
+      store, itemId: task.id, args: { name: "new-app" }, state: { connected: true, token: "gho_rejected" }, fetchImpl,
       now: () => 4321,
-      refreshAuth: async () => {
-        refreshes++;
-        return { connected: true, disabled: false, token: "gho_still_bad" };
-      },
+      refreshAuth: async () => { refreshes++; return { connected: true, disabled: false, token: "gho_still_bad" }; },
     }),
     (err) => err.code === "plugin_disabled" && err.reason === "token_rejected" &&
       /plugin disabled: token_rejected/.test(err.message),
@@ -334,21 +311,11 @@ test("createGitHubRepo surfaces API and network failures without binding or stor
 test("createGitHubRepo reports a failed checkout and falls back to full_name identity", async (t) => {
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
-  store.repo.checkout = async (opts) => {
-    const row = store.repo.get(opts.itemId);
-    store.db.prepare("UPDATE repo_checkouts SET state='failed', error=? WHERE id=?").run("fatal: clone failed", row.id);
-    return store.repo.get(opts.itemId);
-  };
+  failCheckout(store);
 
   const result = await createGitHubRepo({
-    store,
-    itemId: task.id,
-    args: { name: "new-app" },
-    state: { connected: true, token: "gho_t" },
-    fetchImpl: fakeFetch(() => response(201, {
-      full_name: "acme/new-app",
-      default_branch: "develop",
-    })),
+    store, itemId: task.id, args: { name: "new-app" }, state: { connected: true, token: "gho_t" },
+    fetchImpl: fakeFetch(() => response(201, { full_name: "acme/new-app", default_branch: "develop" })),
   });
 
   assert.equal(result.key, "github.com/acme/new-app");
@@ -363,10 +330,7 @@ test("createGitHubRepo reports a failed checkout and falls back to full_name ide
   const fresh = seedTask(store).task;
   await assert.rejects(
     () => createGitHubRepo({
-      store,
-      itemId: fresh.id,
-      args: { name: "mystery" },
-      state: { connected: true, token: "gho_t" },
+      store, itemId: fresh.id, args: { name: "mystery" }, state: { connected: true, token: "gho_t" },
       fetchImpl: fakeFetch(() => response(201, {})),
     }),
     /GitHub returned no valid repository identity/,

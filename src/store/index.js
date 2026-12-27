@@ -49,31 +49,7 @@ import { runPluginMigrations } from "../plugins/migrations.js";
 export { MAX_ATTEMPTS };
 export { EPIC_STATUSES, STORY_STATUSES, TASK_STATUSES, EXECUTION_KINDS, ITEM_KINDS };
 
-export function createStore({ dbPath, logger, config: explicitConfig, notifyDispatch = false, notifyUrl = null, plugins = null, engineProbe = undefined } = {}) {
-  const finalPath = dbPath || resolveDbPath();
-  const { sqlite: db, orm } = openDatabase({ dbPath: finalPath, logger });
-  try {
-    runPluginMigrations({ db, plugins: plugins?.plugins ?? [], now: Date.now, logger });
-  } catch (err) {
-    try { db.close(); } catch {}
-    throw err;
-  }
-  const cfg = resolveConfig({ explicit: explicitConfig ?? {} });
-  const defaultWorkspaceRoot = path.join(path.dirname(finalPath), "workspaces");
-  const defaultRepoRoot = path.join(path.dirname(finalPath), "repos");
-  const core = createCore({ db, cfg });
-
-  const apis = {};
-  const capabilities = createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot, plugins });
-  apis.workspace = capabilities.workspace;
-  apis.repo = capabilities.repo;
-  apis.capability = createCapabilityApi({ core, capabilities, getStore: () => store, engineProbe });
-  apis.item = createItemApi({ core, apis });
-  apis.attempt = createAttemptApi({ core });
-  apis.artifact = createArtifactApi({ core });
-  apis.epic = createEpicApi({ core, apis });
-  apis.story = createStoryApi({ core, apis });
-
+function attachTaskMethods(core, apis) {
   const task = createTaskApi({ core, apis });
   apis.task = task;
   Object.assign(
@@ -82,7 +58,21 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     createGateMethods({ core, apis }),
     createSweepMethods({ core, apis }),
   );
+  return task;
+}
 
+function buildApis({ core, getStore, plugins, engineProbe, defaultWorkspaceRoot, defaultRepoRoot }) {
+  const apis = {};
+  const capabilities = createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot, plugins });
+  apis.workspace = capabilities.workspace;
+  apis.repo = capabilities.repo;
+  apis.capability = createCapabilityApi({ core, capabilities, getStore, engineProbe });
+  apis.item = createItemApi({ core, apis });
+  apis.attempt = createAttemptApi({ core });
+  apis.artifact = createArtifactApi({ core });
+  apis.epic = createEpicApi({ core, apis });
+  apis.story = createStoryApi({ core, apis });
+  attachTaskMethods(core, apis);
   apis.dep = createDepApi({ core });
   apis.webhook = createWebhookApi({ core });
   apis.event = createEventApi({ core });
@@ -92,43 +82,11 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   apis.dispatchEvent = createDispatchEventApi({ core });
   apis.usage = createUsageApi({ core });
   apis.toolUse = createToolEventApi({ core });
+  return apis;
+}
 
-  const notifyBase = process.env.WINCH_DISPATCH_URL ?? `http://127.0.0.1:${cfg.dispatchPort}`;
-  const targetUrl = notifyUrl ?? `${notifyBase.replace(/\/+$/, "")}/dispatch/notify`;
-  let notifyScheduled = false;
-
-  function scheduleNotify() {
-    if (!notifyDispatch || notifyScheduled) return;
-    notifyScheduled = true;
-    queueMicrotask(() => {
-      notifyScheduled = false;
-      const headers = { "content-type": "application/json" };
-      const token = String(process.env.WINCH_DISPATCH_TOKEN ?? "").trim();
-      if (token) headers.authorization = `Bearer ${token}`;
-      fetch(targetUrl, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ type: "notify" }),
-        signal: AbortSignal.timeout(500),
-      }).catch(() => {});
-    });
-  }
-
-  const store = {
-    dbPath: finalPath,
-    plugins,
-    db,
-    orm,
-    path: finalPath,
-    get workspaceRoot() { return apis.workspace.root(); },
-    config: cfg,
-    item: apis.item,
-    state: {
-      get(itemId) {
-        const r = db.prepare("SELECT * FROM item_state WHERE item_id=?").get(itemId);
-        return r ? { ...r, state_json: jsonIn(r.state_json) ?? {} } : null;
-      },
-    },
+function storeApiEntries(db, core, apis) {
+  return {
     attempt: apis.attempt,
     session: {
       ensure: core.ensureSession,
@@ -151,16 +109,77 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
     repo: apis.repo,
     dep: apis.dep,
     webhook: apis.webhook,
+  };
+}
+
+function buildStore({ db, orm, finalPath, cfg, plugins, core, apis }) {
+  return {
+    dbPath: finalPath,
+    plugins,
+    db,
+    orm,
+    path: finalPath,
+    get workspaceRoot() { return apis.workspace.root(); },
+    config: cfg,
+    item: apis.item,
+    state: {
+      get(itemId) {
+        const r = db.prepare("SELECT * FROM item_state WHERE item_id=?").get(itemId);
+        return r ? { ...r, state_json: jsonIn(r.state_json) ?? {} } : null;
+      },
+    },
+    ...storeApiEntries(db, core, apis),
     itemKindOf(id) { return apis.item.kindOf(id); },
     close() { db.close(); },
   };
+}
 
+function scheduleDispatchNotify({ notifyDispatch, url, token, state }) {
+  if (!notifyDispatch || state.scheduled) return;
+  state.scheduled = true;
+  queueMicrotask(() => {
+    state.scheduled = false;
+    const headers = { "content-type": "application/json" };
+    if (token) headers.authorization = `Bearer ${token}`;
+    fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ type: "notify" }),
+      signal: AbortSignal.timeout(500),
+    }).catch(() => {});
+  });
+}
+
+function wireEventHook({ core, store, scheduleNotify }) {
   core.setEventHook((eventId) => {
     const row = core.eventById(eventId);
     if (!row) return;
     observe(store, toEventMessage(store, row, { includeArtifacts: false }), row.created_at ?? Date.now());
     scheduleNotify();
   });
+}
+
+export function createStore({ dbPath, logger, config: explicitConfig, notifyDispatch = false, notifyUrl = null, plugins = null, engineProbe = undefined } = {}) {
+  const finalPath = dbPath || resolveDbPath();
+  const { sqlite: db, orm } = openDatabase({ dbPath: finalPath, logger });
+  try {
+    runPluginMigrations({ db, plugins: plugins?.plugins ?? [], now: Date.now, logger });
+  } catch (err) {
+    try { db.close(); } catch { /* already closed — the migration error below is what matters */ }
+    throw err;
+  }
+  const cfg = resolveConfig({ explicit: explicitConfig ?? {} });
+  const defaultWorkspaceRoot = path.join(path.dirname(finalPath), "workspaces");
+  const defaultRepoRoot = path.join(path.dirname(finalPath), "repos");
+  const core = createCore({ db, cfg });
+
+  const notifyBase = cfg.dispatchUrl || `http://127.0.0.1:${cfg.dispatchPort}`;
+  const targetUrl = notifyUrl ?? `${notifyBase.replace(/\/+$/, "")}/dispatch/notify`;
+  const apis = buildApis({ core, getStore: () => store, plugins, engineProbe, defaultWorkspaceRoot, defaultRepoRoot });
+  const store = buildStore({ db, orm, finalPath, cfg, plugins, core, apis });
+  const notifyState = { scheduled: false };
+  const scheduleNotify = () => scheduleDispatchNotify({ notifyDispatch, url: targetUrl, token: cfg.dispatchToken, state: notifyState });
+  wireEventHook({ core, store, scheduleNotify });
 
   return store;
 }

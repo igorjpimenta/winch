@@ -106,6 +106,116 @@ function readBody(req) {
   });
 }
 
+// A session is per MCP session id: a fresh client gets its own server and
+// transport pair, tracked on `sessions` until the transport closes.
+async function sessionFor({ store, logger, sessions, req, base }) {
+  const sid = req.headers["mcp-session-id"];
+  if (typeof sid === "string" && sessions.has(sid)) return sessions.get(sid);
+  const server = new McpServer({ name: "winch", version: VERSION });
+  registerSessionTools({ server, store, logger, base });
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: () => randomUUID(),
+    onsessioninitialized: (id) => sessions.set(id, { server, transport }),
+  });
+  transport.onclose = () => {
+    for (const [id, entry] of sessions) {
+      if (entry.transport === transport) sessions.delete(id);
+    }
+  };
+  await server.connect(transport);
+  return { server, transport };
+}
+
+// Every backlog tool is registered with the same call wrapper: identity is
+// resolved per call and unexpected failures become tool-error results.
+function registerSessionTools({ server, store, logger, base }) {
+  const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
+  for (const def of TOOL_DEFS) {
+    server.registerTool(
+      def.name,
+      { description: def.description, inputSchema: z.object(shapeFromJson(def.inputSchema)) },
+      async (args, extra) => {
+        try {
+          const identity = resolveIdentity({ meta: extra?._meta, args, base });
+          logger?.info?.(`winch: ${def.name} from ${identitySessionKey(identity)}`);
+          const res = await handle(def.name, args, identity, extra?._meta);
+          return toMcpResult(res);
+        } catch (err) {
+          return toolErrorResult(err);
+        }
+      }
+    );
+  }
+}
+
+// /health is unauthenticated for load-balancer probes; anything that is not
+// /mcp gets a 404. Returns true when the request has been answered.
+function replyHealthOr404(req, res) {
+  const url = new URL(req.url ?? "/", "http://x");
+  if (url.pathname === "/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return true;
+  }
+  if (url.pathname !== "/mcp") {
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("winch mcp-http: POST /mcp only\n");
+    return true;
+  }
+  return false;
+}
+
+// The local Host/Origin guard and the bearer check reply 403/401 themselves.
+// Returns true when the request has been rejected.
+function rejectGuardedRequest(req, res, { bearer, host, allowedHosts }) {
+  if (!localRequest(req, host, allowedHosts)) {
+    res.writeHead(403, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "forbidden: non-local Host/Origin" }));
+    return true;
+  }
+  const auth = req.headers.authorization ?? "";
+  if (auth !== `Bearer ${bearer}`) {
+    res.writeHead(401, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "unauthorized: bad or missing bearer" }));
+    return true;
+  }
+  return false;
+}
+
+// X-Winch-Harness declares the harness per session; a missing or reserved
+// value is answered 400. Returns null after replying.
+function declaredBaseFromRequest(req, res) {
+  const harness = req.headers["x-winch-harness"];
+  try {
+    return assertDeclaration({ harness: Array.isArray(harness) ? harness[0] : harness });
+  } catch {
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "missing or reserved X-Winch-Harness" }));
+    return null;
+  }
+}
+
+// One request: health probe, then the local-host/Origin guard, then bearer
+// auth, then the MCP transport — everything else is a 4xx/5xx JSON reply.
+async function handleRequest({ req, res, store, logger, sessions, bearer, host, allowedHosts }) {
+  try {
+    if (replyHealthOr404(req, res)) return;
+    if (rejectGuardedRequest(req, res, { bearer, host, allowedHosts })) return;
+    const base = declaredBaseFromRequest(req, res);
+    if (!base) return;
+    const { transport } = await sessionFor({ store, logger, sessions, req, base });
+    let body;
+    if (req.method === "POST") body = await readBody(req);
+    await transport.handleRequest(req, res, body);
+  } catch (err) {
+    logger?.warn?.(`winch: mcp-http request failed: ${err?.message ?? err}`);
+    if (!res.headersSent) {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "internal error" }));
+    }
+  }
+}
+
 export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1", logger } = {}) {
   const bearer = process.env.WINCH_BEARER;
   if (!bearer || bearer.trim() === "") {
@@ -116,84 +226,8 @@ export async function startMcpHttpServer({ store, port = null, host = "127.0.0.1
   const allowedHosts = allowedHostnames(process.env.WINCH_ALLOWED_HOSTS);
   const sessions = new Map();
 
-  async function sessionFor(req, base) {
-    const sid = req.headers["mcp-session-id"];
-    if (typeof sid === "string" && sessions.has(sid)) return sessions.get(sid);
-    const { TOOL_DEFS, handle } = createToolHandlers(store, logger);
-    const server = new McpServer({ name: "winch", version: VERSION });
-    for (const def of TOOL_DEFS) {
-      server.registerTool(
-        def.name,
-        { description: def.description, inputSchema: z.object(shapeFromJson(def.inputSchema)) },
-        async (args, extra) => {
-          try {
-            const identity = resolveIdentity({ meta: extra?._meta, args, base });
-            logger?.info?.(`winch: ${def.name} from ${identitySessionKey(identity)}`);
-            const res = await handle(def.name, args, identity, extra?._meta);
-            return toMcpResult(res);
-          } catch (err) {
-            return toolErrorResult(err);
-          }
-        }
-      );
-    }
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id) => sessions.set(id, { server, transport }),
-    });
-    transport.onclose = () => {
-      for (const [id, entry] of sessions) {
-        if (entry.transport === transport) sessions.delete(id);
-      }
-    };
-    await server.connect(transport);
-    return { server, transport };
-  }
-
-  const httpServer = http.createServer(async (req, res) => {
-    try {
-      const url = new URL(req.url ?? "/", "http://x");
-      if (url.pathname === "/health") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true }));
-        return;
-      }
-      if (url.pathname !== "/mcp") {
-        res.writeHead(404, { "content-type": "text/plain" });
-        res.end("winch mcp-http: POST /mcp only\n");
-        return;
-      }
-      if (!localRequest(req, host, allowedHosts)) {
-        res.writeHead(403, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "forbidden: non-local Host/Origin" }));
-        return;
-      }
-      const auth = req.headers.authorization ?? "";
-      if (auth !== `Bearer ${bearer}`) {
-        res.writeHead(401, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "unauthorized: bad or missing bearer" }));
-        return;
-      }
-      const harness = req.headers["x-winch-harness"];
-      let base;
-      try {
-        base = assertDeclaration({ harness: Array.isArray(harness) ? harness[0] : harness });
-      } catch {
-        res.writeHead(400, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "missing or reserved X-Winch-Harness" }));
-        return;
-      }
-      const { transport } = await sessionFor(req, base);
-      let body;
-      if (req.method === "POST") body = await readBody(req);
-      await transport.handleRequest(req, res, body);
-    } catch (err) {
-      logger?.warn?.(`winch: mcp-http request failed: ${err?.message ?? err}`);
-      if (!res.headersSent) {
-        res.writeHead(500, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "internal error" }));
-      }
-    }
+  const httpServer = http.createServer((req, res) => {
+    return handleRequest({ req, res, store, logger, sessions, bearer, host, allowedHosts });
   });
 
   return new Promise((resolve, reject) => {

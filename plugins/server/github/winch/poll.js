@@ -110,52 +110,7 @@ export async function pollOnce({
   if (!initial.connected) {
     return { skipped: "disabled", reason: "unauthenticated", repos: [] };
   }
-  const repos = [];
-  for (const repo of listGitHubRepos(store)) {
-    const creds = evaluateCredentials({ store, env, host: repo.host });
-    if (creds.disabled) {
-      return { skipped: "disabled", reason: creds.reason, repos };
-    }
-    if (!creds.connected) {
-      return { skipped: "disabled", reason: "unauthenticated", repos };
-    }
-    try {
-      const summary = await syncRepo({
-        store,
-        host: repo.host,
-        owner: repo.owner,
-        repo: repo.repo,
-        token: creds.token,
-        env,
-        fetchImpl,
-        now,
-        logger,
-        refreshAuth: () => refreshStoredCredentials({
-          store,
-          env,
-          host: repo.host,
-          fetchImpl,
-          now,
-        }),
-      });
-      repos.push(summary);
-      if (summary.disabled) {
-        return { skipped: "disabled", reason: summary.reason ?? "token_rejected", disabled: true, repos };
-      }
-    } catch (err) {
-      const message = String(err?.message ?? err);
-      logger?.warn?.(`winch: github poll failed for ${repo.key}: ${message}`);
-      repos.push({
-        host: repo.host,
-        owner: repo.owner,
-        repo: repo.repo,
-        skipped: "error",
-        reason: "error",
-        error: message,
-      });
-    }
-  }
-  return { skipped: null, reason: null, repos };
+  return pollRepos({ store, env, fetchImpl, now, logger });
 }
 
 export function startPollTask({
@@ -170,72 +125,112 @@ export function startPollTask({
   if (pollMs === 0) {
     return { active: false, stop: async () => {} };
   }
-  const owner = crypto.randomUUID();
-  const ttlMs = leaseTtlMs(pollMs);
-  let stopped = false;
-  let timer = null;
-  let wakeDelay = null;
-  let current = null;
+  const task = {
+    store, logger, owner: crypto.randomUUID(), ttlMs: leaseTtlMs(pollMs),
+    env, fetchImpl, now, stopped: false, timer: null, wakeDelay: null,
+  };
   const localAbort = new AbortController();
-
-  function wait(ms) {
-    return new Promise((resolve) => {
-      if (stopped) { resolve(); return; }
-      timer = setTimeout(() => {
-        timer = null;
-        wakeDelay = null;
-        resolve();
-      }, ms);
-      wakeDelay = resolve;
-      if (typeof timer.unref === "function") timer.unref();
-    });
-  }
-
-  async function cycle() {
-    if (stopped) return;
-    let leader = false;
-    try {
-      leader = acquireLease({ store, owner, ttlMs, at: now() });
-    } catch (err) {
-      logger?.warn?.(`winch: github poll lease failed: ${err?.message ?? err}`);
-      return;
-    }
-    if (!leader || stopped) return;
-    try {
-      await pollOnce({ store, logger, env, fetchImpl, now });
-    } catch (err) {
-      logger?.warn?.(`winch: github poll failed: ${err?.message ?? err}`);
-    }
-  }
-
-  async function loop() {
-    while (!stopped) {
-      await cycle();
-      if (stopped) break;
-      await wait(pollMs);
-    }
-  }
-
-  current = loop().catch((err) => {
+  const current = loop(task, pollMs).catch((err) => {
     logger?.warn?.(`winch: github poll loop stopped: ${err?.message ?? err}`);
   });
+  return createStopHandle({ task, signal, localAbort, current });
+}
 
+async function pollRepos({ store, env, fetchImpl, now, logger }) {
+  const repos = [];
+  for (const repo of listGitHubRepos(store)) {
+    const creds = evaluateCredentials({ store, env, host: repo.host });
+    if (creds.disabled) {
+      return { skipped: "disabled", reason: creds.reason, repos };
+    }
+    if (!creds.connected) {
+      return { skipped: "disabled", reason: "unauthenticated", repos };
+    }
+    const summary = await syncOneRepo({ store, repo, token: creds.token, env, fetchImpl, now, logger });
+    repos.push(summary);
+    if (summary.disabled) {
+      return { skipped: "disabled", reason: summary.reason ?? "token_rejected", disabled: true, repos };
+    }
+  }
+  return { skipped: null, reason: null, repos };
+}
+
+async function syncOneRepo({ store, repo, token, env, fetchImpl, now, logger }) {
+  try {
+    return await syncRepo({
+      store,
+      host: repo.host,
+      owner: repo.owner,
+      repo: repo.repo,
+      token,
+      env,
+      fetchImpl,
+      now,
+      logger,
+      refreshAuth: () => refreshStoredCredentials({ store, env, host: repo.host, fetchImpl, now }),
+    });
+  } catch (err) {
+    const message = String(err?.message ?? err);
+    logger?.warn?.(`winch: github poll failed for ${repo.key}: ${message}`);
+    return { host: repo.host, owner: repo.owner, repo: repo.repo, skipped: "error", reason: "error", error: message };
+  }
+}
+
+function wait(task, ms) {
+  return new Promise((resolve) => {
+    if (task.stopped) { resolve(); return; }
+    task.timer = setTimeout(() => {
+      task.timer = null;
+      task.wakeDelay = null;
+      resolve();
+    }, ms);
+    task.wakeDelay = resolve;
+    if (typeof task.timer.unref === "function") task.timer.unref();
+  });
+}
+
+async function cycle(task) {
+  if (task.stopped) return;
+  let leader = false;
+  try {
+    leader = acquireLease({ store: task.store, owner: task.owner, ttlMs: task.ttlMs, at: task.now() });
+  } catch (err) {
+    task.logger?.warn?.(`winch: github poll lease failed: ${err?.message ?? err}`);
+    return;
+  }
+  if (!leader || task.stopped) return;
+  try {
+    await pollOnce({ store: task.store, logger: task.logger, env: task.env, fetchImpl: task.fetchImpl, now: task.now });
+  } catch (err) {
+    task.logger?.warn?.(`winch: github poll failed: ${err?.message ?? err}`);
+  }
+}
+
+async function loop(task, pollMs) {
+  while (!task.stopped) {
+    await cycle(task);
+    if (task.stopped) break;
+    await wait(task, pollMs);
+  }
+}
+
+function createStopHandle({ task, signal, localAbort, current }) {
   let stopPromise = null;
   const handle = {
     active: true,
-    owner,
+    owner: task.owner,
     stop() {
       if (stopPromise) return stopPromise;
-      stopped = true;
+      task.stopped = true;
       localAbort.abort();
-      if (timer) { clearTimeout(timer); timer = null; }
-      if (wakeDelay) { const resolve = wakeDelay; wakeDelay = null; resolve(); }
+      if (task.timer) { clearTimeout(task.timer); task.timer = null; }
+      if (task.wakeDelay) { const resolve = task.wakeDelay; task.wakeDelay = null; resolve(); }
       signal?.removeEventListener("abort", onAbort);
       stopPromise = (async () => {
         try {
           await current;
         } finally {
-          releaseLease({ store, owner });
+          releaseLease({ store: task.store, owner: task.owner });
         }
       })();
       return stopPromise;

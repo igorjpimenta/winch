@@ -20,7 +20,7 @@ function parseGateWaitLevels(raw) {
   const toks = Array.isArray(raw) ? raw : String(raw ?? "").split(",");
   const levels = [];
   for (const t of toks) {
-    if (t != null && typeof t === "object" && Number.isFinite(t.ms)) {
+    if (t !== null && t !== undefined && typeof t === "object" && Number.isFinite(t.ms)) {
       levels.push({ ms: Math.floor(t.ms), label: String(t.label ?? `${t.ms}ms`) });
       continue;
     }
@@ -69,6 +69,8 @@ const SPEC = {
   dispatchDeliveryFailureThreshold: { env: "WINCH_DISPATCH_DELIVERY_FAILURE_THRESHOLD", parse: parseInt, check: (v) => v > 0 },
   dispatchDeliveryLeaseMs: { env: "WINCH_DISPATCH_DELIVERY_LEASE_MS", parse: parseInt, check: (v) => v > 0 },
   dispatchConsumerTtlMs: { env: "WINCH_DISPATCH_CONSUMER_TTL_MS", parse: parseInt, check: (v) => v > 0 },
+  dispatchUrl:         { env: "WINCH_DISPATCH_URL",         parse: String, check: (v) => typeof v === "string" },
+  dispatchToken:       { env: "WINCH_DISPATCH_TOKEN",       parse: (v) => String(v).trim(), check: (v) => typeof v === "string" },
   webhookTimeoutMs:   { env: "WINCH_WEBHOOK_TIMEOUT_MS",   parse: parseInt, check: (v) => v > 0 },
   scanLimit:          { env: "WINCH_SCAN_LIMIT",          parse: parseInt, check: (v) => v > 0 },
   candidates:         { env: "WINCH_CANDIDATES",          parse: parseInt, check: (v) => v > 0 },
@@ -104,6 +106,8 @@ export const CONFIG_DEFAULTS = {
   dispatchDeliveryFailureThreshold: 4,
   dispatchDeliveryLeaseMs: 300000,
   dispatchConsumerTtlMs: 90000,
+  dispatchUrl: "",
+  dispatchToken: "",
   webhookTimeoutMs: 3000,
   scanLimit: 50,
   candidates: 5,
@@ -141,7 +145,7 @@ function parseKey(key, raw, what) {
  * otherwise. Env carries only known vars, so there is nothing to reject there.
  */
 export function resolveConfig({ explicit = {}, env = process.env } = {}) {
-  if (explicit == null || typeof explicit !== "object" || Array.isArray(explicit)) {
+  if (explicit === null || explicit === undefined || typeof explicit !== "object" || Array.isArray(explicit)) {
     refused("config", "config", "Pass an object keyed by knob name.");
   }
   for (const key of Object.keys(explicit)) {
@@ -171,7 +175,7 @@ export function resolveConfig({ explicit = {}, env = process.env } = {}) {
  */
 export function resolveRequestConfig(base, meta) {
   const patch = meta?.winch?.config ?? null;
-  if (patch == null) return base;
+  if (patch === null || patch === undefined) return base;
   if (typeof patch !== "object" || Array.isArray(patch)) {
     refused("caller config", "config", "Pass an object keyed by knob name.");
   }

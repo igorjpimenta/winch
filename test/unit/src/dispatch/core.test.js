@@ -315,7 +315,7 @@ test("recover withholds queued admissions after reassignment", () => {
   assert.equal(store.admission.queued("test").length, 1, "the stale row is left unoffered");
 });
 
-test("register and recover endpoints are available on the server", async () => {
+async function startRegisterServer() {
   // Own store: the shared fixture's short offer TTL races a slow runner.
   store.close();
   store = createStore({
@@ -324,7 +324,11 @@ test("register and recover endpoints are available on the server", async () => {
   });
   receiver = await wakeReceiver();
   srv = await startDispatchServer({ store, port: 0, intervalMs: 20 });
-  const base = `http://127.0.0.1:${srv.port}`;
+  return `http://127.0.0.1:${srv.port}`;
+}
+
+test("register and recover endpoints are available on the server", async () => {
+  const base = await startRegisterServer();
   const reg = await fetch(`${base}/dispatch/register`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -348,15 +352,18 @@ test("register and recover endpoints are available on the server", async () => {
   assert.ok(Array.isArray(body.start));
 });
 
-test("the capability route reads the layer without provisioning it", async () => {
+async function startCapabilityRoute() {
   srv = await startDispatchServer({ store, port: 0, intervalMs: 60000 });
   const base = `http://127.0.0.1:${srv.port}`;
   const { story } = hierarchy();
-
   store.capability.set("workspace", { enabled: false });
   const task = store.task.create({ storyId: story.id, title: "T" });
   store.capability.set("workspace", { enabled: true });
+  return { base, task };
+}
 
+test("the capability route reads the layer without provisioning it", async () => {
+  const { base, task } = await startCapabilityRoute();
   const res = await fetch(`${base}/capabilities/workspace?item=${task.id}`);
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), {
@@ -402,7 +409,7 @@ test("recover endpoint offers queued work", async () => {
   assert.equal(store.admission.queued("test").length, 0);
 });
 
-test("dispatch registration is one row per consumer, with executor metadata", async () => {
+async function startConsumerRegistration() {
   srv = await startDispatchServer({ store, port: 0, intervalMs: 1000 });
   const base = `http://127.0.0.1:${srv.port}`;
   const register = (body) => fetch(`${base}/dispatch/register`, {
@@ -410,6 +417,11 @@ test("dispatch registration is one row per consumer, with executor metadata", as
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+  return register;
+}
+
+test("dispatch registration is one row per consumer, with executor metadata", async () => {
+  const register = await startConsumerRegistration();
 
   let res = await register({ harness: "test", executorId: "exec-legacy", url: "http://127.0.0.1:1/wake", bearer: "tok" });
   assert.equal(res.status, 201);
@@ -481,6 +493,46 @@ test("the store rings the dispatcher after a committed write", async () => {
     assert.ok(hits >= 1, "the post-commit notification reached the dispatcher");
   } finally {
     notifying.close();
+    await new Promise((resolve) => doorbell.close(resolve));
+  }
+});
+
+async function startDoorbell(seen) {
+  const doorbell = http.createServer((req, res) => {
+    req.resume();
+    seen.push(req.headers.authorization ?? null);
+    res.statusCode = 202;
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((resolve) => doorbell.listen(0, "127.0.0.1", resolve));
+  return doorbell;
+}
+
+test("the notify ring carries the dispatch token resolved at construction", async () => {
+  const seen = [];
+  const doorbell = await startDoorbell(seen);
+  const previousToken = process.env.WINCH_DISPATCH_TOKEN;
+  const previousUrl = process.env.WINCH_DISPATCH_URL;
+  process.env.WINCH_DISPATCH_TOKEN = "  sekrit  ";
+  delete process.env.WINCH_DISPATCH_URL;
+  const notifying = createStore({
+    dbPath: path.join(dir, "notify-token.sqlite"),
+    config: { dispatchOfferMs: 50, dispatchOfferBackoffMs: 10, dispatchOfferMaxBackoffMs: 20, dispatchOfferMaxAttempts: 3, dispatchDeliveryBackoffMs: 10, dispatchDeliveryMaxBackoffMs: 20, dispatchDeliveryMaxAttempts: 3, dispatchDeliveryFailureThreshold: 4, webhookTimeoutMs: 1000, dispatchPort: doorbell.address().port },
+    notifyDispatch: true,
+  });
+  try {
+    const epic = notifying.epic.create({ title: "token" });
+    const story = notifying.story.create({ epicId: epic.id, title: "token" });
+    notifying.task.create({ storyId: story.id, title: "token" });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(seen.length >= 1, "the post-commit notification reached the dispatcher");
+    assert.equal(seen[0], "Bearer sekrit", "token is trimmed and resolved from construction-time config");
+  } finally {
+    notifying.close();
+    if (previousToken === undefined) delete process.env.WINCH_DISPATCH_TOKEN;
+    else process.env.WINCH_DISPATCH_TOKEN = previousToken;
+    if (previousUrl === undefined) delete process.env.WINCH_DISPATCH_URL;
+    else process.env.WINCH_DISPATCH_URL = previousUrl;
     await new Promise((resolve) => doorbell.close(resolve));
   }
 });
@@ -846,12 +898,17 @@ test("dispatch management endpoints require WINCH_DISPATCH_TOKEN when set", asyn
   }
 });
 
-test("POST /usage records usage against the session's item", async () => {
+async function startUsageSession() {
   srv = await startDispatchServer({ store, port: 0, intervalMs: 60000 });
   const base = `http://127.0.0.1:${srv.port}`;
   const { story } = hierarchy();
   const task = store.task.create({ storyId: story.id, title: "T", status: "backlog" });
   const sess = store.session.ensure({ harness: "test", agentId: "worker", externalSessionId: "s1", itemId: task.id, kind: "claim" });
+  return { base, task, sess };
+}
+
+test("POST /usage records usage against the session's item", async () => {
+  const { base, task, sess } = await startUsageSession();
 
   let res = await fetch(`${base}/usage`, {
     method: "POST", headers: { "content-type": "application/json" },
@@ -975,7 +1032,7 @@ test("recover hands over at most the wake window and marks the rows running", as
   assert.equal(third.start.length, 1, "settling frees one slot");
 });
 
-test("a settle notification on the server frees the running window", async () => {
+async function startSettleWindow() {
   // Own store: the shared fixture's short offer TTL races a slow runner.
   // Not soakStore(): it pins a dead webhook into the consumer set.
   store.close();
@@ -995,6 +1052,11 @@ test("a settle notification on the server frees the running window", async () =>
   const config = { ...store.config, dispatchWakeMax: 1 };
   assert.equal((await deliverWake(store, offers[0], { config })).ok, true);
   assert.equal(store.delivery.isRunning(offers[0].id), true);
+  return { base, offers, config };
+}
+
+test("a settle notification on the server frees the running window", async () => {
+  const { base, offers, config } = await startSettleWindow();
 
   const res = await fetch(`${base}/dispatch/notify`, {
     method: "POST",
@@ -1043,7 +1105,7 @@ function claimFor(start) {
   store.task.claim({ id: start.itemId, agentId: "worker", harness: "test", session: `s-${start.itemId}`, consumerId: "a" });
 }
 
-test("a burst is handed once, a lost child resumes once, and the lease frees it again", () => {
+function startBurstScenario() {
   soakStore({
     dispatchWakeMax: 8,
     dispatchHarnessMax: 8,
@@ -1055,7 +1117,11 @@ test("a burst is handed once, a lost child resumes once, and the lease frees it 
     dispatchDeliveryLeaseMs: SOAK_LEASE_MS,
   });
   soakReady(8);
-  const t0 = Date.now();
+  return Date.now();
+}
+
+test("a burst is handed once, a lost child resumes once, and the lease frees it again", () => {
+  const t0 = startBurstScenario();
 
   const burst = recover(store, { harness: "test", consumerId: "a", at: t0, mutate: true });
   assert.equal(burst.start.length, 8, "every slot is filled by the burst");

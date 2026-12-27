@@ -11,6 +11,17 @@ import { openDatabase } from "../../../../src/store/db.js";
 import * as schema from "../../../../src/store/schema.js";
 import { tempDb } from "./_helpers.js";
 
+function retiredJournalFixture(dir) {
+  const migrationsDir = path.join(dir, "migrations");
+  cpSync(path.resolve(import.meta.dirname, "../../../../.migrations"), migrationsDir, { recursive: true });
+  const journalPath = path.join(migrationsDir, "meta", "_journal.json");
+  const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+  const last = journal.entries.pop();
+  rmSync(path.join(migrationsDir, `${last.tag}.sql`));
+  writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+  return migrationsDir;
+}
+
 test("openDatabase creates missing directories, migrates, and configures pragmas", (t) => {
   const { dir } = tempDb("winch-db-");
   const dbPath = path.join(dir, "nested", "deeper", "store.sqlite");
@@ -80,21 +91,13 @@ test("openDatabase maps retired execution kinds to manual when migrating", (t) =
     try { sqlite.close(); } catch {}
     rmSync(dir, { recursive: true, force: true });
   });
-  const migrationsDir = path.join(dir, "migrations");
-  cpSync(path.resolve(import.meta.dirname, "../../../../.migrations"), migrationsDir, { recursive: true });
-  const journalPath = path.join(migrationsDir, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8"));
-  const last = journal.entries.pop();
-  rmSync(path.join(migrationsDir, `${last.tag}.sql`));
-  writeFileSync(journalPath, JSON.stringify(journal, null, 2));
-
+  const migrationsDir = retiredJournalFixture(dir);
   const legacy = new Database(dbPath);
   migrate(drizzle(legacy, { schema }), { migrationsFolder: migrationsDir });
   for (const [id, kind] of [["ITM-cli", "cli"], ["ITM-subagent", "subagent"], ["ITM-pipeclaw", "pipeclaw"], ["ITM-gate", "gate"]]) {
     legacy.prepare("INSERT INTO items(id, kind, title, execution_kind, created_at) VALUES (?, 'epic', 'E', ?, 1)").run(id, kind);
   }
   legacy.close();
-
   const { sqlite } = openDatabase({ dbPath });
   assert.deepEqual(
     sqlite.prepare("SELECT id, execution_kind FROM items ORDER BY id").all(),

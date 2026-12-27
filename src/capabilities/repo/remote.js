@@ -33,6 +33,14 @@ export function normalizeBranch(branch) {
 
 const trimSlashes = (value) => value.replace(/\/+$/, "");
 
+// file://host/path would resolve against the cwd: refuse rather than
+// guess. A plain file URL takes its path's identity.
+function canonicalFileRemote(raw, localPart) {
+  const local = decodeURIComponent(localPart);
+  if (!path.isAbsolute(local)) throw new Error(`repo: file URL must be an absolute path: ${raw}`);
+  return trimSlashes(path.resolve(local));
+}
+
 // Identity is host and path, not transport: ssh and https clones of the
 // same project are one remote.
 export function canonicalRemote(remote) {
@@ -41,7 +49,6 @@ export function canonicalRemote(remote) {
   let port = null;
   let repoPath = null;
   let match;
-
   if ((match = /^git@([^:/]+):(.+)$/.exec(raw))) {
     host = match[1];
     repoPath = match[2];
@@ -54,11 +61,7 @@ export function canonicalRemote(remote) {
     port = match[2] ?? null;
     repoPath = match[3];
   } else if ((match = /^file:\/\/(.*)$/.exec(raw))) {
-    // file://host/path would resolve against the cwd: refuse rather than
-    // guess. A plain file URL takes its path's identity.
-    const local = decodeURIComponent(match[1]);
-    if (!path.isAbsolute(local)) throw new Error(`repo: file URL must be an absolute path: ${raw}`);
-    return trimSlashes(path.resolve(local));
+    return canonicalFileRemote(raw, match[1]);
   } else if (path.isAbsolute(raw)) {
     // x.git may be a different repository from x: keep the exact path.
     return trimSlashes(path.resolve(raw));

@@ -25,6 +25,36 @@ function capture(t) {
   return { logs, errors, exits };
 }
 
+function makeRepoActions(calls, { check = null, checkout = null }) {
+  return {
+    remote_add({ args }) {
+      calls.push({ remoteAdd: args });
+      return { key: "github.com/acme/site", url: args.remote };
+    },
+    prune({ args }) {
+      calls.push({ prune: args });
+      return { pruned: [], kept: [], dryRun: args.dryRun };
+    },
+    list({ args }) {
+      calls.push({ list: args });
+      return [{ item_id: "TASK-1" }];
+    },
+    check({ itemId, args }) {
+      calls.push({ check: { itemId, args } });
+      return check ?? { ok: true, branch: "main" };
+    },
+    async checkout({ itemId, args }) {
+      calls.push({ checkout: { itemId, args } });
+      if (checkout) return checkout(itemId, args);
+      return { state: "ready", path: `/ws/${itemId}`, error: null };
+    },
+    bind({ itemId, args, cli }) {
+      calls.push({ bind: { itemId, args, cli } });
+      return { item_id: itemId, remote: args.remote, base: args.base ?? "main", branch: args.branch ?? `winch/${itemId}` };
+    },
+  };
+}
+
 function fakeStore({ taskIds = ["TASK-1"], check = null, checkout = null } = {}) {
   const calls = [];
   const store = {
@@ -48,37 +78,21 @@ function fakeStore({ taskIds = ["TASK-1"], check = null, checkout = null } = {})
         calls.push({ remoteList: true });
         return [{ key: "github.com/acme/site", exists: true }];
       },
-      actions: {
-        remote_add({ args }) {
-          calls.push({ remoteAdd: args });
-          return { key: "github.com/acme/site", url: args.remote };
-        },
-        prune({ args }) {
-          calls.push({ prune: args });
-          return { pruned: [], kept: [], dryRun: args.dryRun };
-        },
-        list({ args }) {
-          calls.push({ list: args });
-          return [{ item_id: "TASK-1" }];
-        },
-        check({ itemId, args }) {
-          calls.push({ check: { itemId, args } });
-          return check ?? { ok: true, branch: "main" };
-        },
-        async checkout({ itemId, args }) {
-          calls.push({ checkout: { itemId, args } });
-          if (checkout) return checkout(itemId, args);
-          return { state: "ready", path: `/ws/${itemId}`, error: null };
-        },
-        bind({ itemId, args, cli }) {
-          calls.push({ bind: { itemId, args, cli } });
-          return { item_id: itemId, remote: args.remote, base: args.base ?? "main", branch: args.branch ?? `winch/${itemId}` };
-        },
-      },
+      actions: makeRepoActions(calls, { check, checkout }),
     },
     close() { store.closed = true; },
   };
   return store;
+}
+
+function makeCheckStore() {
+  const checkStore = fakeStore();
+  checkStore.repo.actions.check = ({ itemId, args }) => {
+    checkStore.calls.push({ check: { itemId, args } });
+    return itemId === "TASK-2" ? { ok: false, error: "no base" } : { ok: true };
+  };
+  checkStore.repo.taskIds = (scope) => { checkStore.calls.push({ taskIds: scope }); return ["TASK-1", "TASK-2"]; };
+  return checkStore;
 }
 
 test("remote add and list route through the repo layer and print JSON", async (t) => {
@@ -159,12 +173,7 @@ test("bind maps scoped task ids to action calls and shapes single/bulk output", 
 
 test("check and checkout report per-item failures and set exit code 1", async (t) => {
   const { logs } = capture(t);
-  const checkStore = fakeStore();
-  checkStore.repo.actions.check = ({ itemId, args }) => {
-    checkStore.calls.push({ check: { itemId, args } });
-    return itemId === "TASK-2" ? { ok: false, error: "no base" } : { ok: true };
-  };
-  checkStore.repo.taskIds = (scope) => { checkStore.calls.push({ taskIds: scope }); return ["TASK-1", "TASK-2"]; };
+  const checkStore = makeCheckStore();
   await runRepo({ rest: ["check", "--story", "STORY-1"], openStore: () => checkStore });
   const checked = JSON.parse(logs[0]);
   assert.equal(checked.count, 2);

@@ -152,8 +152,7 @@ function freePort() {
   });
 }
 
-async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, overrides = {} }) {
-  const port = await freePort();
+function buildMcpEnv({ home, dbPath, tokenKey, stub, overrides }) {
   const env = makeEnv(home, dbPath, {
     WINCH_BEARER: "e2e-bearer",
     WINCH_HARNESS: "opencode",
@@ -164,32 +163,42 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
     env.WINCH_E2E_FETCH_SCRIPT = stub.script;
     env.WINCH_E2E_FETCH_LOG = stub.log;
   }
+  return env;
+}
+
+function spawnMcpServer(port, env, stub) {
   const args = [
     ...(stub ? ["--import", STUB] : []),
     BIN, "serve", "--mcp", "http", "--port", String(port), "--host", "127.0.0.1",
   ];
   const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "pipe"] });
-  let stderr = "";
-  child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-  let exited = false;
-  let exitCode = null;
-  child.once("exit", (code) => { exited = true; exitCode = code; });
+  const state = { stderr: "", exited: false, exitCode: null };
+  child.stderr.on("data", (chunk) => { state.stderr += String(chunk); });
+  child.once("exit", (code) => { state.exited = true; state.exitCode = code; });
+  return { child, state };
+}
+
+async function waitHealthy({ child, state, port }) {
   const base = `http://127.0.0.1:${port}`;
   // A cold start on a runner (node boot, better-sqlite3 load, plugin import)
   // is legitimately slow; the deadline only guards a hang.
   const deadline = Date.now() + 30_000;
   for (;;) {
-    if (exited) throw new Error(`mcp server exited ${exitCode}\n${stderr}`);
+    if (state.exited) throw new Error(`mcp server exited ${state.exitCode}\n${state.stderr}`);
     try {
       const res = await fetch(`${base}/health`);
       if (res.ok) break;
     } catch {}
     if (Date.now() > deadline) {
       child.kill("SIGKILL");
-      throw new Error(`mcp server did not become healthy\n${stderr}`);
+      throw new Error(`mcp server did not become healthy\n${state.stderr}`);
     }
     await sleep(50);
   }
+  return base;
+}
+
+async function connectMcpClient(base) {
   const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
     requestInit: {
       headers: {
@@ -200,23 +209,35 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
   });
   const client = new Client({ name: "winch-e2e", version: "1.0.0" });
   await client.connect(transport);
+  return client;
+}
+
+async function stopMcpChild(child) {
+  if (child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  await Promise.race([new Promise((resolve) => child.once("exit", resolve)), sleep(2000)]);
+  if (child.exitCode === null) child.kill("SIGKILL");
+}
+
+async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, overrides = {} }) {
+  const port = await freePort();
+  const env = buildMcpEnv({ home, dbPath, tokenKey, stub, overrides });
+  const { child, state } = spawnMcpServer(port, env, stub);
+  const base = await waitHealthy({ child, state, port });
+  const client = await connectMcpClient(base);
   let stopped = false;
   async function stop() {
     if (stopped) return;
     stopped = true;
     try { await client.close(); } catch {}
-    if (!exited) {
-      child.kill("SIGTERM");
-      await Promise.race([new Promise((resolve) => child.once("exit", resolve)), sleep(2000)]);
-    }
-    if (child.exitCode === null) child.kill("SIGKILL");
+    await stopMcpChild(child);
     // A mid-test crash only surfaces as fetch failed — keep the stderr.
-    if (child.exitCode !== null && child.exitCode !== 0 && stderr) {
-      try { writeFileSync(`${dbPath}.mcp-stderr.log`, stderr); } catch {}
+    if (child.exitCode !== null && child.exitCode !== 0 && state.stderr) {
+      try { writeFileSync(`${dbPath}.mcp-stderr.log`, state.stderr); } catch {}
     }
   }
   t.after(stop);
-  return { base, client, stop, stderr: () => stderr };
+  return { base, client, stop, stderr: () => state.stderr };
 }
 
 async function callTool(client, name, args, { agent = "build", session = "ses-e2e" } = {}) {

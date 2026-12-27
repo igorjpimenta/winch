@@ -52,6 +52,35 @@ export function runNext({ openStore }) {
   }
 }
 
+// One HITL review row: the child's artifacts plus anything attached to its
+// parents, and the parents themselves.
+function hitlRow(store, t) {
+  const artifacts = store.artifact.listFor(t.id);
+  const parents = store.dep.listIncoming(t.id)
+    .map((e) => store.task.get(e.from_id))
+    .filter(Boolean)
+    .map((p) => ({ id: p.id, title: p.title, status: p.status }));
+  // artifacts.uri is globally unique — a PR attached before spawn
+  // sits on the parent; surface both so the reviewer finds the link.
+  const parentUris = new Set(artifacts.map((a) => a.uri));
+  for (const p of store.dep.listIncoming(t.id)) {
+    for (const a of store.artifact.listFor(p.from_id)) {
+      if (!parentUris.has(a.uri)) {
+        artifacts.push({ ...a, via: p.from_id });
+        parentUris.add(a.uri);
+      }
+    }
+  }
+  return {
+    taskId: t.id,
+    title: t.title,
+    status: t.status,
+    acceptance: t.acceptance,
+    artifacts: artifacts.map((a) => ({ kind: a.kind, uri: a.uri, label: a.label, via: a.via })),
+    parents,
+  };
+}
+
 export function runHitl({ rest, openStore }) {
   const { values } = parseArgs({
     args: rest,
@@ -64,36 +93,30 @@ export function runHitl({ rest, openStore }) {
     const rows = store.item.list({ kind: "task" })
       .filter((t) => isHitlChild(t))
       .filter((t) => (want ? t.status === want : t.status !== "done" && t.status !== "cancelled"))
-      .map((t) => {
-        const artifacts = store.artifact.listFor(t.id);
-        const parents = store.dep.listIncoming(t.id)
-          .map((e) => store.task.get(e.from_id))
-          .filter(Boolean)
-          .map((p) => ({ id: p.id, title: p.title, status: p.status }));
-        // artifacts.uri is globally unique — a PR attached before spawn
-        // sits on the parent; surface both so the reviewer finds the link.
-        const parentUris = new Set(artifacts.map((a) => a.uri));
-        for (const p of store.dep.listIncoming(t.id)) {
-          for (const a of store.artifact.listFor(p.from_id)) {
-            if (!parentUris.has(a.uri)) {
-              artifacts.push({ ...a, via: p.from_id });
-              parentUris.add(a.uri);
-            }
-          }
-        }
-        return {
-          taskId: t.id,
-          title: t.title,
-          status: t.status,
-          acceptance: t.acceptance,
-          artifacts: artifacts.map((a) => ({ kind: a.kind, uri: a.uri, label: a.label, via: a.via })),
-          parents,
-        };
-      });
+      .map((t) => hitlRow(store, t));
     console.log(JSON.stringify(rows, null, 2));
   } finally {
     store.close();
   }
+}
+
+// Close the HITL child and shape the operator's response object.
+function resolveHitlTask(store, task, values) {
+  if (task.status === "done" || task.status === "cancelled") {
+    return { ok: true, task: { id: task.id, status: task.status }, doneTasks: [], alreadyResolved: true };
+  }
+  const note = values.note ?? "resolved by operator";
+  const out = closeHitlAndFreeParents(store, task.id, {
+    actor: "operator",
+    resultSummary: note,
+    note: `hitl resolved: ${note}`,
+  });
+  return {
+    ok: true,
+    task: { id: task.id, status: store.task.get(task.id)?.status },
+    doneTasks: out.doneTasks,
+    freedParents: out.resumed,
+  };
 }
 
 export function runResolve({ rest, openStore }) {
@@ -111,22 +134,7 @@ export function runResolve({ rest, openStore }) {
     if (!isHitlChild(task)) {
       fail(`winch resolve: ${taskId} is not a HITL child (assignee ${task.assignee_agent ?? "none"}) — only human-assigned review children resolve here`);
     }
-    if (task.status === "done" || task.status === "cancelled") {
-      console.log(JSON.stringify({ ok: true, task: { id: task.id, status: task.status }, doneTasks: [], alreadyResolved: true }, null, 2));
-      return;
-    }
-    const note = values.note ?? "resolved by operator";
-    const out = closeHitlAndFreeParents(store, task.id, {
-      actor: "operator",
-      resultSummary: note,
-      note: `hitl resolved: ${note}`,
-    });
-    console.log(JSON.stringify({
-      ok: true,
-      task: { id: task.id, status: store.task.get(task.id)?.status },
-      doneTasks: out.doneTasks,
-      freedParents: out.resumed,
-    }, null, 2));
+    console.log(JSON.stringify(resolveHitlTask(store, task, values), null, 2));
   } finally {
     store.close();
   }

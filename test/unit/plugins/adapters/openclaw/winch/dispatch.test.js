@@ -7,10 +7,15 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { createWakeGuard, postSettle, recoverOnce, registerReceiver, resumePrompt, sessionContext, sessionCwd, workspaceCwd } from "../../../../../../plugins/adapters/openclaw/winch/dispatch.js";
 
-test("recoverOnce wakes resume and start rows once", async () => {
-  const calls = [];
-  const server = http.createServer((req, res) => {
+function jsonServer(handler) {
+  return http.createServer((req, res) => {
     res.setHeader("content-type", "application/json");
+    handler(req, res);
+  });
+}
+
+function wakeServer() {
+  return jsonServer((req, res) => {
     if (req.url?.startsWith("/capabilities/workspace")) {
       res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-2", since: 1, exists: true } }));
       return;
@@ -20,6 +25,58 @@ test("recoverOnce wakes resume and start rows once", async () => {
       start: [{ admissionId: "ADM-1", itemId: "TASK-2", agent: "worker", kind: "task", attemptNo: 1, capabilities: ["workspace"] }],
     }));
   });
+}
+
+async function postJson(handler, payload, bearer) {
+  const req = Readable.from([JSON.stringify(payload)]);
+  req.method = "POST";
+  req.headers = { authorization: `Bearer ${bearer}` };
+  const res = { statusCode: 0, body: "", setHeader() {}, end(body) { this.body = body; } };
+  await handler(req, res);
+  return res;
+}
+
+async function registerWaker(t, bearer, calls) {
+  const core = workspaceCoreServer();
+  await new Promise((r) => core.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise((r) => core.close(r)));
+  let handler;
+  registerReceiver({
+    api: { registerHttpRoute: (route) => { handler = route.handler; } },
+    bearer,
+    wake: (frame) => { calls.push(frame); },
+    started: new Map(),
+    baseUrl: `http://127.0.0.1:${core.address().port}`,
+    logger: null,
+  });
+  return handler;
+}
+
+function workspaceCoreServer() {
+  return jsonServer((req, res) => {
+    res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-1", since: 1, exists: true } }));
+  });
+}
+
+function repoWorkspaceServer() {
+  return jsonServer((req, res) => {
+    if (req.url.startsWith("/capabilities/repo")) {
+      const uncloned = req.url.includes("item=TASK-uncloned");
+      return res.end(JSON.stringify({
+        name: "repo",
+        enabled: true,
+        data: uncloned
+          ? { state: "bound", path: "/tmp/repo/TASK-uncloned", exists: false, key: "github.com/acme/site", branch: "winch/TASK-uncloned", base: "main" }
+          : { state: "ready", path: "/tmp/repo/TASK-live", exists: true, key: "github.com/acme/site", branch: "winch/TASK-live", base: "main" },
+      }));
+    }
+    res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-live", exists: true } }));
+  });
+}
+
+test("recoverOnce wakes resume and start rows once", async () => {
+  const calls = [];
+  const server = wakeServer();
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   try {
     const started = new Map();
@@ -40,55 +97,28 @@ test("recoverOnce wakes resume and start rows once", async () => {
 });
 
 test("receiver rejects a bad bearer and accepts a wake", async (t) => {
-  const core = http.createServer((req, res) => {
-    res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-1", since: 1, exists: true } }));
-  });
-  await new Promise((r) => core.listen(0, "127.0.0.1", r));
-  t.after(() => new Promise((r) => core.close(r)));
-  let handler;
-  const api = { registerHttpRoute: (route) => { handler = route.handler; } };
   const calls = [];
-  registerReceiver({
-    api,
-    bearer: "secret",
-    wake: (frame) => { calls.push(frame); },
-    started: new Map(),
-    baseUrl: `http://127.0.0.1:${core.address().port}`,
-    logger: null,
-  });
+  const handler = await registerWaker(t, "secret", calls);
 
   const bad = { method: "POST", headers: { authorization: "Bearer nope" } };
   const badRes = { statusCode: 0, setHeader() {}, end() { this.done = true; } };
   await handler(bad, badRes);
   assert.equal(badRes.statusCode, 401);
 
-  const pingReq = Readable.from([JSON.stringify({ type: "ping" })]);
-  pingReq.method = "POST";
-  pingReq.headers = { authorization: "Bearer secret" };
-  const pingRes = { statusCode: 0, body: "", setHeader() {}, end(body) { this.body = body; } };
-  await handler(pingReq, pingRes);
+  const pingRes = await postJson(handler, { type: "ping" }, "secret");
   assert.equal(pingRes.statusCode, 200);
   assert.equal(calls.length, 0);
 
-  const req = Readable.from([JSON.stringify({ type: "wake", admissionId: "ADM-1", itemId: "TASK-1", agent: "worker", kind: "task", capabilities: ["workspace"] })]);
-  req.method = "POST";
-  req.headers = { authorization: "Bearer secret" };
-  const res = { statusCode: 0, body: "", setHeader() {}, end(body) { this.body = body; } };
-  await handler(req, res);
+  const res = await postJson(handler, { type: "wake", admissionId: "ADM-1", itemId: "TASK-1", agent: "worker", kind: "task", capabilities: ["workspace"] }, "secret");
   assert.equal(res.statusCode, 202);
   for (let i = 0; i < 50 && calls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(calls.length, 1);
   assert.equal(calls[0].admissionId, "ADM-1");
   assert.equal(calls[0].cwd, "/tmp/ws/TASK-1", "the session starts in the workspace the wake named");
 
-  const standbyReq = Readable.from([JSON.stringify({
+  const standbyRes = await postJson(handler, {
     type: "wake", admissionId: "ADM-2", itemId: "TASK-2", agent: "worker", kind: "task", execution: "standby",
-  })]);
-  standbyReq.method = "POST";
-  standbyReq.headers = { authorization: "Bearer secret" };
-  const standbyRes = { statusCode: 0, body: "", setHeader() {}, end(body) { this.body = body; } };
-  await handler(standbyReq, standbyRes);
+  }, "secret");
   assert.equal(standbyRes.statusCode, 202);
   assert.equal(calls.length, 1, "a standby delivery does not start a session");
 });
@@ -179,20 +209,7 @@ test("a workspace the layer reports missing is not used as the session cwd", asy
 });
 
 test("the session starts in the checkout and falls back to the workspace", async () => {
-  const server = http.createServer((req, res) => {
-    res.setHeader("content-type", "application/json");
-    if (req.url.startsWith("/capabilities/repo")) {
-      const uncloned = req.url.includes("item=TASK-uncloned");
-      return res.end(JSON.stringify({
-        name: "repo",
-        enabled: true,
-        data: uncloned
-          ? { state: "bound", path: "/tmp/repo/TASK-uncloned", exists: false, key: "github.com/acme/site", branch: "winch/TASK-uncloned", base: "main" }
-          : { state: "ready", path: "/tmp/repo/TASK-live", exists: true, key: "github.com/acme/site", branch: "winch/TASK-live", base: "main" },
-      }));
-    }
-    res.end(JSON.stringify({ name: "workspace", enabled: true, data: { state: "active", path: "/tmp/ws/TASK-live", exists: true } }));
-  });
+  const server = repoWorkspaceServer();
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   try {
     const baseUrl = `http://127.0.0.1:${server.address().port}`;

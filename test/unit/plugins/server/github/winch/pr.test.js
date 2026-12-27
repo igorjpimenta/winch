@@ -24,56 +24,75 @@ import {
   withEnv,
 } from "./_helpers.js";
 
+function handleRefRoute(mock, u, method) {
+  if (method === "GET" && u.pathname.includes("/git/ref/heads/")) {
+    if (mock.refStatus !== 200) return response(mock.refStatus, { message: "Not Found" });
+    return response(200, { object: { sha: "abc" } });
+  }
+  return null;
+}
+
+function handlePullsRoutes(mock, u, method, body) {
+  if (method === "GET" && u.pathname.endsWith("/pulls")) {
+    mock.listCalls++;
+    return response(200, mock.prs);
+  }
+  if (method === "POST" && u.pathname.endsWith("/pulls")) {
+    if (mock.postStatus !== 201) return response(mock.postStatus, { message: "Validation Failed" });
+    const number = mock.prs.length ? Math.max(...mock.prs.map((p) => p.number)) + 1 : 42;
+    const pr = samplePr({
+      number,
+      url: `https://github.com/acme/site/pull/${number}`,
+      html_url: `https://github.com/acme/site/pull/${number}`,
+      title: body.title,
+      body: body.body,
+      head: { ref: body.head },
+      base: { ref: body.base },
+      updated_at: "2026-12-16T12:00:00Z",
+    });
+    mock.prs.push(pr);
+    return response(201, pr);
+  }
+  if (method === "PATCH" && /\/pulls\/\d+$/.test(u.pathname)) {
+    const n = Number(u.pathname.split("/").pop());
+    const pr = mock.prs.find((p) => p.number === n);
+    if (mock.patchStatus !== 200) return response(mock.patchStatus, { message: "Patch Failed" });
+    Object.assign(pr, body, { updated_at: "2026-12-16T13:00:00Z" });
+    return response(200, pr);
+  }
+  return null;
+}
+
 function mockGitHub(state = {}) {
-  const mock = {
-    refStatus: 200,
-    prs: [],
-    postStatus: 201,
-    patchStatus: 200,
-    listCalls: 0,
-    calls: [],
-  };
+  const mock = { refStatus: 200, prs: [], postStatus: 201, patchStatus: 200, listCalls: 0, calls: [] };
   Object.assign(mock, state);
   const fetchImpl = async (url, opts = {}) => {
     const u = new URL(String(url));
     const method = opts.method ?? "GET";
     const body = opts.body ? JSON.parse(opts.body) : null;
     mock.calls.push({ method, url: String(url), headers: opts.headers ?? {}, body });
-    if (method === "GET" && u.pathname.includes("/git/ref/heads/")) {
-      if (mock.refStatus !== 200) return response(mock.refStatus, { message: "Not Found" });
-      return response(200, { object: { sha: "abc" } });
-    }
-    if (method === "GET" && u.pathname.endsWith("/pulls")) {
-      mock.listCalls++;
-      return response(200, mock.prs);
-    }
-    if (method === "POST" && u.pathname.endsWith("/pulls")) {
-      if (mock.postStatus !== 201) return response(mock.postStatus, { message: "Validation Failed" });
-      const number = mock.prs.length ? Math.max(...mock.prs.map((p) => p.number)) + 1 : 42;
-      const pr = samplePr({
-        number,
-        url: `https://github.com/acme/site/pull/${number}`,
-        html_url: `https://github.com/acme/site/pull/${number}`,
-        title: body.title,
-        body: body.body,
-        head: { ref: body.head },
-        base: { ref: body.base },
-        updated_at: "2026-12-16T12:00:00Z",
-      });
-      mock.prs.push(pr);
-      return response(201, pr);
-    }
-    if (method === "PATCH" && /\/pulls\/\d+$/.test(u.pathname)) {
-      const n = Number(u.pathname.split("/").pop());
-      const pr = mock.prs.find((p) => p.number === n);
-      if (mock.patchStatus !== 200) return response(mock.patchStatus, { message: "Patch Failed" });
-      Object.assign(pr, body, { updated_at: "2026-12-16T13:00:00Z" });
-      return response(200, pr);
-    }
+    const routed = handleRefRoute(mock, u, method) ?? handlePullsRoutes(mock, u, method, body);
+    if (routed !== null) return routed;
     throw new Error(`unexpected request ${method} ${url}`);
   };
   mock.fetchImpl = fetchImpl;
   return mock;
+}
+
+function assertSavedPullRequest(store, task, row) {
+  const saved = store.db.prepare("SELECT * FROM github_pull_requests WHERE number=42").get();
+  assert.equal(saved.epic_id, task.epic_id);
+  assert.equal(saved.task_id, task.id);
+  assert.equal(saved.state, "OPEN");
+  const artifacts = store.artifact.listFor(task.id);
+  assert.equal(artifacts.length, 1);
+  assert.equal(artifacts[0].kind, "pr");
+  assert.equal(artifacts[0].uri, "https://github.com/acme/site/pull/42");
+  const child = store.item.byChild(task.story_id, `hitl:pr:${artifacts[0].uri}`, 0);
+  assert.ok(child);
+  assert.equal(child.assignee_agent, "human");
+  assert.equal(child.assignee_harness, "human_in_the_loop");
+  assert.ok(store.dep.get(task.id, child.id));
 }
 
 test("repo keys and PR state mapping accept only github.com keys", () => {
@@ -138,10 +157,7 @@ test("normalizePullRequest and upsert preserve created_at while updating state",
 
 test("githubRequest sets API headers, posts JSON and redacts token from errors", async () => {
   const calls = [];
-  const fetchImpl = async (url, opts) => {
-    calls.push({ url, opts });
-    return response(201, { ok: true });
-  };
+  const fetchImpl = async (url, opts) => { calls.push({ url, opts }); return response(201, { ok: true }); };
   const res = await githubRequest({
     method: "POST", url: "https://api.github.com/x", token: "gho_secret", body: { a: 1 }, fetchImpl,
   });
@@ -203,12 +219,8 @@ test("openPullRequest creates a PR once with prose body, database link, artifact
   const row = bindGithubTask(store, task);
   const mock = mockGitHub();
   const result = await openPullRequest({
-    store,
-    itemId: task.id,
-    args: { title: "Custom", body: "Details", base: "develop" },
-    state: { token: "gho_t" },
-    fetchImpl: mock.fetchImpl,
-    now: () => 7777,
+    store, itemId: task.id, args: { title: "Custom", body: "Details", base: "develop" },
+    state: { token: "gho_t" }, fetchImpl: mock.fetchImpl, now: () => 7777,
   });
   assert.equal(result.created, true);
   assert.equal(result.updated, false);
@@ -223,31 +235,15 @@ test("openPullRequest creates a PR once with prose body, database link, artifact
     base: "develop",
   });
   assert.equal(post.headers.authorization, "Bearer gho_t");
-  const saved = store.db.prepare("SELECT * FROM github_pull_requests WHERE number=42").get();
-  assert.equal(saved.epic_id, task.epic_id);
-  assert.equal(saved.task_id, task.id);
-  assert.equal(saved.state, "OPEN");
-  const artifacts = store.artifact.listFor(task.id);
-  assert.equal(artifacts.length, 1);
-  assert.equal(artifacts[0].kind, "pr");
-  assert.equal(artifacts[0].uri, "https://github.com/acme/site/pull/42");
-  const child = store.item.byChild(task.story_id, `hitl:pr:${artifacts[0].uri}`, 0);
-  assert.ok(child);
-  assert.equal(child.assignee_agent, "human");
-  assert.equal(child.assignee_harness, "human_in_the_loop");
-  assert.ok(store.dep.get(task.id, child.id));
+  assertSavedPullRequest(store, task, row);
 });
 
 test("openPullRequest updates an existing PR only when fields change and attaches once", async (t) => {
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
   bindGithubTask(store, task);
-  const mock = mockGitHub({
-    prs: [samplePr({ number: 7, html_url: "https://github.com/acme/site/pull/7", body: "Old prose", title: "Old" })],
-  });
-  const first = await openPullRequest({
-    store, itemId: task.id, args: { body: "New prose" }, state: { token: "gho_t" }, fetchImpl: mock.fetchImpl, now: () => 100,
-  });
+  const mock = mockGitHub({ prs: [samplePr({ number: 7, html_url: "https://github.com/acme/site/pull/7", body: "Old prose", title: "Old" })] });
+  const first = await openPullRequest({ store, itemId: task.id, args: { body: "New prose" }, state: { token: "gho_t" }, fetchImpl: mock.fetchImpl, now: () => 100 });
   assert.equal(first.number, 7);
   assert.equal(first.created, false);
   assert.equal(first.updated, true);
@@ -263,9 +259,7 @@ test("openPullRequest updates an existing PR only when fields change and attache
   const childrenAfterFirst = store.db.prepare("SELECT COUNT(*) AS n FROM items").get().n;
   const artifactsAfterFirst = store.artifact.listFor(task.id).length;
 
-  const second = await openPullRequest({
-    store, itemId: task.id, args: {}, state: { token: "gho_t" }, fetchImpl: mock.fetchImpl, now: () => 200,
-  });
+  const second = await openPullRequest({ store, itemId: task.id, args: {}, state: { token: "gho_t" }, fetchImpl: mock.fetchImpl, now: () => 200 });
   assert.equal(second.updated, false);
   assert.equal(second.created, false);
   assert.equal(mock.calls.filter((c) => c.method === "PATCH").length, patchesAfterFirst);
@@ -351,16 +345,9 @@ test("openPullRequest retries once after a 401 rotates the token via refreshAuth
   };
   let refreshes = 0;
   const result = await openPullRequest({
-    store,
-    itemId: task.id,
-    args: { body: "Details" },
-    state: { token: "gho_old" },
-    fetchImpl,
+    store, itemId: task.id, args: { body: "Details" }, state: { token: "gho_old" }, fetchImpl,
     now: () => 300,
-    refreshAuth: async () => {
-      refreshes++;
-      return { connected: true, token: "gho_fresh" };
-    },
+    refreshAuth: async () => { refreshes++; return { connected: true, token: "gho_fresh" }; },
   });
   assert.equal(refreshes, 1);
   assert.equal(result.created, true);

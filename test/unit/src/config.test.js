@@ -50,6 +50,15 @@ test("precedence is explicit > env > default", () => {
   assert.equal(cfg.scanLimit, 50, "untouched knob stays default");
 });
 
+test("dispatch url and token resolve from env with their defaults", () => {
+  const cfg = resolveConfig({ env: { WINCH_DISPATCH_URL: "http://relay:9/", WINCH_DISPATCH_TOKEN: "  sekrit  " } });
+  assert.equal(cfg.dispatchUrl, "http://relay:9/", "url passes through raw");
+  assert.equal(cfg.dispatchToken, "sekrit", "token is trimmed at the boundary");
+  const bare = resolveConfig({ env: {} });
+  assert.equal(bare.dispatchUrl, "", "empty url falls back to the loopback default at the call site");
+  assert.equal(bare.dispatchToken, "", "empty token means no auth header");
+});
+
 test("malformed config refuses, naming the key", () => {
   assert.throws(() => resolveConfig({ explicit: { maxAttempts: 0 }, env: {} }), /bad maxAttempts/);
   assert.throws(() => resolveConfig({ explicit: { mcpHttpPort: 99999 }, env: {} }), /bad mcpHttpPort/);

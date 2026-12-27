@@ -114,51 +114,44 @@ test("pollOnce syncs every configured GitHub repo", async (t) => {
   assert.equal(infos.length, 2);
 });
 
+function refreshAndPullFetch(counters) {
+  return fakeFetch(({ url, opts }) => {
+    if (url === "https://github.com/login/oauth/access_token") {
+      counters.tokenCalls++;
+      const body = JSON.parse(opts.body);
+      assert.equal(body.client_id, DEFAULT_DEVICE_CLIENT_ID);
+      assert.equal(body.grant_type, "refresh_token");
+      assert.equal(body.refresh_token, "ghr_poll_old_refresh");
+      return response(200, {
+        access_token: "gho_poll_fresh_token", refresh_token: "ghr_poll_new_refresh",
+        expires_in: 28800, refresh_token_expires_in: 15897600,
+      });
+    }
+    assert.match(url, /\/repos\/acme\/one\/pulls\?state=closed/);
+    counters.pullAuth = opts.headers.authorization;
+    return response(200, []);
+  });
+}
+
 test("pollOnce refreshes expiring credentials before syncing repos", async (t) => {
   const { store } = await makePluginStore(t);
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
   const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
   const now = Date.now();
   writeTokenRow(store, {
-    token: "gho_poll_stale_token",
-    refreshToken: "ghr_poll_old_refresh",
-    tokenExpiresAt: now + 1000,
-    refreshTokenExpiresAt: now + 1_000_000,
-    accountLogin: "acme",
-    keyInfo,
+    token: "gho_poll_stale_token", refreshToken: "ghr_poll_old_refresh",
+    tokenExpiresAt: now + 1000, refreshTokenExpiresAt: now + 1_000_000,
+    accountLogin: "acme", keyInfo,
   });
   const a = seedTask(store);
   bindGithubTask(store, a.task, { owner: "acme", repo: "one" });
-  let tokenCalls = 0;
-  let pullAuth = null;
-  const fetchImpl = fakeFetch(({ url, opts }) => {
-    if (url === "https://github.com/login/oauth/access_token") {
-      tokenCalls++;
-      const body = JSON.parse(opts.body);
-      assert.equal(body.client_id, DEFAULT_DEVICE_CLIENT_ID);
-      assert.equal(body.grant_type, "refresh_token");
-      assert.equal(body.refresh_token, "ghr_poll_old_refresh");
-      return response(200, {
-        access_token: "gho_poll_fresh_token",
-        refresh_token: "ghr_poll_new_refresh",
-        expires_in: 28800,
-        refresh_token_expires_in: 15897600,
-      });
-    }
-    assert.match(url, /\/repos\/acme\/one\/pulls\?state=closed/);
-    pullAuth = opts.headers.authorization;
-    return response(200, []);
-  });
-  const result = await pollOnce({
-    store,
-    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
-    fetchImpl,
-    now: () => Date.now(),
-  });
+  const counters = { tokenCalls: 0, pullAuth: null };
+  const fetchImpl = refreshAndPullFetch(counters);
+  const result = await pollOnce({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, fetchImpl, now: () => Date.now() });
   assert.equal(result.skipped, null);
   assert.equal(result.repos.length, 1);
-  assert.equal(tokenCalls, 1);
-  assert.equal(pullAuth, "Bearer gho_poll_fresh_token");
+  assert.equal(counters.tokenCalls, 1);
+  assert.equal(counters.pullAuth, "Bearer gho_poll_fresh_token");
   const state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } });
   assert.equal(state.refreshToken, "ghr_poll_new_refresh");
 });
@@ -169,12 +162,9 @@ test("pollOnce reports transient refresh failures without invalidating credentia
   const keyInfo = parseTokenKey({ WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
   const now = Date.now();
   writeTokenRow(store, {
-    token: "gho_poll_stale_token",
-    refreshToken: "ghr_poll_old_refresh",
-    tokenExpiresAt: now + 1000,
-    refreshTokenExpiresAt: now + 1_000_000,
-    accountLogin: "acme",
-    keyInfo,
+    token: "gho_poll_stale_token", refreshToken: "ghr_poll_old_refresh",
+    tokenExpiresAt: now + 1000, refreshTokenExpiresAt: now + 1_000_000,
+    accountLogin: "acme", keyInfo,
   });
   const a = seedTask(store);
   bindGithubTask(store, a.task, { owner: "acme", repo: "one" });
@@ -184,10 +174,7 @@ test("pollOnce reports transient refresh failures without invalidating credentia
   });
   const warns = [];
   const result = await pollOnce({
-    store,
-    env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
-    fetchImpl,
-    now: () => Date.now(),
+    store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, fetchImpl, now: () => Date.now(),
     logger: { warn: (message) => warns.push(message) },
   });
   assert.equal(result.skipped, "error");
@@ -296,11 +283,8 @@ test("startPollTask aborts with the signal and does not disturb another poller's
   const fetchImpl = fakeFetch(() => response(200, []));
   const controller = new AbortController();
   const handle = startPollTask({
-    store,
-    env: { WINCH_GITHUB_POLL_MS: "10", WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
-    fetchImpl,
-    signal: controller.signal,
-    now: Date.now,
+    store, env: { WINCH_GITHUB_POLL_MS: "10", WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY },
+    fetchImpl, signal: controller.signal, now: Date.now,
   });
   await waitFor(() => fetchImpl.calls.length >= 1);
   controller.abort();
@@ -313,9 +297,7 @@ test("startPollTask aborts with the signal and does not disturb another poller's
   // Another live poller owns the lease, so this task never polls or removes it.
   acquireLease({ store, owner: "other-poller", ttlMs: 600_000, at: Date.now() });
   const otherFetch = fakeFetch(() => response(200, []));
-  const follower = startPollTask({
-    store, env: { WINCH_GITHUB_POLL_MS: "10", WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, fetchImpl: otherFetch, now: Date.now,
-  });
+  const follower = startPollTask({ store, env: { WINCH_GITHUB_POLL_MS: "10", WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY }, fetchImpl: otherFetch, now: Date.now });
   await sleep(30);
   assert.equal(otherFetch.calls.length, 0);
   await follower.stop();

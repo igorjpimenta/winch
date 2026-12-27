@@ -10,12 +10,7 @@ import * as schema from "./schema.js";
 
 const MIGRATIONS_FOLDER = path.join(import.meta.dirname, "..", "..", ".migrations");
 
-function checkMigrationHistory(sqlite) {
-  const table = sqlite.prepare(
-    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'",
-  ).get();
-  if (!table) return;
-
+function journalEntries() {
   const journalPath = path.join(MIGRATIONS_FOLDER, "meta/_journal.json");
   let entries;
   try {
@@ -26,6 +21,16 @@ function checkMigrationHistory(sqlite) {
       cause: error,
     });
   }
+  return entries;
+}
+
+function checkMigrationHistory(sqlite) {
+  const table = sqlite.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'",
+  ).get();
+  if (!table) return;
+
+  const entries = journalEntries();
   const applied = new Set(sqlite.prepare("SELECT created_at FROM __drizzle_migrations").pluck().all());
   const firstMissing = entries.find(({ when }) => !applied.has(when));
   // Historical entries are harmless once every migration in this release is recorded.
@@ -41,6 +46,22 @@ function checkMigrationHistory(sqlite) {
       `winch: incompatible migration history: unrecognized applied timestamp ${timestamp}; ` +
       `first unrecorded migration is ${firstMissing.tag}. Back up the database and use the Winch version that last opened it.`,
     );
+  }
+}
+
+// Migrations that rebuild a referenced table cannot run with enforcement on:
+// SQLite ignores `PRAGMA foreign_keys=OFF` inside the migration transaction.
+// Turn it off for the whole run, then prove the result is clean.
+function runMigrations(sqlite, orm) {
+  sqlite.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    migrate(orm, { migrationsFolder: MIGRATIONS_FOLDER });
+  } finally {
+    sqlite.exec("PRAGMA foreign_keys = ON;");
+  }
+  const violations = sqlite.pragma("foreign_key_check");
+  if (violations.length > 0) {
+    throw new Error(`winch: migration left ${violations.length} foreign-key violation(s)`);
   }
 }
 
@@ -60,19 +81,7 @@ export function openDatabase({ dbPath, logger } = {}) {
   sqlite.exec("PRAGMA busy_timeout = 5000;");
 
   const orm = drizzle(sqlite, { schema });
-  // Migrations that rebuild a referenced table cannot run with enforcement on:
-  // SQLite ignores `PRAGMA foreign_keys=OFF` inside the migration transaction.
-  // Turn it off for the whole run, then prove the result is clean.
-  sqlite.exec("PRAGMA foreign_keys = OFF;");
-  try {
-    migrate(orm, { migrationsFolder: MIGRATIONS_FOLDER });
-  } finally {
-    sqlite.exec("PRAGMA foreign_keys = ON;");
-  }
-  const violations = sqlite.pragma("foreign_key_check");
-  if (violations.length > 0) {
-    throw new Error(`winch: migration left ${violations.length} foreign-key violation(s)`);
-  }
+  runMigrations(sqlite, orm);
 
   logger?.info?.(`backlog: store ready at ${dbPath}`);
   return { sqlite, orm };

@@ -30,6 +30,55 @@ export function inferArtifactKind(uri) {
   return "link";
 }
 
+function ensureHitlChild(store, { parent, parentId, childKey, kind, uri, label }) {
+  const existing = store.item.byChild(parentId, childKey, 0);
+  if (existing) return existing;
+  return store.task.create({
+    storyId: parentId,
+    title: `Review & merge: ${label ?? `#${kind} artifact`}`,
+    description:
+      `Human-in-the-loop artifact (${kind}): ${uri}\n\n` +
+      `Parent task: ${parent.id} — ${parent.title}\n` +
+      `Close this child once the artifact is resolved (PR merged, release approved, design accepted). The parent cannot close until then.`,
+    status: "ready",
+    assigned: HUMAN_AGENT,
+    assigneeHarness: HUMAN_HARNESS,
+    executionKind: "gate",
+    childKey,
+  });
+}
+
+function ensureHitlDep(store, parent, child, kind, uri) {
+  const edge = store.dep.get(parent.id, child.id);
+  if (edge) return;
+  const r = addDep(store, parent.id, child.id);
+  if (r.ok) {
+    store.event.append({
+      itemId: parent.id,
+      fromStatus: parent.status,
+      toStatus: parent.status,
+      actor: "system",
+      note: `dep: ${parent.id} depends on HITL ${child.id} (${kind}: ${uri})`,
+    });
+  }
+}
+
+function parkParentOnChild(store, parent, child) {
+  const st = store.state.get(parent.id);
+  const alreadyWaiting = st?.state_json?.wait?.kind === "deps";
+  if (alreadyWaiting || !["backlog", "ready", "in_progress"].includes(parent.status)) return;
+  try {
+    store.task.blockOnDeps({
+      id: parent.id,
+      childId: child.id,
+      actor: "system",
+      note: `waiting on HITL child ${child.id}`,
+    });
+  } catch {
+    // status raced away — the dep edge alone still gates claim/close
+  }
+}
+
 /**
  * Store an artifact; when its kind is human-gated (config hitlArtifactKinds),
  * open the HITL child: a ready task assigned to the reserved human pair,
@@ -46,50 +95,8 @@ export function attachArtifact(store, { itemId, attemptId = null, kind = "link",
 
   const childKey = `hitl:${kind}:${uri}`;
   const parentId = parent.story_id ?? parent.parent_id ?? parent.id;
-  let child = store.item.byChild(parentId, childKey, 0);
-  if (!child) {
-    child = store.task.create({
-      storyId: parentId,
-      title: `Review & merge: ${label ?? `#${kind} artifact`}`,
-      description:
-        `Human-in-the-loop artifact (${kind}): ${uri}\n\n` +
-        `Parent task: ${parent.id} — ${parent.title}\n` +
-        `Close this child once the artifact is resolved (PR merged, release approved, design accepted). The parent cannot close until then.`,
-      status: "ready",
-      assigned: HUMAN_AGENT,
-      assigneeHarness: HUMAN_HARNESS,
-      executionKind: "gate",
-      childKey,
-    });
-  }
-
-  const edge = store.dep.get(parent.id, child.id);
-  if (!edge) {
-    const r = addDep(store, parent.id, child.id);
-    if (r.ok) {
-      store.event.append({
-        itemId: parent.id,
-        fromStatus: parent.status,
-        toStatus: parent.status,
-        actor: "system",
-        note: `dep: ${parent.id} depends on HITL ${child.id} (${kind}: ${uri})`,
-      });
-    }
-  }
-
-  const st = store.state.get(parent.id);
-  const alreadyWaiting = st?.state_json?.wait?.kind === "deps";
-  if (!alreadyWaiting && ["backlog", "ready", "in_progress"].includes(parent.status)) {
-    try {
-      store.task.blockOnDeps({
-        id: parent.id,
-        childId: child.id,
-        actor: "system",
-        note: `waiting on HITL child ${child.id}`,
-      });
-    } catch {
-      // status raced away — the dep edge alone still gates claim/close
-    }
-  }
+  const child = ensureHitlChild(store, { parent, parentId, childKey, kind, uri, label });
+  ensureHitlDep(store, parent, child, kind, uri);
+  parkParentOnChild(store, parent, child);
   return row;
 }

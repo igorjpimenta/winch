@@ -133,51 +133,19 @@ test("a winch call without an item id does not arm reporting", async () => {
 });
 
 test("current setup reports usage from session.step.ended, not message.updated", async () => {
-  const calls = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url, opts) => { calls.push({ url, opts }); return { ok: true }; };
+  const { calls, restore } = captureCalls();
   try {
     const mod = await import("../../../../../../plugins/adapters/opencode/winch/index.js");
-    // A stub host: the subscription yields one step event for a session
-    // stamped by the tool hook, and none for an unstamped one. The agent is
-    // learned the way setup learns it — from the context hook — and the
-    // model ref comes from the session, which the adapter fetches once.
-    let stampInput = null;
-    let contextHook = null;
-    const ctx = {
-      options: {},
-      session: {
-        hook: async (name, cb) => { if (name === "context") contextHook = cb; },
-        get: async ({ sessionID }) => {
-          assert.equal(sessionID, "ses_current");
-          return { model: { providerID: "acme", id: "reasoner" } };
-        },
-      },
-      tool: {
-        hook: async (_name, cb) => { stampInput = cb; },
-      },
-      event: {
-        subscribe: async function* ({ types, signal }) {
-          assert.deepEqual(types, ["session.step.ended"]);
-          yield { type: "session.step.ended", data: {
-            sessionID: "ses_current", assistantMessageID: "msg_current", finish: "stop",
-            tokens: { input: 10, output: 5, cache: { read: 3, write: 0 } }, cost: 0.2,
-          } };
-          yield { type: "session.step.ended", data: {
-            sessionID: "ses_current", assistantMessageID: "msg_current", finish: "stop",
-            tokens: { input: 10, output: 5, cache: { read: 3, write: 0 } }, cost: 0.2,
-          } };
-          yield { type: "session.step.ended", data: {
-            sessionID: "ses_stranger", assistantMessageID: "msg_x", finish: "stop",
-            tokens: { input: 9, output: 1, cache: { read: 0, write: 0 } }, cost: 0.1,
-          } };
-        },
-      },
-    };
+    const steps = [
+      step("ses_current", "msg_current", { input: 10, output: 5, cache: { read: 3, write: 0 } }, 0.2),
+      step("ses_current", "msg_current", { input: 10, output: 5, cache: { read: 3, write: 0 } }, 0.2),
+      step("ses_stranger", "msg_x", { input: 9, output: 1, cache: { read: 0, write: 0 } }, 0.1),
+    ];
+    const { ctx, getContextHook, getStampInput } = stepHostCtx(steps);
     const dispose = await mod.default.setup(ctx);
     assert.equal(typeof dispose, "function", "setup returns the cleanup");
-    await contextHook({ sessionID: "ses_current", agent: "build" });
-    await stampInput({ tool: "winch__backlog_claim", sessionID: "ses_current", input: { taskId: "TASK-1" } }, { args: {} });
+    await getContextHook()({ sessionID: "ses_current", agent: "build" });
+    await getStampInput()({ tool: "winch__backlog_claim", sessionID: "ses_current", input: { taskId: "TASK-1" } }, { args: {} });
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(calls.length, 1, "one report per message id");
     const body = JSON.parse(calls[0].opts.body);
@@ -186,65 +154,147 @@ test("current setup reports usage from session.step.ended, not message.updated",
     assert.equal(body.usage.cacheRead, 3);
     dispose();
   } finally {
-    globalThis.fetch = originalFetch;
+    restore();
   }
 });
 
 test("current setup reports gh shell invocations from execute.before", async () => {
+  const { calls, restore } = captureCalls();
+  try {
+    await withEnv({
+      WINCH_AGENT: undefined, WINCH_DISPATCH_URL: "http://127.0.0.1:9999", WINCH_DISPATCH_TOKEN: "tok", WINCH_DISPATCH_ENABLED: "0",
+    }, async () => {
+      await reportGhCall(calls);
+    });
+  } finally {
+    restore();
+  }
+});
+
+function captureCalls() {
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => { calls.push({ url, opts }); return { ok: true }; };
+  return { calls, restore: () => { globalThis.fetch = originalFetch; } };
+}
+
+function step(sessionID, assistantMessageID, tokens, cost) {
+  return { type: "session.step.ended", data: { sessionID, assistantMessageID, finish: "stop", tokens, cost } };
+}
+
+// A stub host: the subscription yields the given step events; the agent is
+// learned the way setup learns it — from the context hook — and the model
+// ref comes from the session, which the adapter fetches once.
+function stepHostCtx(steps) {
+  let stampInput = null;
+  let contextHook = null;
+  const ctx = {
+    options: {},
+    session: {
+      hook: async (name, cb) => { if (name === "context") contextHook = cb; },
+      get: async ({ sessionID }) => {
+        assert.equal(sessionID, "ses_current");
+        return { model: { providerID: "acme", id: "reasoner" } };
+      },
+    },
+    tool: {
+      hook: async (_name, cb) => { stampInput = cb; },
+    },
+    event: {
+      subscribe: async function* ({ types }) {
+        assert.deepEqual(types, ["session.step.ended"]);
+        for (const event of steps) yield event;
+      },
+    },
+  };
+  return { ctx, getContextHook: () => contextHook, getStampInput: () => stampInput };
+}
+
+function toolHostCtx() {
+  let contextHook = null;
+  let toolHook = null;
+  const ctx = {
+    options: {},
+    session: { hook: async (name, cb) => { if (name === "context") contextHook = cb; } },
+    tool: { hook: async (name, cb) => { if (name === "execute.before") toolHook = cb; } },
+    event: { subscribe: async function* () {} },
+  };
+  return { ctx, getContextHook: () => contextHook, getToolHook: () => toolHook };
+}
+
+async function reportGhCall(calls) {
+  const mod = await import("../../../../../../plugins/adapters/opencode/winch/index.js");
+  const { ctx, getContextHook, getToolHook } = toolHostCtx();
+  const dispose = await mod.default.setup(ctx);
+  await getContextHook()({ sessionID: "ses_gh", agent: "build" });
+  const event = {
+    tool: "bash", sessionID: "ses_gh", callID: "call_2",
+    input: { command: "gh pr create --fill" },
+  };
+  await getToolHook()(event);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://127.0.0.1:9999/tool-use");
+  assert.equal(calls[0].opts.headers.authorization, "Bearer tok");
+  assert.deepEqual(JSON.parse(calls[0].opts.body), {
+    sessionKey: "opencode:build:ses_gh",
+    tool: "gh",
+    command: "gh pr create --fill",
+    callRef: "call_2",
+  });
+  assert.equal(event.input.command, "gh pr create --fill", "bash input stays untouched");
+  dispose?.();
+}
+
+async function wakeWithHold(runner, frame) {
+  // wake()'s child is unref'd so a bare caller is not held open by an
+  // agent run; without a live handle here the loop can drain before the
+  // child's exit event dispatches and the await never settles.
+  const hold = setInterval(() => {}, 25);
   try {
-    await withEnv(
-      {
-        WINCH_AGENT: undefined,
-        WINCH_DISPATCH_URL: "http://127.0.0.1:9999",
-        WINCH_DISPATCH_TOKEN: "tok",
-        WINCH_DISPATCH_ENABLED: "0",
-      },
-      async () => {
-        const mod = await import("../../../../../../plugins/adapters/opencode/winch/index.js");
-        let contextHook = null;
-        let toolHook = null;
-        const ctx = {
-          options: {},
-          session: {
-            hook: async (name, cb) => { if (name === "context") contextHook = cb; },
-          },
-          tool: {
-            hook: async (name, cb) => { if (name === "execute.before") toolHook = cb; },
-          },
-          event: {
-            subscribe: async function* () {},
-          },
-        };
-        const dispose = await mod.default.setup(ctx);
-        await contextHook({ sessionID: "ses_gh", agent: "build" });
-        const event = {
-          tool: "bash",
-          sessionID: "ses_gh",
-          callID: "call_2",
-          input: { command: "gh pr create --fill" },
-        };
-        await toolHook(event);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        assert.equal(calls.length, 1);
-        assert.equal(calls[0].url, "http://127.0.0.1:9999/tool-use");
-        assert.equal(calls[0].opts.headers.authorization, "Bearer tok");
-        assert.deepEqual(JSON.parse(calls[0].opts.body), {
-          sessionKey: "opencode:build:ses_gh",
-          tool: "gh",
-          command: "gh pr create --fill",
-          callRef: "call_2",
-        });
-        assert.equal(event.input.command, "gh pr create --fill", "bash input stays untouched");
-        dispose?.();
-      },
-    );
+    return await runner.wake(frame);
   } finally {
-    globalThis.fetch = originalFetch;
+    clearInterval(hold);
   }
-});
+}
+
+async function waitForTrace(trace, text) {
+  const traceText = () => (existsSync(trace) ? readFileSync(trace, "utf8") : "");
+  const deadline = Date.now() + 10_000;
+  while (!traceText().includes(text)) {
+    if (Date.now() > deadline) throw new Error("timeout waiting for the child");
+    await sleep(20);
+  }
+  return traceText();
+}
+
+function gateBinBody() {
+  return [
+    'import { appendFileSync, existsSync } from "node:fs";',
+    "const args = process.argv.slice(2);",
+    'const message = args[3] ?? "x";',
+    "appendFileSync(process.env.TRACE, `${message}\\n`);",
+    "const tick = () => {",
+    "  if (existsSync(process.env.RELEASE)) process.exit(0);",
+    "  setTimeout(tick, 20);",
+    "};",
+    "tick();",
+  ].join("\n");
+}
+
+async function settleServer(calls) {
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => { raw += d; });
+    req.on("end", () => {
+      calls.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(raw) });
+      res.statusCode = 202;
+      res.end("{}");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return server;
+}
 
 function fakeBin(dir, body) {
   const file = path.join(dir, "fake-opencode.mjs");
@@ -393,17 +443,7 @@ test("a key already running rejects a second wake without spawning", { timeout: 
   const stateDir = path.join(dir, "state");
   const trace = path.join(dir, "trace.txt");
   const release = path.join(dir, "release.txt");
-  const bin = fakeBin(dir, [
-    'import { appendFileSync, existsSync } from "node:fs";',
-    "const args = process.argv.slice(2);",
-    'const message = args[3] ?? "x";',
-    "appendFileSync(process.env.TRACE, `${message}\\n`);",
-    "const tick = () => {",
-    "  if (existsSync(process.env.RELEASE)) process.exit(0);",
-    "  setTimeout(tick, 20);",
-    "};",
-    "tick();",
-  ].join("\n"));
+  const bin = fakeBin(dir, gateBinBody());
   try {
     await withEnv(
       { OPENCODE_BIN: bin, TRACE: trace, RELEASE: release, WINCH_DISPATCH_ENABLED: "0" },
@@ -414,13 +454,7 @@ test("a key already running rejects a second wake without spawning", { timeout: 
           const first = runner.wake({ agent: "build", message: "ITM-one", key: "ADM-1", admissionId: "ADM-1" });
           const dup = await runner.wake({ agent: "build", message: "ITM-one", key: "ADM-1", admissionId: "ADM-1" });
           assert.deepEqual(dup, { deduped: true }, "the same key resolves deduplicated while its child lives");
-          const traceText = () => (existsSync(trace) ? readFileSync(trace, "utf8") : "");
-          const deadline = Date.now() + 10_000;
-          while (!traceText().includes("ITM-one")) {
-            if (Date.now() > deadline) throw new Error("timeout waiting for the child");
-            await sleep(20);
-          }
-          assert.equal(traceText(), "ITM-one\n", "exactly one child for the key");
+          assert.equal(await waitForTrace(trace, "ITM-one"), "ITM-one\n", "exactly one child for the key");
           writeFileSync(release, "1");
           await first;
         } finally {
@@ -437,40 +471,20 @@ test("a child exit settles the admission on the core", { timeout: 30_000 }, asyn
   const dir = mkdtempSync(path.join(tmpdir(), "winch-wake-"));
   const stateDir = path.join(dir, "state");
   const calls = [];
-  const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (d) => { raw += d; });
-    req.on("end", () => {
-      calls.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(raw) });
-      res.statusCode = 202;
-      res.end("{}");
-    });
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const server = await settleServer(calls);
   const bin = fakeBin(dir, "process.exit(0);\n");
   try {
     await withEnv({ OPENCODE_BIN: bin, WINCH_DISPATCH_ENABLED: "0" }, async () => {
-      const runner = createWakeRunner({
-        logger: null,
-        stateDir,
-        dispatchUrl: `http://127.0.0.1:${server.address().port}`,
-        bearer: "tok",
-        consumerId: "opencode:tui",
-      });
-      const hold = setInterval(() => {}, 25);
-      try {
-        await runner.wake({ agent: "build", message: "ITM-settle", key: "ADM-9", admissionId: "ADM-9" });
-        const deadline = Date.now() + 5000;
-        while (calls.length === 0 && Date.now() < deadline) await sleep(20);
-        assert.equal(calls.length, 1);
-        assert.equal(calls[0].url, "/dispatch/notify");
-        assert.equal(calls[0].auth, "Bearer tok");
-        assert.equal(calls[0].body.type, "settle");
-        assert.equal(calls[0].body.admissionId, "ADM-9");
-        assert.equal(calls[0].body.consumerId, "opencode:tui");
-      } finally {
-        clearInterval(hold);
-      }
+      const runner = createWakeRunner({ logger: null, stateDir, dispatchUrl: `http://127.0.0.1:${server.address().port}`, bearer: "tok", consumerId: "opencode:tui" });
+      await wakeWithHold(runner, { agent: "build", message: "ITM-settle", key: "ADM-9", admissionId: "ADM-9" });
+      const deadline = Date.now() + 5000;
+      while (calls.length === 0 && Date.now() < deadline) await sleep(20);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, "/dispatch/notify");
+      assert.equal(calls[0].auth, "Bearer tok");
+      assert.equal(calls[0].body.type, "settle");
+      assert.equal(calls[0].body.admissionId, "ADM-9");
+      assert.equal(calls[0].body.consumerId, "opencode:tui");
     });
   } finally {
     await new Promise((resolve) => server.close(resolve));

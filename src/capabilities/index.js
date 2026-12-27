@@ -84,9 +84,9 @@ function cloneMeta(meta) {
   };
 }
 
-export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot, plugins = null }) {
-  const workspaces = workspace.createWorkspaceLayer({ core, defaultRoot: defaultWorkspaceRoot });
-  const repos = repo.createRepoLayer({ core, workspace: workspaces, defaultRepoRoot });
+// The registry hands mutable meta to plugins (extensions add verbs), so each
+// registry clones the shared declaration and layers the runtime objects.
+function buildRuntime({ workspaces, repos }) {
   const runtime = {
     workspace: {
       ...workspaces,
@@ -105,6 +105,12 @@ export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRe
       reads: [],
     },
   };
+  return runtime;
+}
+
+// Plugin extensions attach to the runtime copy, never the frozen declaration:
+// verbs land in meta, actions and reads on the layer.
+function applyPluginExtensions({ runtime, plugins }) {
   const extensions = plugins?.extensions instanceof Map ? plugins.extensions : new Map();
   for (const [name, extension] of extensions) {
     const target = runtime[name];
@@ -123,6 +129,13 @@ export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRe
     }
     for (const read of extension.reads ?? []) target.reads.push(read);
   }
+}
+
+export function createCapabilityRegistry({ core, defaultWorkspaceRoot, defaultRepoRoot, plugins = null }) {
+  const workspaces = workspace.createWorkspaceLayer({ core, defaultRoot: defaultWorkspaceRoot });
+  const repos = repo.createRepoLayer({ core, workspace: workspaces, defaultRepoRoot });
+  const runtime = buildRuntime({ workspaces, repos });
+  applyPluginExtensions({ runtime, plugins });
   return runtime;
 }
 

@@ -46,6 +46,72 @@ test("AES-256-GCM uses a fresh IV, binds host AAD and rejects tampering or wrong
   assert.throws(() => decryptToken(a, otherKey, "github.com"));
 });
 
+function evalState(store, key = TOKEN_KEY) {
+  return evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: key } });
+}
+
+function usableToken(store, key = TOKEN_KEY) {
+  return assertUsableCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: key } });
+}
+
+function assertConnected(store) {
+  const state = evalState(store);
+  assert.equal(state.connected, true);
+  assert.equal(state.disabled, false);
+  assert.equal(state.token, "gho_plain_token");
+  assert.equal(usableToken(store).token, "gho_plain_token");
+}
+
+function assertRejected(store) {
+  markTokenInvalidated(store, "github.com", "token_rejected", 2000);
+  const state = evalState(store);
+  assert.equal(state.disabled, true);
+  assert.equal(state.connected, false);
+  assert.equal(state.reason, "token_rejected");
+  assert.throws(() => usableToken(store), /plugin disabled: token_rejected/);
+}
+
+function assertUnauthenticated(store) {
+  const state = evalState(store);
+  assert.equal(state.connected, false);
+  assert.equal(state.disabled, true);
+  assert.equal(state.reason, "unauthenticated");
+  assert.equal(state.unauthenticated, true);
+  assert.throws(
+    () => usableToken(store),
+    (err) => err.code === "plugin_disabled" && err.reason === "unauthenticated" &&
+      /plugin disabled: unauthenticated/.test(err.message),
+  );
+}
+
+function assertRowRedacts(store, secrets) {
+  const serialized = JSON.stringify(readTokenRow(store));
+  for (const secret of secrets) {
+    assert.equal(serialized.includes(secret), false, secret);
+  }
+}
+
+function assertFreshState(store) {
+  const state = evalState(store);
+  assert.equal(state.connected, true);
+  assert.equal(state.token, "gho_access_token");
+  assert.equal(state.refreshToken, "ghr_refresh_token");
+  assert.equal(state.tokenExpiresAt, 1_000_000);
+  assert.equal(state.refreshTokenExpiresAt, 9_000_000);
+  assert.equal(state.scope, "repo read:user");
+  assert.equal(state.tokenType, "bearer");
+}
+
+function assertRotatedState(store) {
+  const state = evalState(store);
+  assert.equal(state.token, "gho_rotated");
+  assert.equal(state.refreshToken, "ghr_rotated");
+  assert.equal(state.tokenExpiresAt, 2_000_000);
+  assert.equal(state.refreshTokenExpiresAt, 10_000_000);
+  assert.equal(state.row.account_login, "acme");
+  assertRowRedacts(store, ["gho_rotated", "ghr_rotated"]);
+}
+
 test("token rows encrypt at rest, invalidate, delete and re-evaluate after replacement", async (t) => {
   const { store } = await makePluginStore(t);
   withEnv(t, { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY });
@@ -57,46 +123,24 @@ test("token rows encrypt at rest, invalidate, delete and re-evaluate after repla
   assert.equal(JSON.stringify(row).includes("gho_plain_token"), false);
   assert.equal(JSON.stringify(row).includes("gho_plain"), false);
 
-  let state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } });
-  assert.equal(state.connected, true);
-  assert.equal(state.disabled, false);
-  assert.equal(state.token, "gho_plain_token");
-  assert.equal(assertUsableCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } }).token, "gho_plain_token");
-
-  markTokenInvalidated(store, "github.com", "token_rejected", 2000);
-  state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } });
-  assert.equal(state.disabled, true);
-  assert.equal(state.connected, false);
-  assert.equal(state.reason, "token_rejected");
-  assert.throws(() => assertUsableCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } }), /plugin disabled: token_rejected/);
+  assertConnected(store);
+  assertRejected(store);
 
   // Login replaces the invalidated row and clears invalidation.
   writeTokenRow(store, { token: "gho_new_token", accountLogin: "acme", keyInfo, at: 3000 });
-  assert.equal(evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } }).connected, true);
-
+  assert.equal(evalState(store).connected, true);
   // A rotated key cannot decrypt the existing row.
   const rotated = "22".repeat(32);
-  state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: rotated } });
-  assert.equal(state.disabled, true);
-  assert.equal(state.reason, "token_undecryptable");
+  const stale = evalState(store, rotated);
+  assert.equal(stale.disabled, true);
+  assert.equal(stale.reason, "token_undecryptable");
   assert.equal(deleteTokenRow(store), true);
   assert.equal(deleteTokenRow(store), false);
-
   // Missing token with valid key disables the plugin until login.
-  state = evaluateCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } });
-  assert.equal(state.connected, false);
-  assert.equal(state.disabled, true);
-  assert.equal(state.reason, "unauthenticated");
-  assert.equal(state.unauthenticated, true);
-  assert.throws(
-    () => assertUsableCredentials({ store, env: { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY } }),
-    (err) => err.code === "plugin_disabled" && err.reason === "unauthenticated" &&
-      /plugin disabled: unauthenticated/.test(err.message),
-  );
-
-  state = evaluateCredentials({ store, env: {} });
-  assert.equal(state.disabled, true);
-  assert.equal(state.reason, "token_key_missing");
+  assertUnauthenticated(store);
+  const missing = evaluateCredentials({ store, env: {} });
+  assert.equal(missing.disabled, true);
+  assert.equal(missing.reason, "token_key_missing");
 });
 
 test("token rows encrypt refresh credentials and expiry metadata and refresh writes are compare-and-swap", async (t) => {
@@ -105,67 +149,25 @@ test("token rows encrypt refresh credentials and expiry metadata and refresh wri
   const env = { WINCH_GITHUB_TOKEN_KEY: TOKEN_KEY };
   const keyInfo = parseTokenKey(env);
   writeTokenRow(store, {
-    token: "gho_access_token",
-    refreshToken: "ghr_refresh_token",
-    tokenExpiresAt: 1_000_000,
-    refreshTokenExpiresAt: 9_000_000,
-    scope: "repo read:user",
-    tokenType: "bearer",
-    accountLogin: "acme",
-    keyInfo,
-    at: 1000,
+    token: "gho_access_token", refreshToken: "ghr_refresh_token",
+    tokenExpiresAt: 1_000_000, refreshTokenExpiresAt: 9_000_000,
+    scope: "repo read:user", tokenType: "bearer", accountLogin: "acme", keyInfo, at: 1000,
   });
   const row = readTokenRow(store);
-  const serialized = JSON.stringify(row);
-  for (const secret of ["gho_access_token", "ghr_refresh_token"]) {
-    assert.equal(serialized.includes(secret), false, secret);
-  }
-  let state = evaluateCredentials({ store, env });
-  assert.equal(state.connected, true);
-  assert.equal(state.token, "gho_access_token");
-  assert.equal(state.refreshToken, "ghr_refresh_token");
-  assert.equal(state.tokenExpiresAt, 1_000_000);
-  assert.equal(state.refreshTokenExpiresAt, 9_000_000);
-  assert.equal(state.scope, "repo read:user");
-  assert.equal(state.tokenType, "bearer");
-
+  assertRowRedacts(store, ["gho_access_token", "ghr_refresh_token"]);
+  assertFreshState(store);
   const oldCiphertext = row.token_ciphertext;
+  assert.equal(writeRefreshedTokenRow(store, { expectedTokenCiphertext: "stale-ciphertext", token: "gho_wrong", refreshToken: "ghr_wrong", keyInfo, at: 2000 }), false);
+  assert.equal(evalState(store).token, "gho_access_token");
   assert.equal(
     writeRefreshedTokenRow(store, {
-      expectedTokenCiphertext: "stale-ciphertext",
-      token: "gho_wrong",
-      refreshToken: "ghr_wrong",
-      keyInfo,
-      at: 2000,
-    }),
-    false,
-  );
-  assert.equal(evaluateCredentials({ store, env }).token, "gho_access_token");
-
-  assert.equal(
-    writeRefreshedTokenRow(store, {
-      expectedTokenCiphertext: oldCiphertext,
-      token: "gho_rotated",
-      refreshToken: "ghr_rotated",
-      tokenExpiresAt: 2_000_000,
-      refreshTokenExpiresAt: 10_000_000,
-      scope: "repo",
-      tokenType: "bearer",
-      keyInfo,
-      at: 3000,
+      expectedTokenCiphertext: oldCiphertext, token: "gho_rotated", refreshToken: "ghr_rotated",
+      tokenExpiresAt: 2_000_000, refreshTokenExpiresAt: 10_000_000, scope: "repo", tokenType: "bearer",
+      keyInfo, at: 3000,
     }),
     true,
   );
-  state = evaluateCredentials({ store, env });
-  assert.equal(state.token, "gho_rotated");
-  assert.equal(state.refreshToken, "ghr_rotated");
-  assert.equal(state.tokenExpiresAt, 2_000_000);
-  assert.equal(state.refreshTokenExpiresAt, 10_000_000);
-  assert.equal(state.row.account_login, "acme");
-  const rotatedSerialized = JSON.stringify(readTokenRow(store));
-  for (const secret of ["gho_rotated", "ghr_rotated"]) {
-    assert.equal(rotatedSerialized.includes(secret), false, secret);
-  }
+  assertRotatedState(store);
 });
 
 test("legacy plaintext token rows evaluate without expiry or refresh credentials", async (t) => {

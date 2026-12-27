@@ -84,15 +84,21 @@ test("attachArtifact stores non-gated kinds without spawning a child", (t) => {
   assert.equal(store.task.get(task.id).status, "ready");
 });
 
+function openHitlGate(store, uri) {
+  const { story, task } = seedHierarchy(store);
+  const row = attachArtifact(store, { itemId: task.id, kind: "pr", uri, label: "PR #7" });
+  const child = store.item.byChild(story.id, `hitl:pr:${uri}`, 0);
+  const edge = store.dep.get(task.id, child.id);
+  const parent = store.task.get(task.id);
+  const notes = eventsFor(store, task.id).map((e) => e.note ?? "");
+  return { task, row, child, edge, parent, notes };
+}
+
 test("attachArtifact HITL opens one ready human gate child and blocks the parent", (t) => {
   const store = makeStore(t);
-  const { story, task } = seedHierarchy(store);
   const uri = "https://github.com/org/repo/pull/7";
-
-  const row = attachArtifact(store, { itemId: task.id, kind: "pr", uri, label: "PR #7" });
+  const { task, row, child, edge, parent, notes } = openHitlGate(store, uri);
   assert.equal(row.kind, "pr");
-
-  const child = store.item.byChild(story.id, `hitl:pr:${uri}`, 0);
   assert.ok(child);
   assert.equal(child.kind, "task");
   assert.equal(child.status, "ready");
@@ -103,17 +109,14 @@ test("attachArtifact HITL opens one ready human gate child and blocks the parent
   assert.match(child.description, new RegExp(task.id));
   assert.match(child.description, new RegExp(uri));
 
-  const edge = store.dep.get(task.id, child.id);
   assert.ok(edge);
   assert.equal(edge.from_kind, "task");
   assert.equal(edge.to_kind, "task");
 
-  const parent = store.task.get(task.id);
   assert.equal(parent.status, "blocked");
   assert.equal(parent.state_json.wait.kind, "deps");
   assert.equal(parent.state_json.wait.childId, child.id);
 
-  const notes = eventsFor(store, task.id).map((e) => e.note ?? "");
   assert.ok(notes.some((n) => n.startsWith(`dep: ${task.id} depends on HITL ${child.id}`)));
   assert.ok(notes.some((n) => n === `waiting on HITL child ${child.id}`));
 });

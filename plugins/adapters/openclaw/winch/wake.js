@@ -16,33 +16,62 @@ export async function placeWakeSession({ agent, key, cwd }) {
   await callGatewayFromCli("sessions.create", {}, { key, agentId: agent, cwd });
 }
 
-export function buildWake({ cfg, logger, placeSession = placeWakeSession }) {
+function wakeArgs({ entry, agent, sessionKey, message }) {
+  const key = `agent:${agent}:winch:${sessionKey ?? message}`;
+  return [entry, "agent", "--agent", agent, "--session-key", key, "--message", message];
+}
+
+function resolveEntry(cfg) {
   const candidates = [
     cfg.dispatchOpenclawBin,
     path.resolve(path.dirname(process.argv[1] ?? ""), "..", "openclaw.mjs"),
     "/opt/homebrew/bin/openclaw",
   ].filter(Boolean);
-  const entry = candidates.find((c) => { try { return existsSync(c); } catch { return false; } }) ?? candidates[0];
-  return async ({ agent, message, sessionKey, cwd = null }) => {
-    const key = `agent:${agent}:winch:${sessionKey ?? message}`;
-    // Placement is best-effort: the workspace narrows where the turn runs, but
-    // losing it must not lose the wake.
-    if (cwd) {
-      try {
-        await placeSession({ agent, key, cwd });
-      } catch (error) {
-        logger?.warn?.(`winch: wake session not placed in ${cwd}: ${error?.message ?? error}`);
-      }
+  return candidates.find((c) => { try { return existsSync(c); } catch { return false; } }) ?? candidates[0];
+}
+
+async function placeSessionSafely({ placeSession, logger, agent, sessionKey, message, cwd }) {
+  const key = `agent:${agent}:winch:${sessionKey ?? message}`;
+  // Placement is best-effort: the workspace narrows where the turn runs, but
+  // losing it must not lose the wake.
+  if (!cwd) return;
+  try {
+    await placeSession({ agent, key, cwd });
+  } catch (error) {
+    logger?.warn?.(`winch: wake session not placed in ${cwd}: ${error?.message ?? error}`);
+  }
+}
+
+function childResult(child, resolve, reject) {
+  let stderr = "";
+  child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
+  child.on("error", reject);
+  child.on("exit", (code) =>
+    code === 0 ? resolve() : reject(new Error(`exit ${code}${stderr ? `: ${stderr.trim().split("\n").slice(-2).join(" | ")}` : ""}`))
+  );
+  child.unref();
+}
+
+async function spawnWithRetry(tryOnce) {
+  let last;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await tryOnce();
+    } catch (e) {
+      last = e;
+      await new Promise((r) => setTimeout(r, 5000));
     }
+  }
+  throw last;
+}
+
+export function buildWake({ cfg, logger, placeSession = placeWakeSession }) {
+  const entry = resolveEntry(cfg);
+  return async ({ agent, message, sessionKey, cwd = null }) => {
+    await placeSessionSafely({ placeSession, logger, agent, sessionKey, message, cwd });
     const tryOnce = () =>
       new Promise((resolve, reject) => {
-        const args = [
-          entry,
-          "agent",
-          "--agent", agent,
-          "--session-key", key,
-          "--message", message,
-        ];
+        const args = wakeArgs({ entry, agent, sessionKey, message });
         // The gateway marks its own env; a child that inherits the
         // service markers exits before doing any work.
         const env = { ...process.env };
@@ -61,25 +90,8 @@ export function buildWake({ cfg, logger, placeSession = placeWakeSession }) {
           ...(cwd ? { cwd } : {}),
           env,
         });
-        let stderr = "";
-        child.stderr?.on("data", (d) => { stderr = (stderr + d.toString()).slice(-2000); });
-        child.on("error", reject);
-        child.on("exit", (code) =>
-          code === 0 ? resolve() : reject(new Error(`exit ${code}${stderr ? `: ${stderr.trim().split("\n").slice(-2).join(" | ")}` : ""}`))
-        );
-        child.unref();
+        childResult(child, resolve, reject);
       });
-    return (async () => {
-      let last;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          return await tryOnce();
-        } catch (e) {
-          last = e;
-          await new Promise((r) => setTimeout(r, 5000));
-        }
-      }
-      throw last;
-    })();
+    return spawnWithRetry(tryOnce);
   };
 }

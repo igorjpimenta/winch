@@ -190,9 +190,10 @@ it does not carry the facts.
 
 ## Repo rules that apply here
 
-- Comments state what the code cannot: an invariant a future edit could break, a
-  hazard, an on-disk or on-wire shape. Inventory of exports, file purpose and
-  history belong in the commit message or this file.
+- Comments follow the root rule: an invariant a future edit could break, a
+  hazard, an on-disk or on-wire shape — never history. Inventory of exports
+  and file purpose belongs in this file or the README; history belongs in the
+  commit message.
 - Every table gets its own `id`; `item_capabilities` is the composite-key
   exception, because it *is* the pair.
 - Commit messages carry the why, the PR body the shape. No attribution trailers.

@@ -47,6 +47,26 @@ jobs:
             exit 1
           fi
 
+  # Style contract on the PR's changed lines only (config reads, SQL ownership,
+  # file size, empty catches, history comments) — pre-existing code never fails
+  # it. On push to main the diff against origin/main is empty, so the job is a
+  # no-op there (the PR already ran it).
+  style:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install (the lint gate needs eslint)
+        run: npm ci
+      - name: Style rules hold on changed lines
+        run: node scripts/check-style.mjs --base "origin/${{ github.base_ref || 'main' }}"
+      - name: ESLint core rules on changed JS
+        run: node scripts/check-lint.mjs --base "origin/${{ github.base_ref || 'main' }}"
+
   # Every leg runs the full suite AND its real custody backend (Keychain,
   # Secret Service, DPAPI) via scripts/custody-selftest.mjs — dependency-free,
   # so no npm install beyond the suite's.
@@ -120,7 +140,7 @@ jobs:
   # even when a leg fails.
   verify:
     name: verify (all platforms)
-    needs: test
+    needs: [test, style]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -129,4 +149,10 @@ jobs:
           case "${{ needs.test.result }}" in
             success) echo "ubuntu, macos and windows legs all passed";;
             *) echo "::error::platform leg result: ${{ needs.test.result }}"; exit 1;;
+          esac
+      - name: Style contract passed
+        run: |
+          case "${{ needs.style.result }}" in
+            success) echo "style contract holds";;
+            *) echo "::error::style job result: ${{ needs.style.result }}"; exit 1;;
           esac

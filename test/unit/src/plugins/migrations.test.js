@@ -20,6 +20,13 @@ function tempStore(t) {
 
 const plugin = (migrations, name = "demo") => ({ name, migrations });
 
+function declaredMigrations() {
+  return [
+    { id: "001_a", sql: "CREATE TABLE demo_a (id TEXT);" },
+    { id: "002_b", sql: "CREATE TABLE demo_b (id TEXT);" },
+  ];
+}
+
 test("plugin migrations apply once in id order inside plugin_migrations", (t) => {
   const store = tempStore(t);
   const plugins = [plugin([
@@ -50,10 +57,7 @@ test("a failed migration rolls back its table and ledger row", (t) => {
 
 test("changed checksum, inserted earlier id, unknown row and downgrade refuse startup", (t) => {
   const store = tempStore(t);
-  const declared = [
-    { id: "001_a", sql: "CREATE TABLE demo_a (id TEXT);" },
-    { id: "002_b", sql: "CREATE TABLE demo_b (id TEXT);" },
-  ];
+  const declared = declaredMigrations();
   runPluginMigrations({ db: store.db, plugins: [plugin(declared)] });
   assert.throws(
     () => runPluginMigrations({ db: store.db, plugins: [plugin([

@@ -6,6 +6,16 @@ import assert from "node:assert/strict";
 import { MAX_ATTEMPTS } from "../../../../src/store/index.js";
 import { makeStore, seedHierarchy, eventsFor } from "./_helpers.js";
 
+function assertSweepResult(after, attempt) {
+  if (attempt < MAX_ATTEMPTS) {
+    assert.equal(after.status, "ready");
+    assert.equal(after.attempt_count, attempt);
+  } else {
+    assert.equal(after.status, "blocked");
+    assert.equal(after.attempt_count, MAX_ATTEMPTS);
+  }
+}
+
 test("sweeper re-releases expired claims, escalates at MAX_ATTEMPTS", (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
@@ -17,13 +27,7 @@ test("sweeper re-releases expired claims, escalates at MAX_ATTEMPTS", (t) => {
     const swept = store.task.sweepExpired({ now: sweepAt += 1000 });
     assert.equal(swept.length, 1);
     const after = store.task.get(task.id);
-    if (attempt < MAX_ATTEMPTS) {
-      assert.equal(after.status, "ready");
-      assert.equal(after.attempt_count, attempt);
-    } else {
-      assert.equal(after.status, "blocked");
-      assert.equal(after.attempt_count, MAX_ATTEMPTS);
-    }
+    assertSweepResult(after, attempt);
   }
 
   const evs = eventsFor(store, task.id);

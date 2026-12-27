@@ -151,10 +151,26 @@ test("rejects invalid JSON and oversized request bodies", async (t) => {
   assert.deepEqual(await res.json(), { ok: true });
 });
 
-test("register validates required fields, URLs, and bearer", async (t) => {
-  const { store } = setup(t);
+async function servingStore(t, config = {}) {
+  const { store } = setup(t, config);
   const srv = await serve(t, store);
-  const base = baseUrl(srv);
+  return { store, base: baseUrl(srv) };
+}
+
+async function postRegister(base, overrides = {}) {
+  const res = await post(base, "/dispatch/register", {
+    harness: "test",
+    consumerId: "c1",
+    executorId: "exec-a",
+    url: "http://127.0.0.1:9/wake",
+    bearer: "secret-token",
+    ...overrides,
+  });
+  return { res, body: await res.json() };
+}
+
+test("register validates required fields, URLs, and bearer", async (t) => {
+  const { store, base } = await servingStore(t);
 
   let res = await post(base, "/dispatch/register", {});
   assert.equal(res.status, 400);
@@ -164,41 +180,24 @@ test("register validates required fields, URLs, and bearer", async (t) => {
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /requires harness and consumerId or executorId/);
 
-  res = await post(base, "/dispatch/register", {
-    harness: "test", consumerId: "c1", url: "ftp://127.0.0.1/wake", bearer: "tok",
-  });
+  res = await post(base, "/dispatch/register", { harness: "test", consumerId: "c1", url: "ftp://127.0.0.1/wake", bearer: "tok" });
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /webhook url must be http/);
 
-  res = await post(base, "/dispatch/register", {
-    harness: "test", consumerId: "c1", url: "http://127.0.0.1:1/wake",
-  });
+  res = await post(base, "/dispatch/register", { harness: "test", consumerId: "c1", url: "http://127.0.0.1:1/wake" });
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /webhook requires a bearer/);
 
-  res = await post(base, "/dispatch/register", {
-    harness: "test", consumerId: "c1", url: "http://127.0.0.1:1/wake", bearer: "tok", timeoutMs: 0,
-  });
+  res = await post(base, "/dispatch/register", { harness: "test", consumerId: "c1", url: "http://127.0.0.1:1/wake", bearer: "tok", timeoutMs: 0 });
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /timeoutMs must be a positive integer/);
 
   assert.deepEqual(store.webhook.list({ topic: "dispatch" }), []);
 });
 
-test("register upserts consumer metadata, hides the bearer, and handles fresh and stale registrations", async (t) => {
-  const { store } = setup(t, { dispatchConsumerTtlMs: 1000 });
-  const srv = await serve(t, store);
-  const base = baseUrl(srv);
-
-  let res = await post(base, "/dispatch/register", {
-    harness: "test",
-    consumerId: "c1",
-    executorId: "exec-a",
-    url: "http://127.0.0.1:9/wake",
-    bearer: "secret-token",
-  });
+async function assertFreshRegistration(store, base) {
+  const { res, body } = await postRegister(base);
   assert.equal(res.status, 201);
-  let body = await res.json();
   assert.equal(body.ok, true);
   assert.equal(body.topic, "dispatch");
   assert.equal(body.id, "c1");
@@ -213,55 +212,38 @@ test("register upserts consumer metadata, hides the bearer, and handles fresh an
   assert.equal(stored.bearer, "secret-token");
   assert.equal(stored.managed, true);
   assert.equal(stored.timeoutMs, null);
+}
+
+test("register upserts consumer metadata, hides the bearer, and handles fresh and stale registrations", async (t) => {
+  const { store, base } = await servingStore(t, { dispatchConsumerTtlMs: 1000 });
+  await assertFreshRegistration(store, base);
 
   store.webhook.recordFailure({ topic: "dispatch", id: "c1", status: 500, permanent: true, at: 1 });
   assert.equal(store.webhook.get({ topic: "dispatch", id: "c1" }).state, "disabled");
 
-  res = await post(base, "/dispatch/register", {
-    harness: "test",
-    consumerId: "c1",
-    executorId: "exec-a",
-    url: "http://127.0.0.1:10/wake",
-    bearer: "secret-token",
-    fresh: true,
-  });
+  let { res, body } = await postRegister(base, { url: "http://127.0.0.1:10/wake", fresh: true });
   assert.equal(res.status, 201);
-  body = await res.json();
   assert.equal(body.generation, 0);
   assert.equal(store.webhook.get({ topic: "dispatch", id: "c1" }).state, "active");
   assert.equal(store.webhook.get({ topic: "dispatch", id: "c1" }).failureCount, 0);
 
-  res = await post(base, "/dispatch/register", {
-    harness: "test",
-    consumerId: "c1",
-    executorId: "exec-b",
-    url: "http://127.0.0.1:11/wake",
-    bearer: "other-token",
-  });
-  assert.equal(res.status, 409);
-  const conflict = await res.json();
-  assert.equal(conflict.code, "stale_instance");
-  assert.equal(conflict.current.instanceId, "exec-a");
-  assert.equal(conflict.current.state, "active");
-  assert.equal(conflict.current.bearer, undefined);
-  assert.equal(JSON.stringify(conflict).includes("secret-token"), false);
+  const conflict = await postRegister(base, { executorId: "exec-b", url: "http://127.0.0.1:11/wake", bearer: "other-token" });
+  assert.equal(conflict.res.status, 409);
+  assert.equal(conflict.body.code, "stale_instance");
+  assert.equal(conflict.body.current.instanceId, "exec-a");
+  assert.equal(conflict.body.current.state, "active");
+  assert.equal(conflict.body.current.bearer, undefined);
+  assert.equal(JSON.stringify(conflict.body).includes("secret-token"), false);
 
   store.db.prepare("UPDATE webhooks SET lease_until=0 WHERE topic='dispatch' AND id='c1'").run();
-  res = await post(base, "/dispatch/register", {
-    harness: "test",
-    consumerId: "c1",
-    executorId: "exec-b",
-    url: "http://127.0.0.1:11/wake",
-    bearer: "other-token",
-  });
+  ({ res, body } = await postRegister(base, { executorId: "exec-b", url: "http://127.0.0.1:11/wake", bearer: "other-token" }));
   assert.equal(res.status, 201);
-  body = await res.json();
   assert.equal(body.instanceId, "exec-b");
   assert.equal(body.generation, 1);
   assert.equal(store.webhook.get({ topic: "dispatch", id: "c1" }).bearer, "other-token");
 });
 
-test("notify settles deliveries by admission and resumes by item, respecting the consumer", async (t) => {
+async function notifyCase(t) {
   const { store } = setup(t);
   const srv = await serve(t, store);
   const base = baseUrl(srv);
@@ -274,6 +256,11 @@ test("notify settles deliveries by admission and resumes by item, respecting the
   assert.ok(offer);
   store.delivery.markRunning({ admissionId: offer.id, attemptNo: offer.attempt_no, consumerId: "a", at: Date.now() });
   assert.equal(store.delivery.isRunning(offer.id), true);
+  return { store, base, task, offer };
+}
+
+test("notify settles deliveries by admission and resumes by item, respecting the consumer", async (t) => {
+  const { store, base, task, offer } = await notifyCase(t);
 
   let res = await post(base, "/dispatch/notify", { type: "settle", admissionId: offer.id, consumerId: "b" });
   assert.equal(res.status, 202);
@@ -299,7 +286,7 @@ test("notify settles deliveries by admission and resumes by item, respecting the
   assert.deepEqual(await res.json(), { ok: true });
 });
 
-test("recover withholds a start when the workspace cannot be prepared and retries after repair", async (t) => {
+async function withheldStartCase(t) {
   // Own store: the shared fixture's short offer TTL races a slow runner.
   const { store } = setup(t, { dispatchOfferMs: 120000 });
   const warnings = [];
@@ -313,6 +300,11 @@ test("recover withholds a start when the workspace cannot be prepared and retrie
   const workspacePath = store.workspace.read(task.id).path;
   rmSync(workspacePath, { recursive: true, force: true });
   writeFileSync(workspacePath, "not a directory");
+  return { store, base, task, workspacePath, warnings };
+}
+
+test("recover withholds a start when the workspace cannot be prepared and retries after repair", async (t) => {
+  const { store, base, task, workspacePath, warnings } = await withheldStartCase(t);
 
   let res = await post(base, "/dispatch/recover", { harness: "test", consumerId: "a" });
   assert.equal(res.status, 200);
@@ -365,24 +357,18 @@ test("recover withholds a resume when the workspace cannot be prepared and settl
   assert.equal(existsSync(workspacePath), true);
 });
 
-test("capability routes list known toggles and reject unknown names, kinds, and items", async (t) => {
+async function capabilityCase(t) {
   const { store } = setup(t);
   const srv = await serve(t, store);
   const base = baseUrl(srv);
   const epic = store.epic.create({ title: "E", status: "in_progress" });
   const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
   store.capability.set("workspace", { enabled: false });
-  store.db.prepare("INSERT INTO capabilities(name, enabled, config_json, updated_at) VALUES('mystery', 1, '{}', 1)").run();
-  const task = store.task.create({ storyId: story.id, title: "T", status: "backlog" });
+  return { store, base, story };
+}
 
-  let res = await fetch(`${base}/capabilities`);
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), [
-    { name: "repo", enabled: false },
-    { name: "workspace", enabled: false },
-  ]);
-
-  res = await fetch(`${base}/capabilities/workspace?item=${story.id}`);
+async function assertStoryRead(base, story) {
+  const res = await fetch(`${base}/capabilities/workspace?item=${story.id}`);
   assert.equal(res.status, 200);
   const storyRead = await res.json();
   assert.equal(storyRead.name, "workspace");
@@ -391,16 +377,10 @@ test("capability routes list known toggles and reject unknown names, kinds, and 
   assert.equal(storyRead.enabled, false);
   assert.equal(storyRead.satisfied, false);
   assert.deepEqual(storyRead.data, {});
+}
 
-  res = await fetch(`${base}/capabilities/workspace?item=${task.id}`);
-  assert.equal(res.status, 200);
-  const taskRead = await res.json();
-  assert.equal(taskRead.applies, true);
-  assert.equal(taskRead.enabled, false);
-  assert.equal(taskRead.satisfied, false);
-  assert.equal(taskRead.data.state, null);
-
-  res = await fetch(`${base}/capabilities/nope?item=${task.id}`);
+async function assertCapabilityRejections(base, task) {
+  let res = await fetch(`${base}/capabilities/nope?item=${task.id}`);
   assert.equal(res.status, 404);
   assert.match((await res.json()).error, /unknown capability: nope/);
 
@@ -415,14 +395,43 @@ test("capability routes list known toggles and reject unknown names, kinds, and 
   res = await fetch(`${base}/capabilities/unknown?item=${task.id}`);
   assert.equal(res.status, 404);
   assert.match((await res.json()).error, /unknown capability: unknown/);
+}
+
+test("capability routes list known toggles and reject unknown names, kinds, and items", async (t) => {
+  const { store, base, story } = await capabilityCase(t);
+  store.db.prepare("INSERT INTO capabilities(name, enabled, config_json, updated_at) VALUES('mystery', 1, '{}', 1)").run();
+  const task = store.task.create({ storyId: story.id, title: "T", status: "backlog" });
+
+  let res = await fetch(`${base}/capabilities`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), [
+    { name: "repo", enabled: false },
+    { name: "workspace", enabled: false },
+  ]);
+
+  await assertStoryRead(base, story);
+
+  res = await fetch(`${base}/capabilities/workspace?item=${task.id}`);
+  assert.equal(res.status, 200);
+  const taskRead = await res.json();
+  assert.equal(taskRead.applies, true);
+  assert.equal(taskRead.enabled, false);
+  assert.equal(taskRead.satisfied, false);
+  assert.equal(taskRead.data.state, null);
+
+  await assertCapabilityRejections(base, task);
 });
 
-test("management, notify, usage, and capability routes require the dispatch token when set", async (t) => {
+async function guardedRoutesCase(t) {
   setToken(t, "secret");
   const { store } = setup(t);
   const srv = await serve(t, store);
   const base = baseUrl(srv);
-  const headers = { authorization: "Bearer secret" };
+  return { base, headers: { authorization: "Bearer secret" } };
+}
+
+test("management, notify, usage, and capability routes require the dispatch token when set", async (t) => {
+  const { base, headers } = await guardedRoutesCase(t);
 
   const guarded = [
     ["GET", "/capabilities", undefined, 200],
@@ -444,7 +453,6 @@ test("management, notify, usage, and capability routes require the dispatch toke
       : { headers: { authorization: "Bearer wrong" } };
     res = await fetch(`${base}${pathname}`, withWrong);
     assert.equal(res.status, 401, `${method} ${pathname} with a wrong token`);
-
     const withAuth = method === "POST"
       ? { ...options, headers: { ...options.headers, ...headers } }
       : { headers };
@@ -453,7 +461,7 @@ test("management, notify, usage, and capability routes require the dispatch toke
   }
 });
 
-test("startup prunes stale managed consumers and the sweeper cleans closed layers", async (t) => {
+function pruneCase(t) {
   const { store } = setup(t, { dispatchSweepMs: 10, dispatchConsumerTtlMs: 100 });
   store.webhook.upsert({
     topic: "dispatch", id: "stale", harness: "test", instanceId: "i1",
@@ -468,7 +476,11 @@ test("startup prunes stale managed consumers and the sweeper cleans closed layer
     topic: "dispatch", id: "manual", harness: "test",
     url: "http://127.0.0.1:3/wake", bearer: "tok", at: 1,
   });
+  return store;
+}
 
+test("startup prunes stale managed consumers and the sweeper cleans closed layers", async (t) => {
+  const store = pruneCase(t);
   const srv = await serve(t, store);
   assert.ok(srv.port > 0);
   assert.deepEqual(store.webhook.list({ topic: "dispatch" }).map((w) => w.id), ["manual", "off"]);
@@ -513,7 +525,7 @@ test("startup repairs queue gaps, resets offers, and keeps delivered rows", asyn
   assert.equal(store.admission.queued("test").length, 2);
 });
 
-test("usage rejects malformed payloads, accepts aliases, and flags duplicate turnRef", async (t) => {
+async function usageCase(t) {
   const { store } = setup(t);
   const srv = await serve(t, store);
   const base = baseUrl(srv);
@@ -523,7 +535,10 @@ test("usage rejects malformed payloads, accepts aliases, and flags duplicate tur
   const sess = store.session.ensure({
     harness: "test", agentId: "worker", externalSessionId: "s1", itemId: task.id, kind: "claim",
   });
+  return { store, base, task, sess };
+}
 
+async function assertUsageRejections(base, sess) {
   let res = await post(base, "/usage", { sessionKey: "   ", usage: { tokensIn: 1 } });
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /usage requires sessionKey/);
@@ -537,8 +552,10 @@ test("usage rejects malformed payloads, accepts aliases, and flags duplicate tur
     assert.equal(res.status, 400);
     assert.match((await res.json()).error, /usage requires a non-empty usage object/);
   }
+}
 
-  const payload = {
+function usagePayload(sess) {
+  return {
     sessionKey: sess.session_key,
     turnRef: " turn-1 ",
     usage: {
@@ -550,7 +567,14 @@ test("usage rejects malformed payloads, accepts aliases, and flags duplicate tur
       tool_calls: 3,
     },
   };
-  res = await post(base, "/usage", payload);
+}
+
+test("usage rejects malformed payloads, accepts aliases, and flags duplicate turnRef", async (t) => {
+  const { store, base, task, sess } = await usageCase(t);
+  await assertUsageRejections(base, sess);
+
+  const payload = usagePayload(sess);
+  let res = await post(base, "/usage", payload);
   assert.equal(res.status, 201);
   const first = await res.json();
   assert.equal(first.ok, true);
@@ -573,7 +597,7 @@ test("usage rejects malformed payloads, accepts aliases, and flags duplicate tur
   assert.equal(summary.cost_usd, 0.01);
 });
 
-test("POST /tool-use records bound and unbound gh invocations with auth and dedupe", async (t) => {
+async function toolUseCase(t) {
   setToken(t, "secret");
   const { store } = setup(t);
   const logs = [];
@@ -586,7 +610,10 @@ test("POST /tool-use records bound and unbound gh invocations with auth and dedu
   const sess = store.session.ensure({
     harness: "test", agentId: "worker", externalSessionId: "s1", itemId: task.id, kind: "claim",
   });
+  return { store, logs, base, auth, task, sess };
+}
 
+async function assertToolUseValidation(base, auth, sess) {
   let res = await post(base, "/tool-use", { sessionKey: sess.session_key, tool: "gh", command: "gh pr view" });
   assert.equal(res.status, 401);
   res = await post(base, "/tool-use", {}, auth);
@@ -601,14 +628,20 @@ test("POST /tool-use records bound and unbound gh invocations with auth and dedu
   res = await post(base, "/tool-use", { sessionKey: "nope", tool: "gh", command: "gh --version" }, auth);
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /harness:agent:session/);
+}
 
-  const payload = {
+function toolUsePayload(sess) {
+  return {
     sessionKey: sess.session_key,
     tool: " gh ",
     command: " gh pr create --fill ",
     callRef: "call_1",
   };
-  res = await post(base, "/tool-use", payload, auth);
+}
+
+async function assertBoundToolUseDedupe({ store, base, auth, sess, task, logs }) {
+  const payload = toolUsePayload(sess);
+  let res = await post(base, "/tool-use", payload, auth);
   assert.equal(res.status, 201);
   const first = await res.json();
   assert.equal(first.ok, true);
@@ -632,8 +665,10 @@ test("POST /tool-use records bound and unbound gh invocations with auth and dedu
   assert.equal(rows[0].tool, "gh");
   assert.equal(rows[0].command, "gh pr create --fill");
   assert.equal(rows[0].callRef, "call_1");
+}
 
-  res = await post(base, "/tool-use", {
+async function assertUnboundToolUse(store, base, auth, logs) {
+  const res = await post(base, "/tool-use", {
     sessionKey: "opencode:build:ses_unbound",
     tool: "gh",
     command: "gh --version",
@@ -648,4 +683,12 @@ test("POST /tool-use records bound and unbound gh invocations with auth and dedu
   assert.equal(unboundRows[0].itemId, null);
   assert.equal(unboundRows[0].sessionId, null);
   assert.equal(logs.at(-1), "winch: tool gh from opencode:build:ses_unbound");
+}
+
+test("POST /tool-use records bound and unbound gh invocations with auth and dedupe", async (t) => {
+  const { store, logs, base, auth, task, sess } = await toolUseCase(t);
+  await assertToolUseValidation(base, auth, sess);
+  await assertBoundToolUseDedupe({ store, base, auth, sess, task, logs });
+
+  await assertUnboundToolUse(store, base, auth, logs);
 });

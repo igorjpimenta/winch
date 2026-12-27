@@ -43,6 +43,17 @@ export function pushEnv(baseEnv = process.env, token) {
   return env;
 }
 
+function pushCommand({ worktree, branch, owner, repo }) {
+  const url = `https://github.com/${owner}/${repo}.git`;
+  return { url, args: ["-C", worktree, "push", url, `HEAD:refs/heads/${branch}`] };
+}
+
+function pushFailure(err, token) {
+  const error = new Error(gitSentence(err, token));
+  error.gitError = true;
+  return error;
+}
+
 export async function pushWithToken({
   worktree,
   branch,
@@ -53,8 +64,7 @@ export async function pushWithToken({
   execFileImpl = execFileAsync,
   timeoutMs = PUSH_TIMEOUT_MS,
 } = {}) {
-  const url = `https://github.com/${owner}/${repo}.git`;
-  const args = ["-C", worktree, "push", url, `HEAD:refs/heads/${branch}`];
+  const { url, args } = pushCommand({ worktree, branch, owner, repo });
   try {
     const result = await execFileImpl("git", args, {
       env: pushEnv(env, token),
@@ -68,10 +78,7 @@ export async function pushWithToken({
       args,
     };
   } catch (err) {
-    const sentence = gitSentence(err, token);
-    const error = new Error(sentence);
-    error.gitError = true;
-    throw error;
+    throw pushFailure(err, token);
   }
 }
 

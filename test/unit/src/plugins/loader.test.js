@@ -7,18 +7,8 @@ import path from "node:path";
 import { loadPlugins } from "../../../../src/plugins/loader.js";
 import { CORE_VERSION, tempHome, writePlugin } from "./_helpers.js";
 
-test("absent manifest yields an empty plugin plan", async (t) => {
-  const { home } = tempHome(t);
-  const plan = await loadPlugins({ home, coreVersion: CORE_VERSION });
-  assert.deepEqual(plan.plugins, []);
-  assert.equal(plan.commands.size, 0);
-  assert.equal(plan.serverTasks.size, 0);
-});
-
-test("loads a pinned plugin and exposes its registration contract", async (t) => {
-  const { home } = tempHome(t);
-  const spec = "@x/plugin";
-  const source = `export const version = ${JSON.stringify(CORE_VERSION)};
+function fakePluginSource() {
+  return `export const version = ${JSON.stringify(CORE_VERSION)};
 export default {
   name: "fake",
   version: ${JSON.stringify(CORE_VERSION)},
@@ -35,6 +25,28 @@ export default {
   },
 };
 `;
+}
+
+function writeDupVerbPlugin(home) {
+  writePlugin(home, {
+    source: `export default { name: "fake", version: ${JSON.stringify(CORE_VERSION)}, register(api) {
+      api.extendCapability("repo", { verbs: { bind: { class: "bind", network: false, summary: "dup", args: { type: "object", properties: {} } } }, actions: { bind: () => {} } });
+    } };`,
+  });
+}
+
+test("absent manifest yields an empty plugin plan", async (t) => {
+  const { home } = tempHome(t);
+  const plan = await loadPlugins({ home, coreVersion: CORE_VERSION });
+  assert.deepEqual(plan.plugins, []);
+  assert.equal(plan.commands.size, 0);
+  assert.equal(plan.serverTasks.size, 0);
+});
+
+test("loads a pinned plugin and exposes its registration contract", async (t) => {
+  const { home } = tempHome(t);
+  const spec = "@x/plugin";
+  const source = fakePluginSource();
   writePlugin(home, { spec, source });
   writeFileSync(
     path.join(home, ".winch", "plugins.json"),
@@ -97,11 +109,7 @@ test("invalid plugin exports, duplicate names/verbs/namespaces and registration 
   await assert.rejects(() => loadPlugins({ home: asyncRegister.home, coreVersion: CORE_VERSION }), /register must be synchronous/);
 
   const dupVerb = tempHome(t, { manifest: { plugins: { "@x/plugin": CORE_VERSION } } });
-  writePlugin(dupVerb.home, {
-    source: `export default { name: "fake", version: ${JSON.stringify(CORE_VERSION)}, register(api) {
-      api.extendCapability("repo", { verbs: { bind: { class: "bind", network: false, summary: "dup", args: { type: "object", properties: {} } } }, actions: { bind: () => {} } });
-    } };`,
-  });
+  writeDupVerbPlugin(dupVerb.home);
   await assert.rejects(() => loadPlugins({ home: dupVerb.home, coreVersion: CORE_VERSION }), /duplicate verb repo\.bind/);
 
   const dupCommand = tempHome(t, { manifest: { plugins: { "@x/plugin": CORE_VERSION } } });

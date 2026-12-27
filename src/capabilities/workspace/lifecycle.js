@@ -1,17 +1,17 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { newWorkspaceId } from "../../store/ids.js";
 
-export function createWorkspaceLifecycle({ db, now, appendEvent, settings, get }) {
-  function makeDir(dir) {
-    mkdirSync(dir, { recursive: true });
-  }
+function makeDir(dir) {
+  mkdirSync(dir, { recursive: true });
+}
 
-  function removeDir(dir) {
-    rmSync(dir, { recursive: true, force: true });
-  }
+function removeDir(dir) {
+  rmSync(dir, { recursive: true, force: true });
+}
 
+const impl = {
   // Item creation and every wake call this: it must stay idempotent.
-  function create({ itemId, at = now() } = {}) {
+  create({ db, now, get, settings, itemId, at = now() }) {
     const existing = get(itemId);
     if (existing) {
       makeDir(existing.path);
@@ -24,26 +24,28 @@ export function createWorkspaceLifecycle({ db, now, appendEvent, settings, get }
       VALUES (?, ?, ?, 'active', ?, ?)
     `).run(newWorkspaceId(), itemId, dir, at, at);
     return get(itemId);
-  }
+  },
 
   // No state change here, so a wake cannot resurrect a draining layer.
-  function ensure(itemId, { at = now() } = {}) {
+  ensure(ctx) {
+    const { get, now, settings, db } = ctx;
+    const { itemId, at = now() } = ctx;
     const row = get(itemId);
-    if (!row) return create({ itemId, at });
+    if (!row) return impl.create(ctx);
     makeDir(row.path);
     return row;
-  }
+  },
 
-  function drain({ at = now() } = {}) {
+  drain({ db, now, at = now() }) {
     return db.prepare("UPDATE workspaces SET state='draining', updated_at=? WHERE state='active'").run(at).changes;
-  }
+  },
 
-  function promote({ at = now() } = {}) {
+  promote({ db, now, at = now() }) {
     return db.prepare("UPDATE workspaces SET state='active', updated_at=? WHERE state='draining'").run(at).changes;
-  }
+  },
 
   // A crash between row and directory leaves a row that `ensure` repairs.
-  function drop(itemId, { at = now(), actor = "system" } = {}) {
+  drop({ db, now, appendEvent, get, itemId, at = now(), actor = "system" }) {
     const row = get(itemId);
     if (!row) return null;
     removeDir(row.path);
@@ -61,11 +63,11 @@ export function createWorkspaceLifecycle({ db, now, appendEvent, settings, get }
       });
     }
     return row;
-  }
+  },
 
   // `closed_at` is the clock: a retention window leaves the directory alone
   // until the item has been closed at least that long.
-  function closedActive(limit = 50) {
+  closedActive({ db, now, settings, limit = 50 }) {
     return db.prepare(`
       SELECT w.item_id AS id, w.path
         FROM workspaces w
@@ -76,7 +78,17 @@ export function createWorkspaceLifecycle({ db, now, appendEvent, settings, get }
        ORDER BY s.closed_at ASC
        LIMIT ?
     `).all(now() - settings.retentionMs(), limit);
-  }
+  },
+};
 
-  return { create, ensure, drain, promote, drop, removeDir, closedActive };
+export function createWorkspaceLifecycle({ db, now, appendEvent, settings, get }) {
+  return {
+    create: (opts = {}) => impl.create({ db, now, get, settings, ...opts }),
+    ensure: (itemId, opts = {}) => impl.ensure({ db, now, get, settings, itemId, ...opts }),
+    drain: (opts = {}) => impl.drain({ db, now, ...opts }),
+    promote: (opts = {}) => impl.promote({ db, now, ...opts }),
+    drop: (itemId, opts = {}) => impl.drop({ db, now, appendEvent, get, itemId, ...opts }),
+    removeDir,
+    closedActive: (limit = 50) => impl.closedActive({ db, now, settings, limit }),
+  };
 }

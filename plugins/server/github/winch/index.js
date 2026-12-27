@@ -41,19 +41,23 @@ export async function diagnose({ env = process.env, dbPath } = {}) {
   };
 }
 
+function assertRegistrationApi(api) {
+  if (!api || typeof api.coreVersion !== "string") {
+    throw new Error("github: registration API is missing coreVersion");
+  }
+  if (api.coreVersion !== VERSION) {
+    throw new Error(
+      `github: requires @igorjpimenta/winch ${api.coreVersion}, imported core is ${VERSION} — core dependency differs from running core`
+    );
+  }
+}
+
 const plugin = {
   name: "github",
   version,
   diagnose,
   register(api) {
-    if (!api || typeof api.coreVersion !== "string") {
-      throw new Error("github: registration API is missing coreVersion");
-    }
-    if (api.coreVersion !== VERSION) {
-      throw new Error(
-        `github: requires @igorjpimenta/winch ${api.coreVersion}, imported core is ${VERSION} — core dependency differs from running core`
-      );
-    }
+    assertRegistrationApi(api);
     parsePollMs(process.env);
     api.registerMigrations(migrations);
     api.extendCapability("repo", {

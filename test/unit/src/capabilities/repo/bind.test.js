@@ -47,6 +47,16 @@ function makeOrigin(t) {
   return bare;
 }
 
+function bindFirstRepo(store, task) {
+  return store.repo.bind({
+    itemId: task.id,
+    remote: "  https://git:secret@github.com/Acme/Site.git  ",
+    base: "  release/1  ",
+    branch: "feature/one",
+    at: 4242,
+  });
+}
+
 test("bind refuses without the capability, for unknown items and for non-task kinds", (t) => {
   const store = makeStore(t);
   const { story, task } = seedHierarchy(store);
@@ -80,14 +90,7 @@ test("bind requires the workspace capability and validates names before writing"
 test("a first bind records repo, checkout, path and ledger note with deterministic timing", (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
-
-  const row = store.repo.bind({
-    itemId: task.id,
-    remote: "  https://git:secret@github.com/Acme/Site.git  ",
-    base: "  release/1  ",
-    branch: "feature/one",
-    at: 4242,
-  });
+  const row = bindFirstRepo(store, task);
 
   assert.equal(row.state, "bound");
   assert.equal(row.base, "release/1");
@@ -104,7 +107,6 @@ test("a first bind records repo, checkout, path and ledger note with determinist
   assert.equal(repo.state, "bound");
   assert.equal(repo.created_at, 4242);
   assert.equal(repo.last_fetch_at, null);
-
   const events = store.db.prepare("SELECT * FROM item_events WHERE item_id=? AND kind='repo.bound'").all(task.id);
   assert.equal(events.length, 1);
   assert.equal(events[0].actor, "operator");

@@ -23,13 +23,9 @@ import { readyTasks } from "./readiness.js";
  *   routed   — claimable AND assigned: the cron wakes `assigned`
  *   human    — claimable human work: ready for a person, never woken through an agent harness
  */
-export function tick(store, { config: override = null } = {}) {
-  const cfg = override ?? store.config;
-  const nowTs = Date.now();
-  const swept = store.task.sweepExpired({});
-  const resolved = store.task.resumeDependencyWaits({ at: nowTs });
-  const waits = store.task.recordGateWaits({ now: nowTs });
-  const claimable = readyTasks(store, { limit: cfg.scanLimit, includeHuman: true }).map((r) => ({
+// Claimable rows in the wake manifest's own vocabulary.
+function claimableRows(store, cfg) {
+  return readyTasks(store, { limit: cfg.scanLimit, includeHuman: true }).map((r) => ({
     taskId: r.task.id,
     title: r.task.title,
     executionKind: r.task.execution_kind,
@@ -40,18 +36,35 @@ export function tick(store, { config: override = null } = {}) {
     storyId: r.story.id,
     epicId: r.epic.id,
   }));
-  const blocked = store.item
+}
+
+function blockedRows(store, cfg) {
+  return store.item
     .list({ kind: "task", status: "blocked" })
     .slice(0, cfg.blockedLimit)
     .map((t) => ({ id: t.id, title: t.title, assigned: t.assignee_agent, gate_type: t.gate_type, blocked_at: t.blocked_at }));
-  // Gated tasks are separated from plain blocks for visibility. Who should
-  // be told about them is a subscriber decision — event envelopes carry every
-  // row, and webhook subscribers track their own seen state.
-  const gates = store.item
+}
+
+// Gated tasks are separated from plain blocks for visibility. Who should
+// be told about them is a subscriber decision — event envelopes carry every
+// row, and webhook subscribers track their own seen state.
+function gateRows(store) {
+  return store.item
     .list({ kind: "task", status: "blocked" })
     .filter((t) => t.gate_type)
     .sort((a, b) => (a.blocked_at ?? 0) - (b.blocked_at ?? 0))
     .map((t) => ({ id: t.id, title: t.title, gate_type: t.gate_type, blocked_at: t.blocked_at, assigned: t.assignee_agent }));
+}
+
+export function tick(store, { config: override = null } = {}) {
+  const cfg = override ?? store.config;
+  const nowTs = Date.now();
+  const swept = store.task.sweepExpired({});
+  const resolved = store.task.resumeDependencyWaits({ at: nowTs });
+  const waits = store.task.recordGateWaits({ now: nowTs });
+  const claimable = claimableRows(store, cfg);
+  const blocked = blockedRows(store, cfg);
+  const gates = gateRows(store);
   const human = claimable.filter((c) => c.assigned === HUMAN_AGENT);
   const routed = claimable.filter((c) => c.assigned && c.assigned !== HUMAN_AGENT);
 

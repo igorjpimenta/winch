@@ -68,6 +68,63 @@ function insertCheckout(db, { id, workspaceId, repoId, taskId }) {
   `).run(id, workspaceId, repoId, path.join("/tmp", `winch-adopt-tree-${taskId}`), `winch/${taskId}`);
 }
 
+function makeAmbiguousOrigin(t) {
+  const ambiguous = makeOrigin(t);
+  git(["-C", ambiguous, "remote", "add", "origin", makeOrigin(t)]);
+  git(["-C", ambiguous, "remote", "add", "upstream", makeOrigin(t)]);
+  return ambiguous;
+}
+
+function makeExistsScenario(store, getRepo, t) {
+  const target = makeOrigin(t);
+  const exists = makeOrigin(t);
+  git(["-C", exists, "remote", "add", "origin", target]);
+  const custom = createAdoption({
+    db: store.db,
+    appendEvent: store.event.append,
+    getRepo: (id) => (id === canonicalRemote(target) ? { id } : getRepo(id)),
+  });
+  return { custom, exists, target };
+}
+
+function makeCredentialSource(t, store) {
+  const credentialSource = makeOrigin(t);
+  git(["-C", credentialSource, "remote", "add", "origin", "https://git:secret@github.com/Acme/Site.git"]);
+  insertRepo(store.db, {
+    id: credentialSource,
+    url: credentialSource,
+    gitDir: path.join(path.dirname(credentialSource), "credential.git"),
+  });
+  return credentialSource;
+}
+
+function makeAdoptFixture(t, store) {
+  const { story, task } = seedHierarchy(store);
+  const second = store.task.create({ storyId: story.id, title: "second", status: "ready", assigned: "agent-b", assigneeHarness: "system" });
+  const ws1 = store.workspace.ensure(task.id);
+  const ws2 = store.workspace.ensure(second.id);
+  const source = makeOrigin(t);
+  const target = makeOrigin(t);
+  git(["-C", source, "remote", "add", "origin", target]);
+  const cloneDir = path.join(path.dirname(source), "clone-for-adopt.git");
+  git(["clone", "-q", "--bare", source, cloneDir]);
+  const head = git(["--git-dir", cloneDir, "rev-parse", "HEAD"]);
+  git(["--git-dir", cloneDir, "update-ref", "refs/heads/winch/keep", head]);
+
+  insertRepo(store.db, { id: source, url: source, gitDir: cloneDir });
+  insertCheckout(store.db, { id: "CHK-adopt-1", workspaceId: ws1.id, repoId: source, taskId: task.id });
+  insertCheckout(store.db, { id: "CHK-adopt-2", workspaceId: ws2.id, repoId: source, taskId: second.id });
+  return { task, second, source, target, cloneDir, head };
+}
+
+function assertAdoptedEvent(event, source, target) {
+  assert.equal(event.actor, "system");
+  assert.equal(event.note, `${source} -> ${target}`);
+  assert.equal(event.from_status, "ready");
+  assert.equal(event.to_status, "ready");
+  assert.equal(event.created_at, 7777);
+}
+
 test("sourceOrigin refuses non-path remotes and unreadable sources", (t) => {
   const store = makeStore(t);
   const { adoption } = realAdoption(store);
@@ -95,9 +152,7 @@ test("sourceOrigin reports no-origin, ambiguous, same and invalid origins", (t) 
   const plain = makeOrigin(t);
   assert.deepEqual(adoption.sourceOrigin({ id: plain, url: plain }), { ok: false, reason: "no-origin" });
 
-  const ambiguous = makeOrigin(t);
-  git(["-C", ambiguous, "remote", "add", "origin", makeOrigin(t)]);
-  git(["-C", ambiguous, "remote", "add", "upstream", makeOrigin(t)]);
+  const ambiguous = makeAmbiguousOrigin(t);
   const ambiguousResult = adoption.sourceOrigin({ id: ambiguous, url: ambiguous });
   assert.equal(ambiguousResult.ok, false);
   assert.equal(ambiguousResult.reason, "ambiguous");
@@ -111,14 +166,7 @@ test("sourceOrigin reports no-origin, ambiguous, same and invalid origins", (t) 
   git(["-C", invalid, "remote", "add", "origin", "acme/site"]);
   assert.deepEqual(adoption.sourceOrigin({ id: invalid, url: invalid }), { ok: false, reason: "invalid" });
 
-  const target = makeOrigin(t);
-  const exists = makeOrigin(t);
-  git(["-C", exists, "remote", "add", "origin", target]);
-  const custom = createAdoption({
-    db: store.db,
-    appendEvent: store.event.append,
-    getRepo: (id) => (id === canonicalRemote(target) ? { id } : getRepo(id)),
-  });
+  const { custom, exists, target } = makeExistsScenario(store, getRepo, t);
   assert.deepEqual(custom.sourceOrigin({ id: exists, url: exists }), {
     ok: false,
     reason: "exists",
@@ -158,22 +206,14 @@ test("adoptable handles missing, refused and credential-bearing sources", (t) =>
   insertRepo(store.db, { id: plain, url: plain, gitDir: path.join(path.dirname(plain), "plain.git") });
   assert.deepEqual(adoption.adoptable(plain), { adoptable: false, reason: "no-origin", remotes: undefined });
 
-  const ambiguous = makeOrigin(t);
-  git(["-C", ambiguous, "remote", "add", "origin", makeOrigin(t)]);
-  git(["-C", ambiguous, "remote", "add", "upstream", makeOrigin(t)]);
+  const ambiguous = makeAmbiguousOrigin(t);
   insertRepo(store.db, { id: ambiguous, url: ambiguous, gitDir: path.join(path.dirname(ambiguous), "ambiguous.git") });
   const ambiguousResult = adoption.adoptable(ambiguous);
   assert.equal(ambiguousResult.adoptable, false);
   assert.equal(ambiguousResult.reason, "ambiguous");
   assert.deepEqual([...ambiguousResult.remotes].sort(), ["origin", "upstream"]);
 
-  const credentialSource = makeOrigin(t);
-  git(["-C", credentialSource, "remote", "add", "origin", "https://git:secret@github.com/Acme/Site.git"]);
-  insertRepo(store.db, {
-    id: credentialSource,
-    url: credentialSource,
-    gitDir: path.join(path.dirname(credentialSource), "credential.git"),
-  });
+  const credentialSource = makeCredentialSource(t, store);
   assert.deepEqual(adoption.adoptable(credentialSource), {
     adoptable: true,
     from: credentialSource,
@@ -186,22 +226,7 @@ test("adoptable handles missing, refused and credential-bearing sources", (t) =>
 test("adopt rewrites the clone origin, keeps refs, cascades the repo id and logs each item", (t) => {
   const store = makeStore(t);
   const { adoption } = realAdoption(store);
-  const { story, task } = seedHierarchy(store);
-  const second = store.task.create({ storyId: story.id, title: "second", status: "ready", assigned: "agent-b", assigneeHarness: "system" });
-  const ws1 = store.workspace.ensure(task.id);
-  const ws2 = store.workspace.ensure(second.id);
-  const source = makeOrigin(t);
-  const target = makeOrigin(t);
-  git(["-C", source, "remote", "add", "origin", target]);
-  const cloneDir = path.join(path.dirname(source), "clone-for-adopt.git");
-  git(["clone", "-q", "--bare", source, cloneDir]);
-  const head = git(["--git-dir", cloneDir, "rev-parse", "HEAD"]);
-  git(["--git-dir", cloneDir, "update-ref", "refs/heads/winch/keep", head]);
-
-  insertRepo(store.db, { id: source, url: source, gitDir: cloneDir });
-  insertCheckout(store.db, { id: "CHK-adopt-1", workspaceId: ws1.id, repoId: source, taskId: task.id });
-  insertCheckout(store.db, { id: "CHK-adopt-2", workspaceId: ws2.id, repoId: source, taskId: second.id });
-
+  const { task, second, source, target, cloneDir, head } = makeAdoptFixture(t, store);
   const result = adoption.adopt(source, 7777);
   assert.deepEqual(result, {
     adopted: true,
@@ -210,7 +235,6 @@ test("adopt rewrites the clone origin, keeps refs, cascades the repo id and logs
     url: target,
     items: 2,
   });
-
   assert.equal(store.repo.getRepo(source), null);
   const repo = store.repo.getRepo(target);
   assert.equal(repo.url, target);
@@ -218,23 +242,14 @@ test("adopt rewrites the clone origin, keeps refs, cascades the repo id and logs
   assert.equal(repo.state, "ready");
   assert.equal(repo.updated_at, 7777);
   assert.equal(repo.created_at, 100);
-
   assert.equal(git(["--git-dir", cloneDir, "remote", "get-url", "origin"]), target);
   assert.equal(git(["--git-dir", cloneDir, "rev-parse", "refs/heads/winch/keep"]), head);
-
   const checks = store.db.prepare("SELECT id, repo_id FROM repo_checkouts ORDER BY id").all();
   assert.deepEqual(checks.map((row) => row.repo_id), [target, target]);
-
   const events = store.db.prepare("SELECT * FROM item_events WHERE kind='repo.adopted' ORDER BY item_id").all();
   assert.equal(events.length, 2);
   assert.deepEqual(events.map((event) => event.item_id).sort(), [task.id, second.id].sort());
-  for (const event of events) {
-    assert.equal(event.actor, "system");
-    assert.equal(event.note, `${source} -> ${target}`);
-    assert.equal(event.from_status, "ready");
-    assert.equal(event.to_status, "ready");
-    assert.equal(event.created_at, 7777);
-  }
+  for (const event of events) assertAdoptedEvent(event, source, target);
 });
 
 test("adopt refuses missing repos and sources without a usable origin", (t) => {

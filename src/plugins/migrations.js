@@ -33,14 +33,29 @@ function verifyApplied(pluginName, declared, applied, manifestPath) {
   }
 }
 
+// A plugin declaring the same id twice is a pack error, not a migration.
+function assertUniqueMigrationIds(plugin, declared) {
+  const seen = new Set();
+  for (const m of declared) {
+    if (seen.has(m.id)) throw new Error(`plugin ${plugin.name}: duplicate migration id ${JSON.stringify(m.id)}`);
+    seen.add(m.id);
+  }
+}
+
+// One migration's SQL, with the plugin name on the error so a mixed batch
+// still says whose migration failed.
+function runMigrationSql(db, plugin, m) {
+  try {
+    db.exec(m.sql);
+  } catch (err) {
+    throw new Error(`plugin ${plugin.name}: migration ${JSON.stringify(m.id)} failed: ${err?.message ?? err}`);
+  }
+}
+
 export function runPluginMigrations({ db, plugins = [], now = Date.now, logger } = {}) {
   for (const plugin of plugins) {
     const declared = [...(plugin.migrations ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const seen = new Set();
-    for (const m of declared) {
-      if (seen.has(m.id)) throw new Error(`plugin ${plugin.name}: duplicate migration id ${JSON.stringify(m.id)}`);
-      seen.add(m.id);
-    }
+    assertUniqueMigrationIds(plugin, declared);
     const applied = db.prepare(
       "SELECT migration_id, checksum, applied_at FROM plugin_migrations WHERE plugin=? ORDER BY migration_id ASC"
     ).all(plugin.name);
@@ -51,11 +66,7 @@ export function runPluginMigrations({ db, plugins = [], now = Date.now, logger }
     db.exec("BEGIN IMMEDIATE");
     try {
       for (const m of pending) {
-        try {
-          db.exec(m.sql);
-        } catch (err) {
-          throw new Error(`plugin ${plugin.name}: migration ${JSON.stringify(m.id)} failed: ${err?.message ?? err}`);
-        }
+        runMigrationSql(db, plugin, m);
         db.prepare(
           "INSERT INTO plugin_migrations(plugin, migration_id, checksum, applied_at) VALUES (?, ?, ?, ?)"
         ).run(plugin.name, m.id, migrationChecksum(m.sql), at);

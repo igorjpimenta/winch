@@ -57,3 +57,10 @@ that happened while the migration is still unreleased, regenerate it with
    journal entry and snapshot.
 3. Run `npm test`; the store tests apply migrations against a fresh database and
    assert the expected tables and ledger state.
+
+## Recovery note
+
+Store-layout changes affect recovery: the backup/restore procedure and the
+`incompatible migration history` refusal live in `README.md` (backup and
+troubleshooting sections). When a migration changes the store layout, say in
+the PR body what it means for restoring an older backup.

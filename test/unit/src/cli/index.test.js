@@ -56,6 +56,51 @@ function runDbAsync(dbPath, ...args) {
   });
 }
 
+async function seedWebhookEndpoint(db) {
+  const { createStore } = await import("../../../../src/store/index.js");
+  const store = createStore({ dbPath: db });
+  store.webhook.upsert({ topic: "dispatch", id: "exec-1", harness: "openclaw", executorId: "exec-1", url: "http://gw/wake", bearer: "s3cret" });
+  store.close();
+}
+
+async function seedDeadLetterDelivery(db) {
+  const { createStore } = await import("../../../../src/store/index.js");
+  const store = createStore({ dbPath: db });
+  const epic = store.epic.create({ title: "E" });
+  const story = store.story.create({ epicId: epic.id, title: "S" });
+  const task = store.task.create({ storyId: story.id, title: "T" });
+  const row = store.admission.enqueue({ kind: "task", itemId: task.id, harness: "test", agentId: "a" });
+  store.admission.markOffered(row.id);
+  const delivery = store.delivery.ensure({ admissionId: row.id, attemptNo: 1, consumerId: "exec-1" });
+  store.delivery.markDead(delivery.id, { status: 500, error: "boom" });
+  store.close();
+  return row;
+}
+
+async function seedTaskThroughStore(db) {
+  const { createStore } = await import("../../../../src/store/index.js");
+  const store = createStore({ dbPath: db });
+  const epic = store.epic.create({ title: "E" });
+  const story = store.story.create({ epicId: epic.id, title: "S" });
+  const task = store.task.create({ storyId: story.id, title: "born off" });
+  store.close();
+  return task;
+}
+
+function startPingServer(seen) {
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => { raw += chunk; });
+    req.on("end", () => {
+      seen.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(raw) });
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true, test: true }));
+    });
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
 test("serve rejects unknown flags with the usage line", () => {
   const r = run("serve", "--mcp", "stdio", "--harness", "test");
   assert.equal(r.status, 2);
@@ -83,13 +128,10 @@ test("removed mcp command is unknown", () => {
 test("webhook list/revoke round-trips an endpoint, secrets masked", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const { createStore } = await import("../../../../src/store/index.js");
   const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
   const db = path.join(dir, "store.sqlite");
   try {
-    const store = createStore({ dbPath: db });
-    store.webhook.upsert({ topic: "dispatch", id: "exec-1", harness: "openclaw", executorId: "exec-1", url: "http://gw/wake", bearer: "s3cret" });
-    store.close();
+    await seedWebhookEndpoint(db);
 
     let r = runDb(db, "webhook", "list");
     assert.equal(r.status, 0);
@@ -137,19 +179,10 @@ test("webhook revoke requires an id", async () => {
 test("webhook deliveries exposes the dead-letter ledger", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const { createStore } = await import("../../../../src/store/index.js");
   const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
   const db = path.join(dir, "store.sqlite");
   try {
-    const store = createStore({ dbPath: db });
-    const epic = store.epic.create({ title: "E" });
-    const story = store.story.create({ epicId: epic.id, title: "S" });
-    const task = store.task.create({ storyId: story.id, title: "T" });
-    const row = store.admission.enqueue({ kind: "task", itemId: task.id, harness: "test", agentId: "a" });
-    store.admission.markOffered(row.id);
-    const delivery = store.delivery.ensure({ admissionId: row.id, attemptNo: 1, consumerId: "exec-1" });
-    store.delivery.markDead(delivery.id, { status: 500, error: "boom" });
-    store.close();
+    const row = await seedDeadLetterDelivery(db);
 
     let r = runDb(db, "webhook", "deliveries", "--status", "dead");
     assert.equal(r.status, 0);
@@ -224,17 +257,7 @@ test("webhook test pings each endpoint with its bearer", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
   const db = path.join(dir, "store.sqlite");
   const seen = [];
-  const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (chunk) => { raw += chunk; });
-    req.on("end", () => {
-      seen.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(raw) });
-      res.statusCode = 200;
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ ok: true, test: true }));
-    });
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const server = await startPingServer(seen);
   try {
     const url = `http://127.0.0.1:${server.address().port}/wake`;
     let r = runDb(db, "webhook", "register", "--harness", "myapp", "--id", "e1", "--url", url, "--bearer", "s3cret");
@@ -349,11 +372,7 @@ test("capability provision gives a pre-toggle task its layer", async () => {
     let r = runDb(db, "capability", "set", "workspace", "--disabled");
     assert.equal(r.status, 0);
 
-    const store = createStore({ dbPath: db });
-    const epic = store.epic.create({ title: "E" });
-    const story = store.story.create({ epicId: epic.id, title: "S" });
-    const task = store.task.create({ storyId: story.id, title: "born off" });
-    store.close();
+    const task = await seedTaskThroughStore(db);
 
     r = runDb(db, "capability", "provision", "workspace", "--item", task.id);
     assert.equal(r.status, 2, "provisioning while off would contradict the toggle");

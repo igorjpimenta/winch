@@ -25,13 +25,8 @@ export function hitlParents(store, childId) {
  * dependency waits, then done any parent whose deps are now resolved and
  * that is not mid-claim. Used by `winch resolve` and plugin outcomes.
  */
-export function closeHitlAndFreeParents(store, taskId, { actor = "system", resultSummary, note } = {}) {
-  const out = { doneTasks: [], resumed: [] };
-  const task = store.task.get(taskId);
-  if (!task) return out;
-  const children = openHitlChildren(store, task.id);
-  const parents = isHitlChild(task) ? hitlParents(store, task.id) : [];
-
+// Close the child task and every open HITL sibling, then resume the waits.
+function closeHitlTasks(store, { task, children, actor, resultSummary, note, out }) {
   for (const c of children) {
     if (c.status !== "done" && c.status !== "cancelled") {
       store.task.update(c.id, {
@@ -53,7 +48,11 @@ export function closeHitlAndFreeParents(store, taskId, { actor = "system", resul
     out.doneTasks.push(task.id);
   }
   store.task.resumeDependencyWaits();
+}
 
+// Parents parked on the closed edge are done only when their own deps are
+// resolved and they are not mid-claim; each completion resumes waits again.
+function freeWaitingParents(store, { task, children, parents, actor, resultSummary, note, out }) {
   const waiting = new Map();
   for (const p of parents) waiting.set(p.id, p);
   for (const c of children) {
@@ -73,5 +72,15 @@ export function closeHitlAndFreeParents(store, taskId, { actor = "system", resul
     store.task.resumeDependencyWaits();
     out.resumed.push(cur.id);
   }
+}
+
+export function closeHitlAndFreeParents(store, taskId, { actor = "system", resultSummary, note } = {}) {
+  const out = { doneTasks: [], resumed: [] };
+  const task = store.task.get(taskId);
+  if (!task) return out;
+  const children = openHitlChildren(store, task.id);
+  const parents = isHitlChild(task) ? hitlParents(store, task.id) : [];
+  closeHitlTasks(store, { task, children, actor, resultSummary, note, out });
+  freeWaitingParents(store, { task, children, parents, actor, resultSummary, note, out });
   return out;
 }

@@ -34,9 +34,9 @@ function capMatch(required, offered) {
  *
  * @param {{agentId?: string, harness?: string, capabilities?: string[], limit?: number}} opts
  */
-export function readyTasks(store, opts = {}) {
-  const { agentId, harness, capabilities, limit, ignoreCapabilities = false, includeHuman = false } = opts;
-  const candidates = store.item.list({ kind: "task", status: "ready" });
+// One candidate at a time: story and epic rows gate the task, then the
+// assignment/capability filters, then the dependency closure.
+function collectReadyTasks(store, { agentId, harness, capabilities, ignoreCapabilities, includeHuman, candidates }) {
   const ready = [];
   for (const task of candidates) {
     const story = task.story_id ? store.item.get(task.story_id) : null;
@@ -63,6 +63,13 @@ export function readyTasks(store, opts = {}) {
       composite: [task.assignee_agent === agentId ? 1 : 0, story.priority, epic.priority, -task.created_at],
     });
   }
+  return ready;
+}
+
+export function readyTasks(store, opts = {}) {
+  const { agentId, harness, capabilities, limit, ignoreCapabilities = false, includeHuman = false } = opts;
+  const candidates = store.item.list({ kind: "task", status: "ready" });
+  const ready = collectReadyTasks(store, { agentId, harness, capabilities, ignoreCapabilities, includeHuman, candidates });
   ready.sort((a, b) => {
     for (let i = 0; i < a.composite.length; i++) {
       if (a.composite[i] !== b.composite[i]) return b.composite[i] - a.composite[i];

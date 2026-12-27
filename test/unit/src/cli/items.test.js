@@ -36,6 +36,80 @@ function tempStore(t) {
   return store;
 }
 
+function hitlFixtures() {
+  const child = {
+    id: "TASK-1", title: "Review", status: "ready", acceptance: "ok",
+    assignee_agent: "human", assignee_harness: "human_in_the_loop",
+  };
+  const doneChild = {
+    id: "TASK-2", title: "Old review", status: "done", acceptance: null,
+    assignee_agent: "human", assignee_harness: "human_in_the_loop",
+  };
+  const parent = { id: "TASK-P", title: "Parent", status: "blocked" };
+  return { child, doneChild, parent };
+}
+
+function fakeItemApi(child, doneChild) {
+  return {
+    list({ kind }) {
+      assert.equal(kind, "task");
+      return [child, doneChild];
+    },
+  };
+}
+
+function fakeArtifactApi() {
+  return {
+    listFor(id) {
+      if (id === "TASK-1") return [{ kind: "pr", uri: "u1", label: "PR" }];
+      if (id === "TASK-P") return [
+        { kind: "pr", uri: "u1", label: "duplicate" },
+        { kind: "doc", uri: "u2", label: "spec" },
+      ];
+      return [];
+    },
+  };
+}
+
+function fakeDepApi() {
+  return {
+    listIncoming(id) {
+      return id === "TASK-1" ? [{ from_id: "TASK-P" }] : [];
+    },
+  };
+}
+
+function fakeTaskApi(parent) {
+  return {
+    get(id) {
+      return id === "TASK-P" ? parent : null;
+    },
+  };
+}
+
+function seedHitlResolution(store) {
+  const epic = store.epic.create({ title: "E" });
+  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const parent = store.task.create({
+    storyId: story.id,
+    title: "Parent",
+    status: "in_progress",
+    assigned: "builder",
+    assigneeHarness: "openclaw",
+  });
+  const child = store.task.create({
+    storyId: story.id,
+    title: "Review",
+    status: "ready",
+    assigned: "human",
+    assigneeHarness: "human_in_the_loop",
+    executionKind: "gate",
+    childKey: "hitl:pr:test",
+  });
+  store.dep.addRaw({ fromId: parent.id, toId: child.id });
+  return { child };
+}
+
 test("runWatch prints the watcher tick and closes the store", (t) => {
   const { logs } = capture(t);
   const store = tempStore(t);
@@ -113,51 +187,13 @@ test("runNext lists agent-ready tasks and excludes human HITL work", (t) => {
 
 test("runHitl lists open HITL children, dedupes parent artifacts and filters status", (t) => {
   const { logs } = capture(t);
-  const child = {
-    id: "TASK-1",
-    title: "Review",
-    status: "ready",
-    acceptance: "ok",
-    assignee_agent: "human",
-    assignee_harness: "human_in_the_loop",
-  };
-  const doneChild = {
-    id: "TASK-2",
-    title: "Old review",
-    status: "done",
-    acceptance: null,
-    assignee_agent: "human",
-    assignee_harness: "human_in_the_loop",
-  };
-  const parent = { id: "TASK-P", title: "Parent", status: "blocked" };
+  const { child, doneChild, parent } = hitlFixtures();
   let closed = false;
   const store = {
-    item: {
-      list({ kind }) {
-        assert.equal(kind, "task");
-        return [child, doneChild];
-      },
-    },
-    artifact: {
-      listFor(id) {
-        if (id === "TASK-1") return [{ kind: "pr", uri: "u1", label: "PR" }];
-        if (id === "TASK-P") return [
-          { kind: "pr", uri: "u1", label: "duplicate" },
-          { kind: "doc", uri: "u2", label: "spec" },
-        ];
-        return [];
-      },
-    },
-    dep: {
-      listIncoming(id) {
-        return id === "TASK-1" ? [{ from_id: "TASK-P" }] : [];
-      },
-    },
-    task: {
-      get(id) {
-        return id === "TASK-P" ? parent : null;
-      },
-    },
+    item: fakeItemApi(child, doneChild),
+    artifact: fakeArtifactApi(),
+    dep: fakeDepApi(),
+    task: fakeTaskApi(parent),
     close() { closed = true; },
   };
   runHitl({ rest: [], openStore: () => store });
@@ -176,25 +212,7 @@ test("runHitl lists open HITL children, dedupes parent artifacts and filters sta
 test("runResolve closes a HITL child and refuses non-HITL and missing tasks", (t) => {
   const { logs, errors, exits } = capture(t);
   const store = tempStore(t);
-  const epic = store.epic.create({ title: "E" });
-  const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
-  const parent = store.task.create({
-    storyId: story.id,
-    title: "Parent",
-    status: "in_progress",
-    assigned: "builder",
-    assigneeHarness: "openclaw",
-  });
-  const child = store.task.create({
-    storyId: story.id,
-    title: "Review",
-    status: "ready",
-    assigned: "human",
-    assigneeHarness: "human_in_the_loop",
-    executionKind: "gate",
-    childKey: "hitl:pr:test",
-  });
-  store.dep.addRaw({ fromId: parent.id, toId: child.id });
+  const { child } = seedHitlResolution(store);
   const close = store.close.bind(store);
   store.close = () => {};
   runResolve({ rest: [child.id, "--note", "looks good"], openStore: () => store });
@@ -205,6 +223,13 @@ test("runResolve closes a HITL child and refuses non-HITL and missing tasks", (t
   assert.equal(store.task.get(child.id).status, "done");
   close();
 
+  assertNonHitlRefusal(errors, exits);
+
+  assertMissingTaskRefusal(errors);
+  assertUsageRefusal(errors, exits);
+});
+
+function assertNonHitlRefusal(errors, exits) {
   let closed = false;
   const nonHitl = {
     task: { get() { return { id: "TASK-9", assignee_agent: "builder" }; } },
@@ -216,16 +241,21 @@ test("runResolve closes a HITL child and refuses non-HITL and missing tasks", (t
   );
   assert.match(errors.at(-1), /is not a HITL child/);
   assert.equal(closed, true);
+}
 
+function assertMissingTaskRefusal(errors) {
   assert.throws(
     () => runResolve({ rest: ["TASK-404"], openStore: () => ({ task: { get() { return null; } }, close() {} }) }),
     /exit:2/,
   );
   assert.match(errors.at(-1), /not found: TASK-404/);
+}
+
+function assertUsageRefusal(errors, exits) {
   assert.throws(
     () => runResolve({ rest: [], openStore: () => { throw new Error("should not open"); } }),
     /exit:2/,
   );
   assert.match(errors.at(-1), /usage: winch resolve/);
   assert.deepEqual(exits, [2, 2, 2]);
-});
+}

@@ -19,6 +19,17 @@ afterEach(() => {
   dir = undefined;
 });
 
+function seedRaceDb() {
+  dir = mkdtempSync(path.join(tmpdir(), "backlog-race-"));
+  const dbPath = path.join(dir, "store.sqlite");
+  const seed = createStore({ dbPath });
+  const epic = seed.epic.create({ title: "E", status: "in_progress" });
+  const story = seed.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
+  const task = seed.task.create({ storyId: story.id, title: "T", executionKind: "manual", status: "ready", assigned: "proc-a", assigneeHarness: "system" });
+  seed.close();
+  return { dbPath, task };
+}
+
 test("claim is CAS — first wins, loser gets null, re-claim after release wins", (t) => {
   const store = makeStore(t);
   const { task } = seedHierarchy(store);
@@ -166,14 +177,7 @@ test("heartbeat renews the claim lease — a live agent is never swept", (t) => 
 });
 
 test("four processes race one claim: exactly one winner, exactly one claim event", async () => {
-  dir = mkdtempSync(path.join(tmpdir(), "backlog-race-"));
-  const dbPath = path.join(dir, "store.sqlite");
-  const seed = createStore({ dbPath });
-  const epic = seed.epic.create({ title: "E", status: "in_progress" });
-  const story = seed.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
-  const task = seed.task.create({ storyId: story.id, title: "T", executionKind: "manual", status: "ready", assigned: "proc-a", assigneeHarness: "system" });
-  seed.close();
-
+  const { dbPath, task } = seedRaceDb();
   const childScript = `
     import { createStore } from ${JSON.stringify(storeUrl)};
     const s = createStore({ dbPath: process.env.RACE_DB });
@@ -182,20 +186,15 @@ test("four processes race one claim: exactly one winner, exactly one claim event
     s.close();
   `;
   const claim = (agent) => new Promise((resolve) => {
-    execFile(
-      process.execPath,
-      ["--input-type=module", "-e", childScript],
+    execFile(process.execPath, ["--input-type=module", "-e", childScript],
       { env: { ...process.env, RACE_DB: dbPath, RACE_TASK: task.id, RACE_AGENT: agent } },
       (err, stdout) => {
         if (err) return resolve({ ok: false, err: String(err) });
         try { resolve(JSON.parse(stdout)); } catch { resolve({ ok: false, err: stdout }); }
-      }
-    );
+      });
   });
-
   const results = await Promise.all(["proc-a", "proc-b", "proc-c", "proc-d"].map(claim));
-  const losers = results.filter((r) => !r.ok);
-  const winners = results.filter((r) => r.ok);
+  const losers = results.filter((r) => !r.ok), winners = results.filter((r) => r.ok);
   assert.equal(winners.length, 1, `exactly one winner, got ${winners.length}: ${JSON.stringify(results)}`);
   assert.equal(losers.length, 3);
 

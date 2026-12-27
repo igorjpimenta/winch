@@ -26,87 +26,104 @@ function isPackageSpec(spec) {
 }
 
 // JSON.parse silently keeps the last duplicate key; a manifest typo must be a
-// refusal, so parse with a small strict reader that rejects duplicates.
+// refusal, so parse with a small strict reader that rejects duplicates. The
+// reader is a cursor object (`p.i` advances across every helper); errors all
+// report the same offset the cursor sits at when they fire.
+
+function makeParser(text, label) {
+  const p = { text, label, i: 0 };
+  p.fail = (message) => { throw new Error(`${p.label}: ${message} at offset ${p.i}`); };
+  return p;
+}
+
+function skipWs(p) {
+  while (p.i < p.text.length && /\s/.test(p.text[p.i])) p.i++;
+}
+
+function parseString(p) {
+  if (p.text[p.i] !== '"') p.fail("expected string");
+  const start = p.i;
+  p.i++;
+  let escaped = false;
+  while (p.i < p.text.length) {
+    const ch = p.text[p.i];
+    if (escaped) { escaped = false; p.i++; continue; }
+    if (ch === "\\") { escaped = true; p.i++; continue; }
+    if (ch === '"') {
+      p.i++;
+      try { return JSON.parse(p.text.slice(start, p.i)); } catch { p.fail("invalid string"); }
+    }
+    if (ch < " ") p.fail("control character in string");
+    p.i++;
+  }
+  p.fail("unterminated string");
+}
+
+function parseNumber(p) {
+  const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(p.text.slice(p.i));
+  if (!match) p.fail("invalid number");
+  p.i += match[0].length;
+  return Number(match[0]);
+}
+
+function parseValue(p) {
+  skipWs(p);
+  const ch = p.text[p.i];
+  if (ch === '"') return parseString(p);
+  if (ch === "{") return parseObject(p);
+  if (ch === "[") return parseArray(p);
+  if (p.text.startsWith("true", p.i)) { p.i += 4; return true; }
+  if (p.text.startsWith("false", p.i)) { p.i += 5; return false; }
+  if (p.text.startsWith("null", p.i)) { p.i += 4; return null; }
+  if (ch === "-" || (ch >= "0" && ch <= "9")) return parseNumber(p);
+  p.fail("unexpected token");
+}
+
+function define(obj, key, value) {
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
+function parseObject(p) {
+  p.i++;
+  const obj = {};
+  skipWs(p);
+  if (p.text[p.i] === "}") { p.i++; return obj; }
+  for (;;) {
+    skipWs(p);
+    if (p.text[p.i] !== '"') p.fail("expected object key");
+    const key = parseString(p);
+    if (Object.prototype.hasOwnProperty.call(obj, key)) p.fail(`duplicate key ${JSON.stringify(key)}`);
+    skipWs(p);
+    if (p.text[p.i] !== ":") p.fail("expected ':'");
+    p.i++;
+    define(obj, key, parseValue(p));
+    skipWs(p);
+    if (p.text[p.i] === ",") { p.i++; continue; }
+    if (p.text[p.i] === "}") { p.i++; return obj; }
+    p.fail("expected ',' or '}'");
+  }
+}
+
+function parseArray(p) {
+  p.i++;
+  const arr = [];
+  skipWs(p);
+  if (p.text[p.i] === "]") { p.i++; return arr; }
+  for (;;) {
+    arr.push(parseValue(p));
+    skipWs(p);
+    if (p.text[p.i] === ",") { p.i++; continue; }
+    if (p.text[p.i] === "]") { p.i++; return arr; }
+    p.fail("expected ',' or ']'");
+  }
+}
+
 export function parseJsonStrict(text, label = "manifest") {
-  let i = 0;
-  const fail = (message) => { throw new Error(`${label}: ${message} at offset ${i}`); };
-  const ws = () => { while (i < text.length && /\s/.test(text[i])) i++; };
-  function parseString() {
-    if (text[i] !== '"') fail("expected string");
-    const start = i;
-    i++;
-    let escaped = false;
-    while (i < text.length) {
-      const ch = text[i];
-      if (escaped) { escaped = false; i++; continue; }
-      if (ch === "\\") { escaped = true; i++; continue; }
-      if (ch === '"') {
-        i++;
-        try { return JSON.parse(text.slice(start, i)); } catch { fail("invalid string"); }
-      }
-      if (ch < " ") fail("control character in string");
-      i++;
-    }
-    fail("unterminated string");
-  }
-  function parseNumber() {
-    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(i));
-    if (!match) fail("invalid number");
-    i += match[0].length;
-    return Number(match[0]);
-  }
-  function parseValue() {
-    ws();
-    const ch = text[i];
-    if (ch === '"') return parseString();
-    if (ch === "{") return parseObject();
-    if (ch === "[") return parseArray();
-    if (text.startsWith("true", i)) { i += 4; return true; }
-    if (text.startsWith("false", i)) { i += 5; return false; }
-    if (text.startsWith("null", i)) { i += 4; return null; }
-    if (ch === "-" || (ch >= "0" && ch <= "9")) return parseNumber();
-    fail("unexpected token");
-  }
-  function define(obj, key, value) {
-    Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
-  }
-  function parseObject() {
-    i++;
-    const obj = {};
-    ws();
-    if (text[i] === "}") { i++; return obj; }
-    for (;;) {
-      ws();
-      if (text[i] !== '"') fail("expected object key");
-      const key = parseString();
-      if (Object.prototype.hasOwnProperty.call(obj, key)) fail(`duplicate key ${JSON.stringify(key)}`);
-      ws();
-      if (text[i] !== ":") fail("expected ':'");
-      i++;
-      define(obj, key, parseValue());
-      ws();
-      if (text[i] === ",") { i++; continue; }
-      if (text[i] === "}") { i++; return obj; }
-      fail("expected ',' or '}'");
-    }
-  }
-  function parseArray() {
-    i++;
-    const arr = [];
-    ws();
-    if (text[i] === "]") { i++; return arr; }
-    for (;;) {
-      arr.push(parseValue());
-      ws();
-      if (text[i] === ",") { i++; continue; }
-      if (text[i] === "]") { i++; return arr; }
-      fail("expected ',' or ']'");
-    }
-  }
-  ws();
-  const value = parseValue();
-  ws();
-  if (i !== text.length) fail("trailing data");
+  const p = makeParser(text, label);
+  skipWs(p);
+  const value = parseValue(p);
+  skipWs(p);
+  if (p.i !== text.length) p.fail("trailing data");
   return value;
 }
 

@@ -178,34 +178,8 @@ export function githubRepoRead({ store, itemId }) {
   const parsed = parseGitHubRepo(row?.repo_id);
   const state = evaluateCredentials({ store, env: process.env, host: HOST });
 
-  const prRow = parsed
-    ? safeReadJsonRow(
-        store,
-        `SELECT * FROM github_pull_requests
-          WHERE task_id=? AND host=? AND owner=? AND repo=?
-          ORDER BY updated_at DESC, number DESC LIMIT 1`,
-        itemId,
-        HOST,
-        parsed.owner,
-        parsed.repo,
-      )
-    : safeReadJsonRow(
-        store,
-        `SELECT * FROM github_pull_requests
-          WHERE task_id=?
-          ORDER BY updated_at DESC, number DESC LIMIT 1`,
-        itemId,
-      );
-
-  const cursor = parsed
-    ? safeReadJsonRow(
-        store,
-        "SELECT * FROM github_sync_cursors WHERE host=? AND owner=? AND repo=?",
-        HOST,
-        parsed.owner,
-        parsed.repo,
-      )
-    : null;
+  const prRow = latestPullRequestRow(store, itemId, parsed);
+  const cursor = syncCursorRow(store, parsed);
 
   return {
     github: {
@@ -228,4 +202,37 @@ export function githubRepoRead({ store, itemId }) {
       reason: state.disabled ? state.reason : null,
     },
   };
+}
+
+function latestPullRequestRow(store, itemId, parsed) {
+  return parsed
+    ? safeReadJsonRow(
+        store,
+        `SELECT * FROM github_pull_requests
+          WHERE task_id=? AND host=? AND owner=? AND repo=?
+          ORDER BY updated_at DESC, number DESC LIMIT 1`,
+        itemId,
+        HOST,
+        parsed.owner,
+        parsed.repo,
+      )
+    : safeReadJsonRow(
+        store,
+        `SELECT * FROM github_pull_requests
+          WHERE task_id=?
+          ORDER BY updated_at DESC, number DESC LIMIT 1`,
+        itemId,
+      );
+}
+
+function syncCursorRow(store, parsed) {
+  return parsed
+    ? safeReadJsonRow(
+        store,
+        "SELECT * FROM github_sync_cursors WHERE host=? AND owner=? AND repo=?",
+        HOST,
+        parsed.owner,
+        parsed.repo,
+      )
+    : null;
 }

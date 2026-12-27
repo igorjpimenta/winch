@@ -124,8 +124,8 @@ test("pickConsumer is deterministic, skips disabled rows, and returns null with 
   assert.equal(pickConsumer(store, { harness: "h2", id: "adm-1" }), null);
 });
 
-test("wakePayload builds the wire shape with defaults and overrides", () => {
-  const row = {
+function wakeRow() {
+  return {
     id: "ADM-1",
     item_id: "TASK-1",
     attempt_no: 2,
@@ -134,6 +134,10 @@ test("wakePayload builds the wire shape with defaults and overrides", () => {
     agent_id: "worker",
     event_id: "EV-1",
   };
+}
+
+test("wakePayload builds the wire shape with defaults and overrides", () => {
+  const row = wakeRow();
 
   assert.deepEqual(wakePayload(row, { at: 1000 }), {
     type: "wake",
@@ -152,11 +156,7 @@ test("wakePayload builds the wire shape with defaults and overrides", () => {
   });
 
   const custom = wakePayload({ ...row, attempt_no: undefined, event_id: undefined }, {
-    at: 2000,
-    offerMs: 500,
-    execution: "resume",
-    leaseEpoch: 3,
-    capabilities: ["workspace"],
+    at: 2000, offerMs: 500, execution: "resume", leaseEpoch: 3, capabilities: ["workspace"],
   });
   assert.equal(custom.attemptNo, null);
   assert.equal(custom.eventId, null);
@@ -166,10 +166,29 @@ test("wakePayload builds the wire shape with defaults and overrides", () => {
   assert.deepEqual(custom.capabilities, ["workspace"]);
 });
 
-test("ensureDeliveries only queues the attempt owner and is idempotent", (t) => {
+function ownerDeliveryCase(t) {
   const { store } = setup(t);
   register(store, "a", "test", "http://127.0.0.1:1/wake");
   const { offer } = offerFor(store);
+  return { store, offer };
+}
+
+function assertWakeEventStored(store, offer, deliveries, at) {
+  const event = store.dispatchEvent.get({ admissionId: offer.id, attemptNo: offer.attempt_no });
+  assert.ok(event);
+  assert.equal(deliveries[0].event_id, event.id);
+  assert.equal(event.item_id, offer.item_id);
+  assert.equal(event.payload_json.admissionId, offer.id);
+  assert.equal(event.payload_json.attemptNo, offer.attempt_no);
+  assert.equal(event.payload_json.execution, "active");
+  assert.equal(event.payload_json.leaseEpoch, offer.lease_epoch ?? 0);
+  assert.deepEqual(event.payload_json.capabilities, ["workspace"]);
+  assert.equal(event.payload_json.offerExpiresAt, at + 120000);
+  return event;
+}
+
+test("ensureDeliveries only queues the attempt owner and is idempotent", (t) => {
+  const { store, offer } = ownerDeliveryCase(t);
 
   assert.deepEqual(ensureDeliveries(store, { ...offer, active_consumer_id: null }), []);
   assert.deepEqual(ensureDeliveries(store, { ...offer, active_consumer_id: "gone" }), []);
@@ -184,17 +203,7 @@ test("ensureDeliveries only queues the attempt owner and is idempotent", (t) => 
   assert.equal(deliveries[0].consumer_id, "a");
   assert.equal(deliveries[0].status, "pending");
   assert.equal(deliveries[0].attempts, 0);
-
-  const event = store.dispatchEvent.get({ admissionId: offer.id, attemptNo: offer.attempt_no });
-  assert.ok(event);
-  assert.equal(deliveries[0].event_id, event.id);
-  assert.equal(event.item_id, offer.item_id);
-  assert.equal(event.payload_json.admissionId, offer.id);
-  assert.equal(event.payload_json.attemptNo, offer.attempt_no);
-  assert.equal(event.payload_json.execution, "active");
-  assert.equal(event.payload_json.leaseEpoch, offer.lease_epoch ?? 0);
-  assert.deepEqual(event.payload_json.capabilities, ["workspace"]);
-  assert.equal(event.payload_json.offerExpiresAt, at + 120000);
+  const event = assertWakeEventStored(store, offer, deliveries, at);
 
   ensureDeliveries(store, offer, { at: at + 5 });
   assert.equal(store.delivery.allForAttempt(offer.id, offer.attempt_no).length, 1);
@@ -318,13 +327,16 @@ test("deliverWake leaves the admission alone when a consumer exists but the offe
   assert.equal(receiver.rows.length, 0);
 });
 
-test("deliverWake posts the wake, creates the workspace first, and records success", async (t) => {
-  const { store } = setup(t);
-  const receiver = await wakeReceiver(t);
+async function deliverCase(t, statuses, config = {}) {
+  const { store } = setup(t, config);
+  const receiver = await wakeReceiver(t, statuses ? { statuses } : {});
   register(store, "a", "test", receiver.url);
   const { task, offer } = offerFor(store);
-  const at = Date.now();
+  return { store, receiver, task, offer, at: Date.now() };
+}
 
+test("deliverWake posts the wake, creates the workspace first, and records success", async (t) => {
+  const { store, receiver, task, offer, at } = await deliverCase(t);
   const result = await deliverWake(store, offer, { at });
 
   assert.equal(result.ok, true);
@@ -382,12 +394,7 @@ test("a permanent 4xx disables the endpoint, kills the delivery, and fails the a
 });
 
 test("429 is retryable and a later 2xx clears the failure state", async (t) => {
-  const { store } = setup(t);
-  const receiver = await wakeReceiver(t, { statuses: [429, 202] });
-  register(store, "a", "test", receiver.url);
-  const { offer } = offerFor(store);
-  const at = Date.now();
-
+  const { store, receiver, offer, at } = await deliverCase(t, [429, 202]);
   const first = await deliverWake(store, offer, { at });
 
   assert.equal(first.ok, false);
@@ -401,7 +408,6 @@ test("429 is retryable and a later 2xx clears the failure state", async (t) => {
   assert.equal(endpoint.state, "suspect");
   assert.equal(endpoint.failureCount, 1);
   assert.equal(receiver.rows.length, 1);
-
   const results = await deliverDue(store, { at: at + 10 });
   assert.equal(results.length, 1);
   assert.equal(results[0].ok, true);
@@ -419,24 +425,18 @@ test("429 is retryable and a later 2xx clears the failure state", async (t) => {
 });
 
 test("retries back off exponentially, stop at max attempts, and disable the endpoint", async (t) => {
-  const { store } = setup(t);
-  const receiver = await wakeReceiver(t, { statuses: [500] });
-  register(store, "a", "test", receiver.url);
-  const { offer } = offerFor(store);
-  const at = Date.now();
+  const { store, receiver, offer, at } = await deliverCase(t, [500]);
 
   await deliverWake(store, offer, { at });
   let delivery = store.delivery.allForAttempt(offer.id, offer.attempt_no)[0];
   assert.equal(delivery.next_at, at + 10);
   assert.equal(delivery.status, "pending");
-
   const second = await deliverDue(store, { at: at + 10 });
   assert.equal(second.length, 1);
   assert.equal(second[0].ok, false);
   delivery = store.delivery.get(delivery.id);
   assert.equal(delivery.attempts, 2);
   assert.equal(delivery.next_at, at + 30);
-
   const early = await deliverDue(store, { at: at + 29 });
   assert.deepEqual(early, []);
   assert.equal(store.delivery.get(delivery.id).status, "pending");
@@ -503,7 +503,7 @@ test("deliverOne refuses a delivery whose admission is no longer the attempt own
   assert.equal(attemptRow.error, "not the attempt owner");
 });
 
-test("wake window full defers the second delivery until the first settles", async (t) => {
+async function wakeWindowCase(t) {
   // Own store: the shared fixture's short offer TTL races a slow runner.
   const { store } = setup(t, { dispatchOfferMs: 120000 });
   const receiver = await wakeReceiver(t);
@@ -512,6 +512,11 @@ test("wake window full defers the second delivery until the first settles", asyn
   const second = offerFor(store);
   const at = Date.now();
   const config = { ...store.config, dispatchWakeMax: 1 };
+  return { store, receiver, first, second, at, config };
+}
+
+test("wake window full defers the second delivery until the first settles", async (t) => {
+  const { store, receiver, first, second, at, config } = await wakeWindowCase(t);
 
   const ok = await deliverWake(store, first.offer, { at, config });
   assert.equal(ok.ok, true);
@@ -557,15 +562,27 @@ test("a re-offer for an admission whose child is still running cancels the new d
   assert.equal(nextDelivery.status, "cancelled");
 });
 
-test("a workspace failure defers the wake with backoff and succeeds once repaired", async (t) => {
-  const { store } = setup(t);
+async function workspaceFailureCase(t, config = {}) {
+  const { store } = setup(t, config);
   const receiver = await wakeReceiver(t);
   register(store, "a", "test", receiver.url);
   const { task, offer } = offerFor(store);
-  const at = Date.now();
   const warnings = [];
   const logger = { warn: (m) => warnings.push(m) };
+  return { store, receiver, task, offer, at: Date.now(), warnings, logger };
+}
 
+function assertDeferredByWorkspace(store, offer, at) {
+  const delivery = store.delivery.allForAttempt(offer.id, offer.attempt_no)[0];
+  assert.equal(delivery.status, "pending");
+  assert.equal(delivery.attempts, 1);
+  assert.equal(delivery.next_at, at + 10);
+  assert.match(delivery.last_error, /^workspace: /);
+  return delivery;
+}
+
+test("a workspace failure defers the wake with backoff and succeeds once repaired", async (t) => {
+  const { store, receiver, task, offer, at, warnings, logger } = await workspaceFailureCase(t);
   const workspacePath = store.workspace.read(task.id).path;
   rmSync(workspacePath, { recursive: true, force: true });
   writeFileSync(workspacePath, "not a directory");
@@ -577,19 +594,13 @@ test("a workspace failure defers the wake with backoff and succeeds once repaire
   assert.equal(result.failed[0].execution, "active");
   assert.match(result.failed[0].error, /^workspace: /);
   assert.equal(receiver.rows.length, 0);
-
-  let delivery = store.delivery.allForAttempt(offer.id, offer.attempt_no)[0];
-  assert.equal(delivery.status, "pending");
-  assert.equal(delivery.attempts, 1);
-  assert.equal(delivery.next_at, at + 10);
-  assert.match(delivery.last_error, /^workspace: /);
+  let delivery = assertDeferredByWorkspace(store, offer, at);
   const attemptRow = store.db.prepare("SELECT status, error FROM webhook_delivery_attempts WHERE delivery_id=? ORDER BY id DESC LIMIT 1").get(delivery.id);
   assert.equal(attemptRow.status, "retry");
   assert.match(attemptRow.error, /^workspace: /);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /deferred: workspace: /);
   assert.equal(store.admission.get(offer.id).status, "offered");
-
   rmSync(workspacePath, { force: true });
   const retried = await deliverDue(store, { at: at + 10, logger });
   assert.equal(retried.length, 1);

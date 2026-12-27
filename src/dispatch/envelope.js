@@ -36,7 +36,7 @@ export function kindForEvent(row) {
   if (row.kind) return row.kind;
   const from = row.from_status;
   const to = row.to_status;
-  if (from == null) return "task.created";
+  if (from === null || from === undefined) return "task.created";
   if ((from === "ready" || from === "todo") && to === "in_progress") return "task.claimed";
   if (from === "in_progress" && to === "in_progress") return "task.progressed";
   if (to === "done") return "task.completed";
@@ -75,13 +75,50 @@ function unblockedFor(store, row, kind) {
   return out;
 }
 
+// The containers a task's row hangs from: story via the task, epic via the
+// story or (for a story/epic row) the row's own item.
+function relatedContainers(store, item, itemKind) {
+  const task = itemKind === "task" ? item : null;
+  const story = itemKind === "story" ? item : task?.story_id ? store.story.get(task.story_id) : null;
+  const epic = itemKind === "epic" ? item : story?.epic_id ? store.epic.get(story.epic_id) : item?.epic_id ? store.epic.get(item.epic_id) : null;
+  return { task, story, epic };
+}
+
+// Normalised item: a dispatcher routes assignment and review wakes without
+// knowing which level the row is about.
+function normalizedItem(item, itemKind) {
+  return item
+    ? {
+        id: item.id,
+        kind: itemKind,
+        title: item.title,
+        status: item.status,
+        assigned: item.assignee_agent ?? null,
+        assigneeHarness: item.assignee_harness ?? null,
+        createdBy: item.created_by ?? null,
+      }
+    : null;
+}
+
+function taskPayload(store, task, story, epic, { includeArtifacts }) {
+  return task
+    ? {
+        id: task.id,
+        title: task.title,
+        story: story ? story.title : null,
+        epic: epic ? epic.title : null,
+        acceptance: story ? story.acceptance : null,
+        artifacts: includeArtifacts && story ? collectStoryArtifacts(store, story.id) : [],
+        assignee: task.assignee_agent,
+      }
+    : null;
+}
+
 export function toEventMessage(store, row, { includeArtifacts = true, includeUnblocked = true } = {}) {
   const kind = kindForEvent(row);
   const item = !row.item_id ? null : store.item.get(row.item_id);
   const itemKind = item?.kind ?? null;
-  const task = itemKind === "task" ? item : null;
-  const story = itemKind === "story" ? item : task?.story_id ? store.story.get(task.story_id) : null;
-  const epic = itemKind === "epic" ? item : story?.epic_id ? store.epic.get(story.epic_id) : item?.epic_id ? store.epic.get(item.epic_id) : null;
+  const { task, story, epic } = relatedContainers(store, item, itemKind);
   const actorSession = row.session_id ? store.session.get(row.session_id) : null;
   return {
     type: "event",
@@ -90,19 +127,7 @@ export function toEventMessage(store, row, { includeArtifacts = true, includeUnb
     at: row.created_at,
     fromStatus: row.from_status ?? null,
     toStatus: row.to_status,
-    // Normalised item: a dispatcher routes assignment and review wakes without
-    // knowing which level the row is about.
-    item: item
-      ? {
-          id: item.id,
-          kind: itemKind,
-          title: item.title,
-          status: item.status,
-          assigned: item.assignee_agent ?? null,
-          assigneeHarness: item.assignee_harness ?? null,
-          createdBy: item.created_by ?? null,
-        }
-      : null,
+    item: normalizedItem(item, itemKind),
     epicId: epic?.id ?? null,
     epicCreatedBy: epic?.created_by ?? null,
     epicAssigneeHarness: epic?.assignee_harness ?? null,
@@ -113,17 +138,7 @@ export function toEventMessage(store, row, { includeArtifacts = true, includeUnb
     // recomputing the dependency graph. Creation and direct assignment already
     // route their own item, so only a close looks at incoming edges.
     unblocked: includeUnblocked ? unblockedFor(store, row, kind) : [],
-    task: task
-      ? {
-          id: task.id,
-          title: task.title,
-          story: story ? story.title : null,
-          epic: epic ? epic.title : null,
-          acceptance: story ? story.acceptance : null,
-          artifacts: includeArtifacts && story ? collectStoryArtifacts(store, story.id) : [],
-          assignee: task.assignee_agent,
-        }
-      : null,
+    task: taskPayload(store, task, story, epic, { includeArtifacts }),
     actor: row.actor,
     actorHarness: actorSession?.harness ?? null,
     note: row.note,

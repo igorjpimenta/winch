@@ -145,22 +145,74 @@ test("register stamps before_tool_call with the configured identity", (t) => {
   assert.equal(before({ toolName: "mcp__winch__backlog_claim", params: {} }, {}), undefined);
 });
 
-test("before_tool_call reports gh shell invocations with identity and auth", async (t) => {
-  setEnv(t, {
-    WINCH_DISPATCH_URL: "http://127.0.0.1:9999",
-    WINCH_DISPATCH_TOKEN: "tok",
-  });
+function registerPlugin(t, pluginConfig = {}, envVars = {}) {
+  setEnv(t, envVars);
   const calls = captureFetch(t);
-  const { api, handlers } = makeApi({ pluginConfig: { winchHarness: "custom" } });
+  const { api, handlers, logs, getRoute, getService } = makeApi({ pluginConfig });
   plugin.register(api);
+  return { handlers, logs, getRoute, getService, calls };
+}
+
+function callBefore(before, toolName, params, context = { agentId: "scout", sessionKey: "ses_1" }) {
+  return before({ toolName, params }, context);
+}
+
+function stampFor(handlers) {
+  return handlers.get("before_tool_call")(
+    { toolName: "mcp__winch__backlog_get", params: { id: "TASK-1" } },
+    { agentId: "scout", sessionKey: "ses_1" },
+  );
+}
+
+function seedRunUsage(llmOutput) {
+  llmOutput({ runId: "r1", resolvedRef: "acme/model", usage: { input: 10, output: 2, cacheRead: 1 } }, { sessionKey: "ses_engaged", agentId: "scout" });
+  llmOutput({ runId: "r1", resolvedRef: "acme/model", usage: { input: 5, output: 3 } }, { sessionKey: "ses_engaged", agentId: "scout" });
+  llmOutput({ runId: "r2", usage: { input: 9 } }, { sessionKey: "ses_other", agentId: "scout" });
+  llmOutput({ runId: "r3", usage: { input: 1 } }, { sessionKey: "ses_bad" });
+  llmOutput({ runId: "r4", resolvedRef: "acme/model", usage: { input: 4 } }, { sessionKey: "ses_engaged", agentId: "scout" });
+  llmOutput({ runId: "r5" }, { sessionKey: "ses_engaged", agentId: "scout" });
+}
+
+function agentEndNegatives(agentEnd) {
+  agentEnd({ runId: "r2" }, { sessionKey: "ses_other" });
+  agentEnd({ runId: "r1" }, {});
+  agentEnd({ runId: "r5" }, { sessionKey: "ses_engaged" });
+  agentEnd({ runId: "r3" }, { sessionKey: "ses_bad" });
+}
+
+function engageSession(handlers, taskId, sessionKey) {
+  handlers.get("before_tool_call")(
+    { toolName: "mcp__winch__backlog_get", params: { id: taskId } },
+    { agentId: "scout", sessionKey },
+  );
+}
+
+function unengagedReplies(reply) {
+  reply({ usageState: { sessionId: "ses_unengaged", agentId: "scout", usage: { input: 7 } } });
+  reply({});
+}
+
+async function dispatchServer(t, calls) {
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => { raw += chunk; });
+    req.on("end", () => {
+      calls.push({ url: req.url, body: raw ? JSON.parse(raw) : null });
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(req.url === "/dispatch/register" ? { ok: true } : { resume: [], start: [] }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test("before_tool_call reports gh shell invocations with identity and auth", async (t) => {
+  const { handlers, calls } = registerPlugin(t, { winchHarness: "custom" }, { WINCH_DISPATCH_URL: "http://127.0.0.1:9999", WINCH_DISPATCH_TOKEN: "tok" });
   const before = handlers.get("before_tool_call");
 
   const result = before(
-    {
-      toolName: "bash",
-      params: { command: "git status && gh pr view 42" },
-      toolCallId: "call_1",
-    },
+    { toolName: "bash", params: { command: "git status && gh pr view 42" }, toolCallId: "call_1" },
     { agentId: "scout", sessionKey: "ses_1" },
   );
   assert.equal(result, undefined, "non-winch tool stays unstamped");
@@ -175,12 +227,9 @@ test("before_tool_call reports gh shell invocations with identity and auth", asy
     callRef: "call_1",
   });
 
-  before({ toolName: "bash", params: { command: "git status" } }, { agentId: "scout", sessionKey: "ses_1" });
-  before({ toolName: "bash", params: { command: "gh --version" } }, {});
-  const stamped = before(
-    { toolName: "mcp__winch__backlog_get", params: { id: "TASK-1" } },
-    { agentId: "scout", sessionKey: "ses_1" },
-  );
+  callBefore(before, "bash", { command: "git status" });
+  callBefore(before, "bash", { command: "gh --version" }, {});
+  const stamped = callBefore(before, "mcp__winch__backlog_get", { id: "TASK-1" });
   await tick();
   assert.equal(calls.length, 1, "benign, unattributed or winch calls are not reported");
   assert.equal(stamped.params._meta.winch.agent, "scout", "winch stamping still works");
@@ -194,56 +243,29 @@ test("register falls back to WINCH_* env and harness:hostname defaults", (t) => 
   });
   const fromEnv = makeApi();
   plugin.register(fromEnv.api);
-  const envStamp = fromEnv.handlers.get("before_tool_call")(
-    { toolName: "mcp__winch__backlog_get", params: { id: "TASK-1" } },
-    { agentId: "scout", sessionKey: "ses_1" },
-  );
-  assert.deepEqual(envStamp.params._meta.winch, {
-    harness: "harness-env",
-    agent: "scout",
-    session: "ses_1",
-    consumer: "consumer-env",
-    instance: "executor-env",
+  assert.deepEqual(stampFor(fromEnv.handlers).params._meta.winch, {
+    harness: "harness-env", agent: "scout", session: "ses_1",
+    consumer: "consumer-env", instance: "executor-env",
   });
 
   setEnv(t);
   const defaults = makeApi();
   plugin.register(defaults.api);
-  const defaultStamp = defaults.handlers.get("before_tool_call")(
-    { toolName: "mcp__winch__backlog_get", params: { id: "TASK-1" } },
-    { agentId: "scout", sessionKey: "ses_1" },
-  );
-  assert.deepEqual(defaultStamp.params._meta.winch, {
-    harness: "openclaw",
-    agent: "scout",
-    session: "ses_1",
+  assert.deepEqual(stampFor(defaults.handlers).params._meta.winch, {
+    harness: "openclaw", agent: "scout", session: "ses_1",
     consumer: `openclaw:${hostname()}`,
   });
 });
 
 test("agent_end flushes accumulated run usage only for engaged sessions", async (t) => {
-  setEnv(t, {
-    WINCH_DISPATCH_URL: "http://127.0.0.1:9999",
-    WINCH_DISPATCH_TOKEN: "tok",
-  });
-  const calls = captureFetch(t);
-  const { api, handlers } = makeApi({ pluginConfig: { winchHarness: "custom" } });
-  plugin.register(api);
+  const { handlers, calls } = registerPlugin(t, { winchHarness: "custom" }, { WINCH_DISPATCH_URL: "http://127.0.0.1:9999", WINCH_DISPATCH_TOKEN: "tok" });
   const before = handlers.get("before_tool_call");
   const llmOutput = handlers.get("llm_output");
   const agentEnd = handlers.get("agent_end");
 
-  llmOutput({ runId: "r1", resolvedRef: "acme/model", usage: { input: 10, output: 2, cacheRead: 1 } }, { sessionKey: "ses_engaged", agentId: "scout" });
-  llmOutput({ runId: "r1", resolvedRef: "acme/model", usage: { input: 5, output: 3 } }, { sessionKey: "ses_engaged", agentId: "scout" });
-  llmOutput({ runId: "r2", usage: { input: 9 } }, { sessionKey: "ses_other", agentId: "scout" });
-  llmOutput({ runId: "r3", usage: { input: 1 } }, { sessionKey: "ses_bad" });
-  llmOutput({ runId: "r4", resolvedRef: "acme/model", usage: { input: 4 } }, { sessionKey: "ses_engaged", agentId: "scout" });
-  llmOutput({ runId: "r5" }, { sessionKey: "ses_engaged", agentId: "scout" });
+  seedRunUsage(llmOutput);
 
-  before(
-    { toolName: "mcp__winch__backlog_claim", params: { taskId: "TASK-1" } },
-    { agentId: "scout", sessionKey: "ses_engaged" },
-  );
+  callBefore(before, "mcp__winch__backlog_claim", { taskId: "TASK-1" }, { agentId: "scout", sessionKey: "ses_engaged" });
 
   agentEnd({ runId: "r1" }, { sessionKey: "ses_engaged" });
   await tick();
@@ -251,15 +273,11 @@ test("agent_end flushes accumulated run usage only for engaged sessions", async 
   assert.equal(calls[0].url, "http://127.0.0.1:9999/usage");
   assert.equal(calls[0].opts.headers.authorization, "Bearer tok");
   assert.deepEqual(JSON.parse(calls[0].opts.body), {
-    sessionKey: "custom:scout:ses_engaged",
-    turnRef: "r1",
+    sessionKey: "custom:scout:ses_engaged", turnRef: "r1",
     usage: { model: "acme/model", tokensIn: 15, tokensOut: 5, cacheRead: 1 },
   });
 
-  agentEnd({ runId: "r2" }, { sessionKey: "ses_other" });
-  agentEnd({ runId: "r1" }, {});
-  agentEnd({ runId: "r5" }, { sessionKey: "ses_engaged" });
-  agentEnd({ runId: "r3" }, { sessionKey: "ses_bad" });
+  agentEndNegatives(agentEnd);
   await tick();
   assert.equal(calls.length, 1, "unengaged and empty runs do not report");
 
@@ -270,37 +288,22 @@ test("agent_end flushes accumulated run usage only for engaged sessions", async 
 });
 
 test("reply_payload_sending reports usageState and falls back to usageState.sessionId", async (t) => {
-  setEnv(t);
-  const calls = captureFetch(t);
-  const { api, handlers } = makeApi();
-  plugin.register(api);
-  const before = handlers.get("before_tool_call");
+  const { handlers, calls } = registerPlugin(t);
   const reply = handlers.get("reply_payload_sending");
 
-  before(
-    { toolName: "mcp__winch__backlog_get", params: { id: "TASK-1" } },
-    { agentId: "scout", sessionKey: "agent:main:ses_1" },
-  );
-  const returned = reply({
-    runId: "r1",
-    sessionKey: "agent:main:ses_1",
-    usageState: { resolvedRef: "acme/model", agentId: "scout", usage: { input: 4, output: 2 } },
-  });
+  engageSession(handlers, "TASK-1", "agent:main:ses_1");
+  const returned = reply({ runId: "r1", sessionKey: "agent:main:ses_1", usageState: { resolvedRef: "acme/model", agentId: "scout", usage: { input: 4, output: 2 } } });
   assert.equal(returned, undefined);
   await tick();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "http://127.0.0.1:38293/usage");
   assert.equal(calls[0].opts.headers.authorization, undefined);
   assert.deepEqual(JSON.parse(calls[0].opts.body), {
-    sessionKey: "openclaw:scout:agent:main:ses_1",
-    turnRef: "r1",
+    sessionKey: "openclaw:scout:agent:main:ses_1", turnRef: "r1",
     usage: { model: "acme/model", tokensIn: 4, tokensOut: 2, cacheRead: null, costUsd: null },
   });
 
-  before(
-    { toolName: "mcp__winch__backlog_get", params: { id: "TASK-2" } },
-    { agentId: "scout", sessionKey: "ses_sid" },
-  );
+  engageSession(handlers, "TASK-2", "ses_sid");
   reply({ usageState: { sessionId: "ses_sid", agentId: "scout", usage: { input: 1 } } });
   await tick();
   assert.equal(calls.length, 2);
@@ -310,8 +313,7 @@ test("reply_payload_sending reports usageState and falls back to usageState.sess
     usage: { model: null, tokensIn: 1, tokensOut: null, cacheRead: null, costUsd: null },
   });
 
-  reply({ usageState: { sessionId: "ses_unengaged", agentId: "scout", usage: { input: 7 } } });
-  reply({});
+  unengagedReplies(reply);
   await tick();
   assert.equal(calls.length, 2, "no engaged session or no snapshot reports nothing");
 });
@@ -386,26 +388,14 @@ test("dispatch service start warns and stays off without executor env", async (t
 
 test("dispatch service start registers and recovers against the dispatch server", async (t) => {
   const calls = [];
-  const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (chunk) => { raw += chunk; });
-    req.on("end", () => {
-      calls.push({ url: req.url, body: raw ? JSON.parse(raw) : null });
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(req.url === "/dispatch/register" ? { ok: true } : { resume: [], start: [] }));
-    });
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const dispatchUrl = await dispatchServer(t, calls);
   setEnv(t, {
     WINCH_WEBHOOK_BEARER: "secret",
     WINCH_EXECUTOR_ID: "exec_1",
     WINCH_CONSUMER_ID: "cons_1",
-    WINCH_DISPATCH_URL: `http://127.0.0.1:${server.address().port}`,
+    WINCH_DISPATCH_URL: dispatchUrl,
   });
-  const { api, getService } = makeApi({
-    pluginConfig: { dispatchReconcileMs: 0, dispatchPublicBaseUrl: "http://127.0.0.1:18789" },
-  });
+  const { api, getService } = makeApi({ pluginConfig: { dispatchReconcileMs: 0, dispatchPublicBaseUrl: "http://127.0.0.1:18789" } });
   plugin.register(api);
   const service = getService();
   await service.start();
