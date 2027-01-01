@@ -1,5 +1,11 @@
 # Profiles and tokens
 
+A comprehensive target-state reference covering every implemented and proposed
+permission pattern lives in [docs/permissions-example.md](../../docs/permissions-example.md)
+and [docs/permissions.example.yaml](../../docs/permissions.example.yaml). The
+`permissions.yaml` rename and root `shared:` block are proposed and not
+implemented yet.
+
 Profiles live in one file at `~/.winch/profiles.yaml`; none ship by default.
 The installed package includes `profiles.yaml.example` with recommended
 profiles and examples to copy into your own file (in the Docker image it is

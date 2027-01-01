@@ -1,0 +1,228 @@
+# Winch permissions — comprehensive target-state example.
+#
+# TARGET STATE, NOT ALL EXECUTABLE ON THIS COMMIT.
+# - The `permissions.yaml` name (renamed from `profiles.yaml`) and the root
+#   `shared:` block are proposed for the permissions/profiles feature and are
+#   not implemented on the current PR head.
+# - The `profiles:` grammar below is implemented today; the shared policies
+#   still under discussion are marked OPEN at the bottom and are not live.
+# - Pattern ids P01-P24 and O01-O02 come from the permission-patterns
+#   inventory. The companion guide is docs/permissions-example.md.
+#
+# Target file layout:
+#   ~/.winch/permissions.yaml
+#   ~/.winch/permissions.yaml.last-good
+#   ~/.winch/permissions.yaml.<UTC-timestamp>.rejected
+# The rename is clean: there is no legacy `profiles.yaml` fallback.
+#
+# Scope and layering:
+# - `shared:` is the base permission layer for stdio and HTTP. It is not a
+#   profile and no profile token can target it.
+# - `profiles:` are named overlays. HTTP requests select exactly one profile
+#   through `X-Winch-Profile-Token`; each profile inherits `shared:` first,
+#   then its own `extends:` chain.
+# - A profile token is required only when profiles are loaded. With no policy
+#   file loaded, HTTP keeps full access for a valid WINCH_BEARER and ignores
+#   the profile header for scope with a warning (P04).
+# - When profiles load, a missing, duplicate, malformed, invalid or revoked
+#   `X-Winch-Profile-Token` answers 401; an active token whose profile vanished
+#   answers 403 with reason `profile_not_found` (P05).
+#
+# Precedence and load outcomes:
+# - Runtime order is deny > ask > allow: authorization runs before the ask
+#   gate, so a denied action never asks.
+# - Structural errors in `tools` reject the file. Invalid `ask` entries and
+#   deny-wins conflicts warn, drop the losing entry, and append a YAML comment;
+#   the rest of the file still loads.
+# - Ask approvals are HTTP MCP only today; decisions are CLI-only
+#   (`winch hitl resolve`) with no timeout or polling (P22).
+
+# ── L0 root: shared defaults (P02, PROPOSED) ────────────────────────────────
+# Decided shared contract so far: root `shared:` with the same tools + ask
+# grammar as profiles, deep-merge base where the profile wins, applied to
+# every loaded profile, with the same validation split as profiles.
+# `shared:` is not token-issuable and cannot be named by `winch profile token`.
+shared:
+  tools:
+    # P08 exact direct tool: {} gives unrestricted arguments.
+    backlog_get: {}
+    backlog_capability_list: {}
+    backlog_capability_describe: {}
+  ask:
+    # P19/P21 shared ask mark; profiles inherit it and an explicit false opts out.
+    backlog_get: true
+
+# ── L1 profiles: named overlays selected by a profile token ──────────────────
+profiles:
+  # P03 profile keys: extends, bypassOwnership, tools, ask. Unknown keys reject.
+  # P08/P10/P12/P15/P18: direct constraints, exact dispatched grants, empty
+  # capability entry, allow and denyValues.
+  planner:
+    tools:
+      backlog_plan:
+        allow: [epic, stories]
+      backlog_append:
+        allow: [epicId, storyId, stories, tasks]
+      backlog_assign:
+        allow: [id, agent, tags]
+      backlog_drop:
+        allow: [id, reason]
+        denyValues:
+          id: ["ITM-000000"]
+      backlog_restore:
+        allow: [id]
+      backlog_capability_read:
+        # P12 empty capability entry: default read envelope only.
+        workspace: {}
+        repo:
+          read: {}
+          list:
+            allow: [epicId, storyId, itemId]
+          check:
+            allow: [timeoutMs]
+
+  # P08/P09/P10/P15/P16/P17/P19/P20/P21: worker grants, tool glob, dispatched
+  # bind/prepare constraints, and ask forms.
+  worker:
+    tools:
+      backlog_claim:
+        allow: [taskId, capabilities, dryRun]
+      # P09 tool glob: expands to granted tools matching the glob.
+      backlog_accept_*: {}
+      backlog_update:
+        allow: [taskId, attemptId, leaseEpoch, heartbeat, progressSummary, comment]
+        denyValues:
+          taskId: ["ITM-000000"]
+      backlog_block:
+        allow: [taskId, reason, attemptId, leaseEpoch, gateType, blockedBy]
+      backlog_done:
+        allow: [taskId, attemptId, leaseEpoch, resultSummary]
+      backlog_delegate:
+        allow: [taskId, agent, title, childKey, visitSeq, description, acceptance, tags, executionKind, reason]
+        # P16 deny: a present denied key rejects with arg_key_denied.
+        deny: [executionArgs]
+      backlog_capability_read:
+        workspace: {}
+        repo:
+          read: {}
+          list: {}
+      backlog_capability_bind:
+        repo:
+          bind:
+            allow: [remote, base, branch]
+            deny: [force]
+      backlog_capability_prepare:
+        workspace:
+          provision: {}
+        repo:
+          checkout:
+            allow: [force, timeoutMs]
+            allowValues:
+              force: [false]
+    # P19/P20/P21: direct ask, dispatched ask, tool wildcard ask, empty entity
+    # ask for the default read envelope, and entity/action ask wildcard.
+    ask:
+      backlog_done: true
+      backlog_accept_*: true
+      backlog_capability_bind:
+        repo:
+          bind: true
+      backlog_capability_read:
+        workspace: {}
+        repo:
+          "*": true
+
+  # P06 inheritance: deep-merge worker, replace inherited constraint fields,
+  # keep unmentioned tools/asks, and opt out of inherited asks with false.
+  # P07 explicit default false (worker has no bypassOwnership key).
+  reviewer:
+    extends: worker
+    bypassOwnership: false
+    tools:
+      backlog_capability_read:
+        repo:
+          list:
+            allow: [storyId, itemId]
+    ask:
+      # P19 opt out of shared and inherited direct ask.
+      backlog_get: false
+      backlog_done: false
+      # P20 opt out of inherited dispatched ask.
+      backlog_capability_bind:
+        repo:
+          bind: false
+      # P21 opt out of inherited wildcard ask; workspace: {} still asks.
+      backlog_capability_read:
+        repo:
+          "*": false
+
+  # P07 ownership bypass true; P13 verb wildcard expands admitted admin verbs.
+  operator:
+    extends: worker
+    bypassOwnership: true
+    tools:
+      backlog_resume:
+        allow: [taskId, actor]
+      backlog_capability_admin:
+        repo:
+          "*": {}
+
+  # P07/P06 child boolean false overrides inherited true. Admin verbs are
+  # narrowed separately; inherited tools are not removed (see O02).
+  operator_scoped:
+    extends: operator
+    bypassOwnership: false
+    tools:
+      backlog_capability_admin:
+        repo:
+          prune:
+            deny: [force]
+
+  # P09 tool glob across both direct and dispatched tools must use {}.
+  # P09 exact keys beat wildcards for both backlog_capability_admin and
+  # backlog_get, replacing the wildcard-expanded/shared grant for that tool.
+  glob_example:
+    tools:
+      backlog_capability_*: {}
+      backlog_capability_admin:
+        repo:
+          remote_add:
+            allow: [remote]
+      backlog_get:
+        allow: [id, capabilities]
+      backlog_accept_*: {}
+
+  # P11 exact dispatched body {} grants nothing; backlog_capability_admin is
+  # hidden from tools/list while inherited shared tools remain.
+  empty_dispatched:
+    tools:
+      backlog_capability_admin: {}
+
+  # P14 capability wildcard: repo gains read; workspace has no read verb, so
+  # it is skipped with a warning and an idempotent YAML comment when loaded.
+  capability_wildcard:
+    tools:
+      backlog_capability_read:
+        "*":
+          read: {}
+
+# ── Open standardization choices (NOT live config) ──────────────────────────
+# O01 - May `shared:` set bypassOwnership?
+#   Options: not shareable (bypassOwnership stays per-profile) |
+#            shared false only | shared boolean with profile override.
+#   Risk: shared: { bypassOwnership: true } would skip ownership checks for
+#   every loaded profile unless each profile explicitly sets false.
+#   This example leaves bypassOwnership out of `shared:`.
+#
+# O02 - How does a profile remove a shared or inherited tool grant?
+#   Options: tools: { backlog_capability_admin: false } (remove + hide,
+#            mirroring ask: false) | deny required args only | no removal.
+#   `deny` is an argument constraint only: it rejects present argument keys,
+#   cannot hide a granted tool from tools/list, and cannot block no-arg tools.
+#   This example uses no removal syntax because the choice is undecided.
+#
+# P16 deny wins conflict example (not live; would warn and drop the allowing
+# side, appending a YAML comment):
+#   backlog_drop:
+#     allow: [id, reason]
+#     deny: [reason]
