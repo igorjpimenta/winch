@@ -1,17 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
-import { parseYaml } from "../../../../src/profiles/yaml.js";
-import { compileProfileTools } from "../../../../src/profiles/tools.js";
-import { compileProfilesText } from "../../../../src/profiles/index.js";
-import { authorizeToolCall, resolveAccess, shouldAskToolCall } from "../../../../src/profiles/access.js";
+import { parseYaml } from "../../../../src/permissions/yaml.js";
+import { compileProfileTools } from "../../../../src/permissions/tools.js";
+import { compilePermissionsText } from "../../../../src/permissions/index.js";
+import { authorizeToolCall, resolveAccess, shouldAskToolCall } from "../../../../src/permissions/access.js";
 import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 
-const FILE = "/tmp/profiles.yaml";
+const FILE = "/tmp/permissions.yaml";
 const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 
 function compile(text) {
-  return compileProfilesText(text, { surface: SURFACE });
+  return compilePermissionsText(text, { surface: SURFACE });
 }
 
 function compileTools(text) {
@@ -289,7 +289,7 @@ test("profile deny wins before ask is ever considered", () => {
   assert.equal(shouldAskToolCall(access, "backlog_get", { id: "x" }), true);
 });
 
-test("full access and missing profiles never ask", () => {
+test("unavailable permissions and missing profiles never ask", () => {
   const { snapshot } = compile(`profiles:
   p:
     tools:

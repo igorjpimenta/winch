@@ -218,7 +218,7 @@ One daemon for all harnesses (recommended):
             "url": "http://127.0.0.1:38292/mcp",
             "headers": {
               "X-Winch-Harness": "openclaw",
-              "Authorization": "Bearer <WINCH_BEARER>"
+              "Authorization": "Bearer <PROFILE_TOKEN>"
             }
           }
         }
@@ -256,7 +256,7 @@ form; write the current form for new setup:
             "url": "http://127.0.0.1:38292/mcp",
             "headers": {
               "X-Winch-Harness": "opencode",
-              "Authorization": "Bearer <WINCH_BEARER>"
+              "Authorization": "Bearer <PROFILE_TOKEN>"
             }
           }
         }
@@ -268,8 +268,12 @@ Or via the CLI:
 
     opencode mcp add winch --url http://127.0.0.1:38292/mcp \
       --header "X-Winch-Harness=opencode" \
-      --header "Authorization=Bearer <WINCH_BEARER>"
+      --header "Authorization=Bearer <PROFILE_TOKEN>"
     opencode plugin add @igorjpimenta/winch-opencode
+
+`<PROFILE_TOKEN>` is a per-profile bearer minted with
+`winch profile token add --profile <name>` against `~/.winch/permissions.yaml`;
+it is the only HTTP MCP credential (there is no global admin bearer).
 
 Automatic checkpoint/resume is not part of the OpenCode adapter; the agent uses
 the winch MCP tools directly. The plugin listens for dispatch wakes on a
@@ -336,7 +340,7 @@ approval consumes once, restores the exact prior target state and runs the
 handler. Pending waits have no timeout, approvals stay as an audit ledger, and
 decisions wake the waiting HTTP request through an authenticated loopback notify
 endpoint with no polling. Approvals are CLI-only — no MCP approval tools exist
-and top-level `winch resolve` was removed. See [Profiles and tokens](src/profiles/README.md)
+and top-level `winch resolve` was removed. See [Permissions and profiles](src/permissions/README.md)
 and [Lifecycle](docs/lifecycle.md#ask-gated-mcp-approvals).
 
 ```mermaid
@@ -371,12 +375,12 @@ directory. [Capabilities](src/capabilities/README.md).
 
 | Goal | Start here |
 | --- | --- |
-| Configure ports, bearer, store, webhooks | [Configuration](docs/configuration.md) |
+| Configure ports, permissions, store, webhooks | [Configuration](docs/configuration.md) |
 | Understand claim/lease/gate rules | [Lifecycle](docs/lifecycle.md) |
 | Webhook subscriptions, dispatch routing, recovery and CLI | [Webhooks](docs/webhooks.md) |
 | Capability registry, layers, capability read | [Capabilities](src/capabilities/README.md) |
 | Plugin classes, manifest, migrations, extensions and doctor | [Plugins](plugins/README.md) |
-| MCP profiles, profile tokens and HTTP tool scoping | [Profiles and tokens](src/profiles/README.md) |
+| MCP permissions, profiles, profile tokens and HTTP tool scoping | [Permissions and profiles](src/permissions/README.md) |
 | Run it on a host persistently | [Docker](docs/docker.md) |
 | Publish a release | [Releases](docs/releases.md) |
 
@@ -404,7 +408,7 @@ directory. [Capabilities](src/capabilities/README.md).
 | `capability set <name> [--enabled\|--disabled] [--config JSON\|PATH]` | toggle a capability or replace its settings (the write side of the registry) |
 | `capability provision <name> --item ID` | create the layer an item is missing, without waiting for a claim |
 | `capability repo <verb> …` | repo capability commands: `bind`, `show`, `list`, `check`, `checkout`, `prune`, `remote add\|list` |
-| `profile token add --profile NAME [--name LABEL]` | mint a hashed profile token for `~/.winch/profiles.yaml` (secret printed once) |
+| `profile token add --profile NAME [--name LABEL]` | mint a hashed profile token for `~/.winch/permissions.yaml` (secret printed once) |
 | `profile token list` | list profile tokens with secrets and hashes redacted |
 | `profile token revoke <id>` | revoke a profile token immediately |
 
@@ -415,28 +419,31 @@ Node + a SQLite file on a volume, no cloud SDKs or provider APIs. Run it on
 any VPS, compose host or cluster with one replica (SQLite has one writer).
 
     docker build -t winch .
+    mkdir -p ~/.winch && cp permissions.yaml.example ~/.winch/permissions.yaml
     docker run -d --name winch --restart unless-stopped \
-      -e WINCH_BEARER="$(openssl rand -base64 32)" \
-      -v winch-data:/data -p 38292:38292 winch
-    # or: WINCH_BEARER=... docker compose up -d --build
+      -v winch-data:/data -v "$HOME/.winch:/home/winch/.winch" \
+      -p 38292:38292 winch
+    # or: docker compose up -d --build (mount ~/.winch as shown in docs/docker.md)
 
 - The container listens on `WINCH_MCP_HTTP_PORT` (default 38292); `GET /health`
-  is unauthenticated (load-balancer / `HEALTHCHECK` probe); everything else
-  needs `Authorization: Bearer <WINCH_BEARER>`. `WINCH_BEARER` is mandatory on
-  every request. User-shipped MCP profiles live at
-  `~/.winch/profiles.yaml` (no profile file = unrestricted with a warning).
-  When profiles load, each request also needs an `X-Winch-Profile-Token` minted
-  with `winch profile token add --profile <name>`; tokens are stored hashed in
-  SQLite, carry exactly one profile, and revoke immediately. Denied `tools/call`
-  requests answer HTTP 403 JSON-RPC `-32003 forbidden` with a distinct
-  `data.reason`. See [Profiles and tokens](src/profiles/README.md).
+  is unauthenticated (load-balancer / `HEALTHCHECK` probe). Everything under
+  `/mcp` needs exactly one per-profile bearer token
+  (`Authorization: Bearer <wmcp_...>`) minted with
+  `winch profile token add --profile <name>` against
+  `~/.winch/permissions.yaml`. There is no global admin bearer; the server
+  resolves the hashed token row in SQLite to its single profile on every
+  request, and revocation takes effect immediately. With no permissions file
+  loaded, `/mcp` fails closed with HTTP 503 `permissions_unavailable`.
+  Denied `tools/call` requests answer HTTP 403 JSON-RPC `-32003 forbidden` with
+  a distinct `data.reason`. See
+  [Permissions and profiles](src/permissions/README.md).
 - Terminate TLS in front (Caddy / Traefik / ingress); point harnesses at
-  `https://<host>/mcp` with the bearer, profile token, and `X-Winch-Harness`
-  headers - the same contract as `serve --mcp http` locally. LangGraph needs
-  no local spawn: `streamablehttp_client` straight to the URL.
-- The volume holds `WINCH_DB` (`/data/store.sqlite` in the image) and profile
-  sidecars; back it up like any stateful file. Never bake `WINCH_BEARER` or
-  profile tokens into the image.
+  `https://<host>/mcp` with the profile bearer and `X-Winch-Harness` headers -
+  the same contract as `serve --mcp http` locally. LangGraph needs no local
+  spawn: `streamablehttp_client` straight to the URL.
+- The volume holds `WINCH_DB` (`/data/store.sqlite` in the image); the mounted
+  permissions directory holds `permissions.yaml` and its sidecars. Back both up
+  like any stateful file. Never bake profile tokens into the image.
 - `webhook serve` sweeps expired leases on `WINCH_DISPATCH_SWEEP_MS`; `watch`
   remains the one-shot tick for hosts that do not run the dispatch service.
   Claims still self-heal on the next tick when the DB lives elsewhere.
@@ -532,9 +539,8 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | Webhook delivery timeout | `WINCH_WEBHOOK_TIMEOUT_MS` | 3000 ms |
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
-| MCP HTTP auth | `WINCH_BEARER` | required to serve HTTP; the sole authentication gate |
-| MCP profiles | `~/.winch/profiles.yaml` | absent file = unrestricted with a warning; see [Profiles and tokens](src/profiles/README.md) |
-| Profile token header | `X-Winch-Profile-Token` | required when profiles load; hashed credentials minted with `winch profile token add` |
+| MCP HTTP auth | — | per-profile bearer `Authorization: Bearer <wmcp_...>`; the only HTTP credential, no global bearer |
+| Permissions file | — | `~/.winch/permissions.yaml`; absent file fails closed (`503 permissions_unavailable`); see [Permissions and profiles](src/permissions/README.md) |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits (tick / candidates / blocked list) | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |

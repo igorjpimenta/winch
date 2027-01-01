@@ -3,17 +3,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  compileProfiles,
-  compileProfilesText,
-  parseProfiles,
-} from "../../../../src/profiles/compile.js";
+  compilePermissions,
+  compilePermissionsText,
+  parsePermissions,
+} from "../../../../src/permissions/compile.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 
 const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 
 function compile(text, options) {
-  return compileProfilesText(text, { surface: SURFACE, ...options });
+  return compilePermissionsText(text, { surface: SURFACE, ...options });
 }
 
 const BASIC = `profiles:
@@ -52,9 +52,9 @@ const BASIC = `profiles:
           '*': {}
 `;
 
-test("compileProfilesText compiles the shipped profiles.yaml.example cleanly", () => {
-  const examplePath = path.join(import.meta.dirname, "..", "..", "..", "..", "profiles.yaml.example");
-  const { snapshot, warnings } = compileProfilesText(
+test("compilePermissionsText compiles the shipped permissions.yaml.example cleanly", () => {
+  const examplePath = path.join(import.meta.dirname, "..", "..", "..", "..", "permissions.yaml.example");
+  const { snapshot, warnings } = compilePermissionsText(
     fs.readFileSync(examplePath, "utf8"),
     { filePath: examplePath, surface: SURFACE },
   );
@@ -71,17 +71,17 @@ test("compileProfilesText compiles the shipped profiles.yaml.example cleanly", (
   assert.deepEqual([...admin.keys()].sort(), ["prune", "remote_add"]);
 });
 
-test("compileProfilesText builds a sorted snapshot with tool counts and aliases", () => {
-  const { snapshot, warnings } = compile(BASIC, { filePath: "/tmp/profiles.yaml" });
+test("compilePermissionsText builds a sorted snapshot with tool counts and aliases", () => {
+  const { snapshot, warnings } = compile(BASIC, { filePath: "/tmp/permissions.yaml" });
   assert.deepEqual(warnings, []);
   assert.deepEqual(snapshot.profileNames, ["operator", "planner", "reviewer", "worker"]);
-  assert.equal(snapshot.filePath, "/tmp/profiles.yaml");
+  assert.equal(snapshot.filePath, "/tmp/permissions.yaml");
   assert.equal(snapshot.toolCount, [...snapshot.profiles.values()]
     .reduce((sum, profile) => sum + profile.toolCount, 0));
   assert.equal(snapshot.profiles.get("worker").tools.has("backlog_accept_wake"), true);
   assert.equal(snapshot.profiles.get("operator").bypassOwnership, true);
-  assert.equal(parseProfiles, compileProfilesText);
-  assert.equal(compileProfiles, compileProfilesText);
+  assert.equal(parsePermissions, compilePermissionsText);
+  assert.equal(compilePermissions, compilePermissionsText);
 });
 
 test("extends deep-merges constraint fields and lets the child override one field", () => {
@@ -158,7 +158,7 @@ test("extends refuses unknown, self and cyclic parents", () => {
   assert.throws(() => compile("profiles:\n  a:\n    extends: b\n  b:\n    extends: a\n"), /extends cycle/);
 });
 
-test("compileProfilesText accepts capability extensions supplied at runtime", () => {
+test("compilePermissionsText accepts capability extensions supplied at runtime", () => {
   const yaml = `profiles:
   operator:
     tools:
@@ -193,9 +193,9 @@ test("compileProfilesText accepts capability extensions supplied at runtime", ()
   assert.deepEqual(verb.allow, ["storyId"]);
 });
 
-test("compileProfilesText refuses to compile without an explicit tool surface", () => {
+test("compilePermissionsText refuses to compile without an explicit tool surface", () => {
   assert.throws(
-    () => compileProfilesText("profiles:\n  p:\n    tools:\n      backlog_get: {}\n"),
+    () => compilePermissionsText("profiles:\n  p:\n    tools:\n      backlog_get: {}\n"),
     /requires a tool grant surface/,
   );
 });

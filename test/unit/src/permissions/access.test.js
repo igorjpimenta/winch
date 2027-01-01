@@ -1,21 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compileProfilesText } from "../../../../src/profiles/index.js";
+import { compilePermissionsText } from "../../../../src/permissions/index.js";
 import {
   authorizeToolCall,
   canBypassOwnership,
   checkConstraint,
-  fullAccess,
   resolveAccess,
+  unavailableAccess,
   visibleTools,
-} from "../../../../src/profiles/access.js";
+} from "../../../../src/permissions/access.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
 import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
 
 const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
 
-const { snapshot } = compileProfilesText(`profiles:
+const { snapshot } = compilePermissionsText(`profiles:
   reader:
     tools:
       backlog_get:
@@ -59,28 +59,29 @@ const { snapshot } = compileProfilesText(`profiles:
     tools: {}
 `, { surface: SURFACE });
 const access = (name) => resolveAccess(snapshot, name);
-const full = fullAccess();
 
-test("resolveAccess maps one profile, fails closed on unknown and widens only without profiles", () => {
+test("resolveAccess maps one profile, fails closed on unknown and when no snapshot is loaded", () => {
   const worker = access("worker");
-  assert.equal(worker.full, false);
   assert.equal(worker.profileNotFound, false);
+  assert.equal(worker.unavailable, false);
   assert.equal(worker.bypassOwnership, false);
   assert.equal(access("missing").profileNotFound, true);
   assert.equal(authorizeToolCall(access("missing"), "backlog_get", {}).reason, "profile_not_found");
-  assert.equal(resolveAccess(null, "anything").full, true);
-  assert.equal(resolveAccess(null, "anything").bypassOwnership, true);
+  const unavailable = resolveAccess(null, "anything");
+  assert.equal(unavailable.unavailable, true);
+  assert.equal(unavailable.bypassOwnership, false);
+  assert.equal(authorizeToolCall(unavailable, "backlog_get", {}).reason, "permissions_unavailable");
   assert.equal(canBypassOwnership(null), false);
+  assert.equal(canBypassOwnership(unavailableAccess()), false);
 });
 
 test("bypassOwnership inherits and can be overridden to false", () => {
   assert.equal(canBypassOwnership(access("bypass")), true);
   assert.equal(canBypassOwnership(access("narrow")), false);
   assert.equal(canBypassOwnership(access("worker")), false);
-  assert.equal(canBypassOwnership(full), true);
 });
 
-test("visibleTools returns only compiled tool grants and full access returns every tool", () => {
+test("visibleTools returns only compiled tool grants and an unavailable scope exposes nothing", () => {
   const names = visibleTools(access("reader"), TOOL_DEFS).map((d) => d.name).sort();
   assert.deepEqual(names, [
     "backlog_capability_prepare",
@@ -88,7 +89,8 @@ test("visibleTools returns only compiled tool grants and full access returns eve
     "backlog_claim",
     "backlog_get",
   ]);
-  assert.equal(visibleTools(full, TOOL_DEFS).length, TOOL_DEFS.length);
+  assert.deepEqual(visibleTools(unavailableAccess(), TOOL_DEFS), []);
+  assert.deepEqual(visibleTools(null, TOOL_DEFS), []);
   assert.deepEqual(visibleTools(access("missing"), TOOL_DEFS), []);
 });
 

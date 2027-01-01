@@ -21,9 +21,8 @@ overrides starts with dispatch enabled.
 | Webhook delivery timeout | `WINCH_WEBHOOK_TIMEOUT_MS` | 3000 ms |
 | Dispatch management auth | `WINCH_DISPATCH_TOKEN` | unset (loopback) |
 | MCP HTTP port | `WINCH_MCP_HTTP_PORT` | 38292 |
-| MCP HTTP auth | `WINCH_BEARER` | required to serve HTTP; the sole authentication gate |
-| MCP profiles | `~/.winch/profiles.yaml` | absent file = unrestricted with a warning; loaded profiles scope each request and may declare `ask` approvals, see [profiles](../src/profiles/README.md) |
-| Profile token header | `X-Winch-Profile-Token` | required when profiles load; hashed credentials minted with `winch profile token add` |
+| MCP HTTP auth | — | per-profile bearer `Authorization: Bearer <wmcp_...>`; the only HTTP credential, minted with `winch profile token add`, no global bearer |
+| Permissions file | — | `~/.winch/permissions.yaml`; absent file fails closed (`503 permissions_unavailable`); loaded profiles scope each request and may declare `ask` approvals, see [permissions](../src/permissions/README.md) |
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |

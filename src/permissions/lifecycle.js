@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { defaultProfilesPath, lastGoodPath } from "./common.js";
-import { compileProfilesText } from "./compile.js";
+import { defaultPermissionsPath, lastGoodPath } from "./common.js";
+import { compilePermissionsText } from "./compile.js";
 
 // ---- file lifecycle ------------------------------------------------------
 
@@ -89,12 +89,12 @@ function rejectActiveFile(filePath, text, error, date, logger) {
 
 function logSummary(logger, snapshot) {
   logger?.info?.(
-    `winch: profiles loaded from ${snapshot.filePath} (${snapshot.profileNames.join(", ")}; ${snapshot.toolCount} tool grant${snapshot.toolCount === 1 ? "" : "s"})`,
+    `winch: permissions loaded from ${snapshot.filePath} (${snapshot.profileNames.join(", ")}; ${snapshot.toolCount} tool grant${snapshot.toolCount === 1 ? "" : "s"})`,
   );
 }
 
 function acceptText({ text, filePath, logger, clock, writeActive = true, refreshLastGood = true, surface }) {
-  const { snapshot, warnings } = compileProfilesText(text, { filePath, surface });
+  const { snapshot, warnings } = compilePermissionsText(text, { filePath, surface });
   const now = clock();
   const newWarnings = warningLines(warnings, text);
   let finalText = text;
@@ -107,7 +107,7 @@ function acceptText({ text, filePath, logger, clock, writeActive = true, refresh
         finalText = appended.text;
       } catch (err) {
         activeWriteFailed = true;
-        logger?.warn?.(`winch: failed to append profile warning to ${filePath}: ${err?.message ?? err}`);
+        logger?.warn?.(`winch: failed to append permission warning to ${filePath}: ${err?.message ?? err}`);
       }
     } else {
       finalText = appended.text;
@@ -148,7 +148,7 @@ function tryReadLastGood(filePath, logger, clock, surface) {
     });
     return { bytes, snapshot: accepted.snapshot, acceptedText: accepted.finalText };
   } catch (err) {
-    logger?.warn?.(`winch: ${lgPath} is not valid profiles YAML: ${err?.message ?? err}`);
+    logger?.warn?.(`winch: ${lgPath} is not valid permissions YAML: ${err?.message ?? err}`);
     return null;
   }
 }
@@ -158,14 +158,14 @@ function restoreLastGood(filePath, lastGoodBytes) {
 }
 
 /** CLI-facing loader: accepts the active file, falling back to last-good once. */
-export function loadProfilesForCli({ filePath = defaultProfilesPath(), logger = null, clock = () => new Date(), surface } = {}) {
-  if (!surface) throw new Error("winch: profiles loading requires a tool grant surface");
+export function loadPermissionsForCli({ filePath = defaultPermissionsPath(), logger = null, clock = () => new Date(), surface } = {}) {
+  if (!surface) throw new Error("winch: permissions loading requires a tool grant surface");
   let bytes;
   try {
     bytes = fs.readFileSync(filePath);
   } catch (err) {
     if (err?.code === "ENOENT") {
-      throw new Error(`winch: refused: profiles file not found at ${filePath}`);
+      throw new Error(`winch: refused: permissions file not found at ${filePath}`);
     }
     throw err;
   }
@@ -177,7 +177,7 @@ export function loadProfilesForCli({ filePath = defaultProfilesPath(), logger = 
     logger?.warn?.(`winch: rejected ${filePath}: ${err.message} (saved as ${rejected})`);
     const lastGood = tryReadLastGood(filePath, logger, clock, surface);
     if (!lastGood) {
-      throw new Error(`winch: refused profiles file ${filePath}: ${err.message} (rejected copy: ${rejected})`);
+      throw new Error(`winch: refused permissions file ${filePath}: ${err.message} (rejected copy: ${rejected})`);
     }
     restoreLastGood(filePath, lastGood.bytes);
     logger?.warn?.(`winch: restored ${lastGoodPath(filePath)} to ${filePath}`);
@@ -191,9 +191,9 @@ export function loadProfilesForCli({ filePath = defaultProfilesPath(), logger = 
   }
 }
 
-export class ProfilesManager {
-  constructor({ filePath = defaultProfilesPath(), logger = null, clock = () => new Date(), watchIntervalMs = 1000, surface } = {}) {
-    if (!surface) throw new Error("winch: profiles manager requires a tool grant surface");
+export class PermissionsManager {
+  constructor({ filePath = defaultPermissionsPath(), logger = null, clock = () => new Date(), watchIntervalMs = 1000, surface } = {}) {
+    if (!surface) throw new Error("winch: permissions manager requires a tool grant surface");
     this.filePath = filePath;
     this.surface = surface;
     this.logger = logger;
@@ -227,7 +227,7 @@ export class ProfilesManager {
       this.current = null;
       this.lastSeenHash = null;
       this.logger?.warn?.(
-        `winch: profiles file not found at ${this.filePath}; MCP HTTP runs unrestricted for WINCH_BEARER requests until a profiles file is created`,
+        `winch: permissions file not found at ${this.filePath}; MCP HTTP denies /mcp requests until a permissions file is created`,
       );
       this.startWatcher();
       return { mode: "absent", snapshot: null };
@@ -250,10 +250,10 @@ export class ProfilesManager {
       this.logger?.warn?.(`winch: rejected ${this.filePath}: ${err.message} (saved as ${rejected})`);
       const lastGood = tryReadLastGood(this.filePath, this.logger, this.clock, this.surface);
       if (!lastGood) {
-        throw new Error(`winch: refused profiles file ${this.filePath}: ${err.message} (rejected copy: ${rejected})`);
+        throw new Error(`winch: refused permissions file ${this.filePath}: ${err.message} (rejected copy: ${rejected})`);
       }
       restoreLastGood(this.filePath, lastGood.bytes);
-      this.logger?.warn?.(`winch: restored ${lastGoodPath(this.filePath)} to ${this.filePath}; serving profiles from last-good`);
+      this.logger?.warn?.(`winch: restored ${lastGoodPath(this.filePath)} to ${this.filePath}; serving permissions from last-good`);
       const accepted = acceptText({
         text: lastGood.bytes.toString("utf8"),
         filePath: this.filePath,
@@ -299,7 +299,7 @@ export class ProfilesManager {
     } catch (err) {
       if (err?.code === "ENOENT") {
         if (this.current) {
-          this.logger?.warn?.(`winch: profiles file ${this.filePath} disappeared; keeping current snapshot`);
+          this.logger?.warn?.(`winch: permissions file ${this.filePath} disappeared; keeping current snapshot`);
           const lastGood = tryReadLastGood(this.filePath, this.logger, this.clock, this.surface);
           if (lastGood) {
             try {
@@ -312,7 +312,7 @@ export class ProfilesManager {
         }
         return;
       }
-      this.logger?.warn?.(`winch: profiles reload read failed: ${err?.message ?? err}`);
+      this.logger?.warn?.(`winch: permissions reload read failed: ${err?.message ?? err}`);
       return;
     }
     const hash = sha256(bytes);
@@ -373,6 +373,6 @@ export class ProfilesManager {
   }
 }
 
-export function createProfilesManager(options = {}) {
-  return new ProfilesManager(options);
+export function createPermissionsManager(options = {}) {
+  return new PermissionsManager(options);
 }

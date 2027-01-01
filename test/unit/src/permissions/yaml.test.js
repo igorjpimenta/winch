@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ProfileError } from "../../../../src/profiles/common.js";
-import { frameError, parseYaml } from "../../../../src/profiles/yaml.js";
+import { PermissionsError } from "../../../../src/permissions/common.js";
+import { frameError, parseYaml } from "../../../../src/permissions/yaml.js";
 
-const FILE = "/tmp/profiles.yaml";
+const FILE = "/tmp/permissions.yaml";
 
 test("parseYaml returns the doc, line counter and plain core value", () => {
   const { doc, lineCounter, value } = parseYaml(
@@ -15,7 +15,7 @@ test("parseYaml returns the doc, line counter and plain core value", () => {
   assert.equal(lineCounter.linePos(1).line, 1);
 
   const located = frameError(doc, lineCounter, ["profiles", "p", "tools"], "bad tool set");
-  assert.ok(located instanceof ProfileError);
+  assert.ok(located instanceof PermissionsError);
   assert.equal(located.keyPath, "profiles.p.tools");
   assert.equal(located.detail, "bad tool set");
   assert.equal(located.line, 3);
@@ -33,18 +33,18 @@ test("frameError falls back to the first line when a key path is missing", () =>
 test("parseYaml rejects duplicate maps, custom tags and malformed YAML", () => {
   assert.throws(
     () => parseYaml("profiles:\n  p: {}\n  p: {}\n", FILE),
-    (error) => error instanceof ProfileError && /Map keys must be unique/.test(error.message),
+    (error) => error instanceof PermissionsError && /Map keys must be unique/.test(error.message),
   );
   assert.throws(
     () => parseYaml("profiles: !custom {}\n", FILE),
     (error) =>
-      error instanceof ProfileError &&
+      error instanceof PermissionsError &&
       /Unresolved tag: !custom|YAML tag "!custom" is not allowed/.test(error.message) &&
       error.line >= 1 &&
       error.column >= 1,
   );
   assert.throws(
     () => parseYaml("profiles: [1, 2\n", FILE),
-    (error) => error instanceof ProfileError && /Unterminated|Flow sequence|end of the stream/i.test(error.message),
+    (error) => error instanceof PermissionsError && /Unterminated|Flow sequence|end of the stream/i.test(error.message),
   );
 });

@@ -14,12 +14,12 @@ test("root package does not declare a harness extension surface", () => {
   assert.equal(existsSync(path.join(root, "openclaw.plugin.json")), false);
 });
 
-test("the core package ships profiles.yaml.example", () => {
+test("the core package ships permissions.yaml.example", () => {
   const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.ok(pkg.files.includes("profiles.yaml.example"), "profiles.yaml.example ships in the tarball");
-  assert.ok(existsSync(path.join(root, "profiles.yaml.example")));
+  assert.ok(pkg.files.includes("permissions.yaml.example"), "permissions.yaml.example ships in the tarball");
+  assert.ok(existsSync(path.join(root, "permissions.yaml.example")));
   const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
-  assert.match(dockerfile, /^COPY .*profiles\.yaml\.example/m, "the Docker image carries profiles.yaml.example");
+  assert.match(dockerfile, /^COPY .*permissions\.yaml\.example/m, "the Docker image carries permissions.yaml.example");
 });
 
 test("the openclaw adapter keeps its own manifest and id", () => {

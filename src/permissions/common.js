@@ -1,21 +1,21 @@
 import os from "node:os";
 import path from "node:path";
 
-export function defaultProfilesPath(home = os.homedir()) {
-  return path.join(home, ".winch", "profiles.yaml");
+export function defaultPermissionsPath(home = os.homedir()) {
+  return path.join(home, ".winch", "permissions.yaml");
 }
 
-export const resolveProfilesPath = defaultProfilesPath;
+export const resolvePermissionsPath = defaultPermissionsPath;
 
-export function lastGoodPath(filePath = defaultProfilesPath()) {
+export function lastGoodPath(filePath = defaultPermissionsPath()) {
   return `${filePath}.last-good`;
 }
 
-export class ProfileError extends Error {
+export class PermissionsError extends Error {
   constructor(detail, { keyPath = null, line = 1, column = 1 } = {}) {
     const message = keyPath ? `${keyPath}: ${detail}` : detail;
     super(message);
-    this.name = "ProfileError";
+    this.name = "PermissionsError";
     this.detail = detail;
     this.keyPath = keyPath;
     this.line = line;

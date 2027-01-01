@@ -1,36 +1,36 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ProfileError,
+  PermissionsError,
   deepClone,
   deepMerge,
-  defaultProfilesPath,
+  defaultPermissionsPath,
   isJsonValue,
   isPlainObject,
   lastGoodPath,
-  resolveProfilesPath,
-} from "../../../../src/profiles/common.js";
+  resolvePermissionsPath,
+} from "../../../../src/permissions/common.js";
 
 test("profile paths resolve under the user's home directory", () => {
-  assert.equal(defaultProfilesPath("/home/alice"), "/home/alice/.winch/profiles.yaml");
-  assert.equal(resolveProfilesPath("/home/alice"), "/home/alice/.winch/profiles.yaml");
-  assert.equal(lastGoodPath("/tmp/profiles.yaml"), "/tmp/profiles.yaml.last-good");
+  assert.equal(defaultPermissionsPath("/home/alice"), "/home/alice/.winch/permissions.yaml");
+  assert.equal(resolvePermissionsPath("/home/alice"), "/home/alice/.winch/permissions.yaml");
+  assert.equal(lastGoodPath("/tmp/permissions.yaml"), "/tmp/permissions.yaml.last-good");
 });
 
-test("ProfileError carries key path and defaults line/column", () => {
-  const error = new ProfileError("wrong type", {
+test("PermissionsError carries key path and defaults line/column", () => {
+  const error = new PermissionsError("wrong type", {
     keyPath: "profiles.worker.tools",
     line: 4,
     column: 7,
   });
-  assert.equal(error.name, "ProfileError");
+  assert.equal(error.name, "PermissionsError");
   assert.equal(error.message, "profiles.worker.tools: wrong type");
   assert.equal(error.detail, "wrong type");
   assert.equal(error.keyPath, "profiles.worker.tools");
   assert.equal(error.line, 4);
   assert.equal(error.column, 7);
 
-  const bare = new ProfileError("bad yaml");
+  const bare = new PermissionsError("bad yaml");
   assert.equal(bare.message, "bad yaml");
   assert.equal(bare.keyPath, null);
   assert.equal(bare.line, 1);

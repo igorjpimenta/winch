@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { defaultProfilesPath, loadProfilesForCli } from "../profiles/index.js";
+import { defaultPermissionsPath, loadPermissionsForCli } from "../permissions/index.js";
 import { createRuntimeToolSurface } from "../tools/tool-surface.js";
 import { fail, makeLogger } from "./runtime.js";
 
@@ -38,8 +38,8 @@ export async function runProfile({ rest, openStore }) {
     try {
       let snapshot;
       try {
-        snapshot = loadProfilesForCli({
-          filePath: defaultProfilesPath(),
+        snapshot = loadPermissionsForCli({
+          filePath: defaultPermissionsPath(),
           logger,
           surface: createRuntimeToolSurface({ capabilities: store.capability?.modules }),
         });

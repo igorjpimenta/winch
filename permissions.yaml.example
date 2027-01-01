@@ -1,6 +1,6 @@
-# Winch MCP profiles — starter example.
+# Winch MCP permissions and profiles — starter example.
 #
-# Copy this file to ~/.winch/profiles.yaml and edit it. A profile grants the
+# Copy this file to ~/.winch/permissions.yaml and edit it. A profile grants the
 # tools, capabilities, verbs and arguments one token may use; a token resolves
 # to exactly one profile and receives nothing outside it.
 #
@@ -31,12 +31,14 @@
 #   HTTP call creates a pending HITL approval task, parks its target and blocks
 #   until an operator runs `winch hitl resolve <itemId> --approve|--deny`.
 # - Save valid YAML: an invalid edit is moved aside as
-#   profiles.yaml.<UTC-timestamp>.rejected and the server keeps serving the
-#   last accepted snapshot (profiles.yaml.last-good).
+#   permissions.yaml.<UTC-timestamp>.rejected and the server keeps serving the
+#   last accepted snapshot (permissions.yaml.last-good).
 # - Mint one token per profile after the file is saved:
 #     winch profile token add --profile worker --name laptop
-#   The secret is printed once. Requests send it in X-Winch-Profile-Token
-#   alongside Authorization: Bearer <WINCH_BEARER> whenever profiles are loaded.
+#   The secret is printed once. HTTP MCP requests send it as
+#   `Authorization: Bearer <wmcp_...>`; it is the only credential, there is no
+#   global admin bearer, and each token resolves server-side to its one profile
+#   on every request. Without permissions.yaml loaded, /mcp fails closed.
 
 profiles:
   planner:

@@ -1,5 +1,5 @@
 import { LineCounter, isMap, isSeq, parseDocument } from "yaml";
-import { ProfileError, isPlainObject } from "./common.js";
+import { PermissionsError, isPlainObject } from "./common.js";
 
 function keyNodeAt(doc, segments) {
   let node = doc.contents;
@@ -66,7 +66,7 @@ export function parseYaml(text, filePath) {
     });
   } catch (err) {
     const { line, column } = parserLineColumn(err);
-    throw new ProfileError(
+    throw new PermissionsError(
       String(err?.message ?? err).split("\n")[0],
       { line, column },
     );
@@ -75,14 +75,14 @@ export function parseYaml(text, filePath) {
   if (problem) {
     const { line, column } = parserLineColumn(problem);
     const detail = String(problem.message ?? problem).split("\n")[0].replace(/:$/, "");
-    throw new ProfileError(detail, { line, column, filePath });
+    throw new PermissionsError(detail, { line, column, filePath });
   }
   // Custom YAML tags are not data here; the core schema is the whole dialect.
   const visit = (node) => {
     if (!node || typeof node !== "object") return;
     if (typeof node.tag === "string" && node.tag.length > 0) {
       const pos = node.range ? lineCounter.linePos(node.range[0]) : { line: 1, col: 1 };
-      throw new ProfileError(`YAML tag "${node.tag}" is not allowed`, {
+      throw new PermissionsError(`YAML tag "${node.tag}" is not allowed`, {
         line: pos.line,
         column: pos.col,
         filePath,
@@ -96,7 +96,7 @@ export function parseYaml(text, filePath) {
   try {
     value = doc.toJS();
   } catch (err) {
-    throw new ProfileError(String(err?.message ?? err).split("\n")[0], { filePath });
+    throw new PermissionsError(String(err?.message ?? err).split("\n")[0], { filePath });
   }
   return { doc, lineCounter, value };
 }
@@ -104,5 +104,5 @@ export function parseYaml(text, filePath) {
 export function frameError(doc, lineCounter, segments, detail) {
   const { line, column } = locate(doc, lineCounter, segments);
   const keyPath = segments.length ? segments.join(".") : null;
-  return new ProfileError(detail, { keyPath, line, column });
+  return new PermissionsError(detail, { keyPath, line, column });
 }

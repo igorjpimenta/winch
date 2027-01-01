@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { makeHarness, ATLAS, WORKER } from "./_harness.js";
 import { CAPABILITIES } from "../../../../src/capabilities/index.js";
-import { compileProfilesText } from "../../../../src/profiles/index.js";
-import { resolveAccess } from "../../../../src/profiles/access.js";
+import { compilePermissionsText } from "../../../../src/permissions/index.js";
+import { resolveAccess } from "../../../../src/permissions/access.js";
 import { createRuntimeToolSurface } from "../../../../src/tools/tool-surface.js";
 import { createCapabilityGrantAdapter } from "../../../../src/tools/capability.js";
 import { CAPABILITY_TOOL_META } from "../../../../src/tools/definitions.js";
 
 const SURFACE = createRuntimeToolSurface({ capabilities: CAPABILITIES });
-const SNAPSHOT = compileProfilesText(`profiles:
+const SNAPSHOT = compilePermissionsText(`profiles:
   worker:
     tools:
       backlog_capability_bind:

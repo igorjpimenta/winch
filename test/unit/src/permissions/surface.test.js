@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createToolSurface } from "../../../../src/profiles/surface.js";
+import { createToolSurface } from "../../../../src/permissions/surface.js";
 import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
 
 function adapter(overrides = {}) {

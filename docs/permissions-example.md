@@ -6,14 +6,14 @@ permissions inventory (`P01`–`P24` and open choices `O01`–`O02`).
 
 > **Status: target state, not all executable on this commit.** The
 > `~/.winch/permissions.yaml` filename (renamed cleanly from
-> `~/.winch/profiles.yaml`, with `.last-good` and `.rejected` siblings) and the
-> root `shared:` block are decided design for the permissions/profiles feature
-> but are **not implemented** on the current PR head. The `profiles:` grammar
-> and the runtime gates below are implemented today. The two open choices are
-> shown as commented alternatives, not live YAML. The shipped
-> `profiles.yaml.example` remains the compiled starter until the shared/rename
-> implementation lands; this target example is documentation and is deliberately
-> not compiled by the test suite.
+> `~/.winch/profiles.yaml`, with `.last-good` and `.rejected` siblings),
+> `permissions.yaml.example`, and the `src/permissions` module are implemented
+> on this branch. The root `shared:` block is decided design for the
+> permissions/profiles feature but is **not implemented** yet. The `profiles:`
+> grammar and the runtime gates below are implemented today. The two open
+> choices are shown as commented alternatives, not live YAML. The shipped
+> `permissions.yaml.example` is the compiled starter; this target example is
+> documentation and is deliberately not compiled by the test suite.
 
 ## Quick start and reading order
 
@@ -34,8 +34,10 @@ Target path and sidecars:
 
 There is no legacy `profiles.yaml` fallback. Mint tokens per profile with
 `winch profile token add --profile NAME [--name LABEL]`; the secret prints once.
-HTTP callers send `Authorization: Bearer <WINCH_BEARER>` plus
-`X-Winch-Profile-Token: <token>` and `X-Winch-Harness: <harness>`.
+HTTP callers authenticate with the profile token itself as
+`Authorization: Bearer wmcp_...` plus `X-Winch-Harness: <harness>`. There is no
+global/admin bearer and no separate profile header: the server resolves the
+token row to exactly one profile on every request.
 
 ## Layering and merge model
 
@@ -84,8 +86,8 @@ shared contract and must be settled when shared enforcement is wired into stdio.
 | P01 | Root shape | `profiles:` root; header notes | Current root allows only `profiles`; target adds `shared`. Root must be a map; unknown root keys reject; current `profiles` map must be non-empty. |
 | P02 | Shared block (proposed) | `shared:` at top | Optional base `tools` + `ask`, defaults with profile override, all loaded profiles, not token-issuable; validation split matches profiles. Not implemented on current head. |
 | P03 | Profile keys | Every profile | Allowed keys `extends`, `bypassOwnership`, `tools`, `ask`; any other key rejects. A profile without `extends` must declare `tools`; `tools: {}` is valid. |
-| P04 | No-policy fallback | Header notes; not YAML | With no profiles file loaded, a valid `WINCH_BEARER` gets full HTTP access and any `X-Winch-Profile-Token` is ignored for scope with a warning. |
-| P05 | Token scope | Header notes; not YAML | Once profiles load, `X-Winch-Profile-Token` is mandatory; one token maps to exactly one profile; missing/malformed/duplicate/invalid/revoked → 401; removed profile → 403 `profile_not_found`. |
+| P04 | No-policy fallback | Header notes; not YAML | Fail closed: with no permissions file loaded, `/mcp` answers 503 `permissions_unavailable`; there is no admin/global bearer and no full-access fallback. |
+| P05 | Token scope | Header notes; not YAML | Per-profile bearer `Authorization: Bearer wmcp_...` is the only credential; one token maps to exactly one profile resolved server-side from its row; missing/malformed/duplicate/invalid/revoked → 401; removed profile → 403 `profile_not_found`. |
 | P06 | Inheritance | `reviewer`, `operator`, `operator_scoped` | `extends` deep-merges `tools` and `ask`; child constraint fields replace inherited fields individually; child boolean wins; unknown/self/cyclic parent rejects. |
 | P07 | Ownership bypass | `operator` true, `operator_scoped` false, `reviewer` explicit false | Profile-level boolean only; default false; inherited unless overridden; uniform for direct (`not_assignee`) and dispatched (`not_owned`) tools. O01 covers whether shared may set it. |
 | P08 | Exact direct tool | `shared.backlog_get: {}`, `planner`/`worker` direct maps, `glob_example.backlog_get` | Constraint map; `{}` unrestricted; exact key beats wildcards; required args must be in `allow` when `allow` is set. |
@@ -103,8 +105,8 @@ shared contract and must be settled when shared enforcement is wired into stdio.
 | P20 | Dispatched ask / opt-out | `worker.ask.backlog_capability_bind`, `reviewer` false | Boolean per granted entity/verb; false disables ask; unknown/ungranted/class-invalid entries warn-drop. |
 | P21 | Ask wildcard / empty entity | `worker.ask.backlog_accept_*`, `workspace: {}`, `repo: { "*": true }`; `reviewer` `"*": false` | Same pattern/expansion rules as grants, but unmatched/ambiguous entries warn-drop instead of rejecting; empty entity asks default read envelope when granted; action wildcard applies over granted verbs. |
 | P22 | Approval behavior | Runtime; not YAML | Matching HTTP call creates pending approval row + human task + park/fence; duplicate pending returns `approval_pending`; overlapping asks join the park; CLI-only `winch hitl resolve`; no timeout/polling; identity excludes profile and transport keys. |
-| P23 | Precedence and denials | Runtime; header + guide | `deny > ask > allow`; authorization runs before schema/identity/ask. Eight profile denial reasons: `profile_not_found`, `tool_not_granted`, `capability_not_granted`, `verb_not_granted`, `arg_key_not_allowed`, `arg_key_denied`, `arg_value_not_allowed`, `arg_value_denied` (HTTP 403 JSON-RPC `-32003`, message `forbidden`, reason in `data.reason`). |
-| P24 | Ownership runtime | `operator` / `operator_scoped` / `reviewer` | Direct tools return `not_assignee`; capability dispatch returns `not_owned`; skipped only by profile `bypassOwnership: true` or full access. |
+| P23 | Precedence and denials | Runtime; header + guide | `deny > ask > allow`; authorization runs before schema/identity/ask. Eight profile denial reasons: `profile_not_found`, `tool_not_granted`, `capability_not_granted`, `verb_not_granted`, `arg_key_not_allowed`, `arg_key_denied`, `arg_value_not_allowed`, `arg_value_denied` (HTTP 403 JSON-RPC `-32003`, message `forbidden`, reason in `data.reason`). A handler without a resolved access scope fails closed with `permissions_unavailable`; an absent permissions file fails closed before dispatch with HTTP 503 `permissions_unavailable`. |
+| P24 | Ownership runtime | `operator` / `operator_scoped` / `reviewer` | Direct tools return `not_assignee`; capability dispatch returns `not_owned`; skipped only by profile `bypassOwnership: true`. |
 | O01 | `bypassOwnership` in shared | Comment block at bottom | Undecided: not shareable / shared false only / shared boolean with profile override. Shared true would bypass ownership for every loaded profile unless each overrides false. |
 | O02 | Opting out of shared grant | Comment block at bottom | Undecided: `tools: { name: false }` removal (hide + `tool_not_granted`) / deny required args only / no removal. `deny` only constrains arguments and cannot hide no-arg tools. |
 

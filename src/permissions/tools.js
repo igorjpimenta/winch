@@ -185,7 +185,7 @@ function compileDirectBody(body, schema, segments, doc, lineCounter, warnings) {
 
 function requireSurface(surface) {
   if (!surface || typeof surface.dispatchFor !== "function" || !(surface.defsByName instanceof Map)) {
-    throw new Error("winch: profiles compilation requires a tool grant surface");
+    throw new Error("winch: permissions compilation requires a tool grant surface");
   }
   return surface;
 }

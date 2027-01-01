@@ -1,5 +1,5 @@
 import {
-  defaultProfilesPath,
+  defaultPermissionsPath,
   isPlainObject,
   deepClone,
   deepMerge,
@@ -119,10 +119,10 @@ function resolveProfiles(rawProfiles, doc, lineCounter) {
 
 /**
  * Compile YAML text into a profile snapshot. Pure: no file writes.
- * Throws ProfileError with keyPath/line/column on invalid input.
+ * Throws PermissionsError with keyPath/line/column on invalid input.
  */
-export function compileProfilesText(text, { filePath = defaultProfilesPath(), surface } = {}) {
-  if (!surface) throw new Error("winch: profiles compilation requires a tool grant surface");
+export function compilePermissionsText(text, { filePath = defaultPermissionsPath(), surface } = {}) {
+  if (!surface) throw new Error("winch: permissions compilation requires a tool grant surface");
   const { doc, lineCounter, value } = parseYaml(text, filePath);
   validateRootShape(value, doc, lineCounter);
   const effective = resolveProfiles(value.profiles, doc, lineCounter);
@@ -155,5 +155,5 @@ export function compileProfilesText(text, { filePath = defaultProfilesPath(), su
   };
 }
 
-export const parseProfiles = compileProfilesText;
-export const compileProfiles = compileProfilesText;
+export const parsePermissions = compilePermissionsText;
+export const compilePermissions = compilePermissionsText;

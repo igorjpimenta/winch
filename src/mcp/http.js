@@ -2,12 +2,14 @@
 // Same tools + same identity contract as stdio (src/mcp/stdio.js), different door:
 // one TCP socket, many harnesses as HTTP clients instead of one pipe per spawn.
 //
-// Auth: `Authorization: Bearer <WINCH_BEARER>` is mandatory on every request
-// and is the only authentication gate. When ~/.winch/profiles.yaml loads,
-// exactly one `X-Winch-Profile-Token` header selects a hashed profile token
-// from SQLite and scopes the request to that token's single profile. Without a
-// profiles file the bearer is unrestricted and the profile header is ignored
-// for scope with a warning. `GET /health` is unauthenticated.
+// Auth: every `/mcp` request carries exactly one profile bearer
+// (`Authorization: Bearer wmcp_...`). The server resolves the hashed token row
+// in SQLite to its single profile and evaluates that profile's permissions
+// snapshot per request. Missing, malformed, duplicate, invalid or revoked
+// bearers answer 401; an absent permissions snapshot fails closed with 503; an
+// active token whose profile vanished answers 403 `profile_not_found`.
+// `GET /health` and the loopback approval notify endpoint use their own
+// authentication rules and never expose MCP tools.
 
 import http from "node:http";
 import net from "node:net";
@@ -30,18 +32,18 @@ import { shapeFromJson as schemaShapeFromJson } from "./schema.js";
 import { toMcpResult } from "../tools/shared.js";
 import {
   authorizeToolCall,
-  fullAccess,
   resolveAccess,
   shouldAskToolCall,
+  unavailableAccess,
   visibleTools,
-} from "../profiles/access.js";
+} from "../permissions/access.js";
 import { createApprovalBroker, processApprovalGate } from "../approvals/runtime.js";
 import { newRuntimeId } from "../store/ids.js";
 import { createRuntimeToolSurface } from "../tools/tool-surface.js";
 import {
-  createProfilesManager,
-  defaultProfilesPath,
-} from "../profiles/index.js";
+  createPermissionsManager,
+  defaultPermissionsPath,
+} from "../permissions/index.js";
 import { PROFILE_TOKEN_RE as TOKEN_RE } from "../store/mcp-tokens.js";
 
 const FORBIDDEN_CODE = -32003;
@@ -117,27 +119,23 @@ function tokenEquals(a, b) {
   return timingSafeEqual(ab, bb);
 }
 
-function bearerFromRequest(req, expected) {
+function bearerFromHeader(req) {
   const header = singleHeader(req, "authorization");
-  if (!header.present || header.duplicate || typeof header.value !== "string") return null;
-  if (header.value.includes(",")) return null;
-  const m = header.value.match(/^Bearer\s+([^\s,]+)$/i);
-  if (!m) return null;
-  if (!tokenEquals(m[1], expected)) return null;
-  return m[1];
-}
-
-function profileTokenFromRequest(req) {
-  const header = singleHeader(req, "x-winch-profile-token");
   if (!header.present) return { ok: false, reason: "missing" };
   if (header.duplicate) return { ok: false, reason: "duplicate" };
   if (typeof header.value !== "string" || Array.isArray(header.value)) {
     return { ok: false, reason: "malformed" };
   }
-  if (header.value.includes(",") || !TOKEN_RE.test(header.value)) {
-    return { ok: false, reason: "malformed" };
-  }
-  return { ok: true, token: header.value };
+  if (header.value.includes(",")) return { ok: false, reason: "malformed" };
+  const m = header.value.match(/^Bearer\s+([^\s,]+)$/i);
+  if (!m) return { ok: false, reason: "malformed" };
+  return { ok: true, token: m[1] };
+}
+
+function runtimeBearerFromRequest(req, expected) {
+  const parsed = bearerFromHeader(req);
+  if (!parsed.ok || !tokenEquals(parsed.token, expected)) return null;
+  return parsed.token;
 }
 
 
@@ -191,23 +189,19 @@ export async function startMcpHttpServer({
   host = "127.0.0.1",
   logger,
   env = process.env,
-  profilesPath = undefined,
+  permissionsPath = undefined,
   watchIntervalMs = 1000,
 } = {}) {
-  const expectedBearer = typeof env?.WINCH_BEARER === "string" ? env.WINCH_BEARER : "";
-  if (expectedBearer.trim() === "") {
-    throw new Error("winch: serve --mcp http refuses without WINCH_BEARER in the environment.");
-  }
   const home = env?.HOME || os.homedir();
-  const fixedProfilesPath = profilesPath ?? defaultProfilesPath(home);
+  const fixedPermissionsPath = permissionsPath ?? defaultPermissionsPath(home);
   const surface = createRuntimeToolSurface({ capabilities: store.capability?.modules });
-  const profiles = createProfilesManager({
-    filePath: fixedProfilesPath,
+  const permissions = createPermissionsManager({
+    filePath: fixedPermissionsPath,
     logger,
     watchIntervalMs,
     surface,
   });
-  profiles.start();
+  permissions.start();
 
   const cfg = store.config ?? {};
   const listenPort = port ?? cfg.mcpHttpPort ?? 38292;
@@ -225,7 +219,7 @@ export async function startMcpHttpServer({
     );
 
     server.setRequestHandler(ListToolsRequestSchema, (request, extra) => {
-      const access = extra?.authInfo?.extra?.access ?? fullAccess();
+      const access = extra?.authInfo?.extra?.access ?? unavailableAccess();
       const tools = visibleTools(access, TOOL_DEFS).map((def) => ({
         name: def.name,
         description: def.description,
@@ -237,7 +231,7 @@ export async function startMcpHttpServer({
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const name = request.params?.name;
       const auth = extra?.authInfo?.extra ?? {};
-      const access = auth.access ?? fullAccess();
+      const access = auth.access ?? unavailableAccess();
       const def = defsByName.get(name);
       if (!def) {
         throw new McpError(ErrorCode.InvalidParams, `unknown tool: ${name}`);
@@ -319,7 +313,7 @@ export async function startMcpHttpServer({
           sendJson(res, 403, { error: "forbidden: loopback only" });
           return;
         }
-        const runtimeBearer = bearerFromRequest(req, runtimeToken);
+        const runtimeBearer = runtimeBearerFromRequest(req, runtimeToken);
         if (!runtimeBearer) {
           sendJson(res, 401, { error: "unauthorized: bad or missing runtime bearer" });
           return;
@@ -352,9 +346,19 @@ export async function startMcpHttpServer({
         sendJson(res, 403, { error: "forbidden: non-local Host/Origin" });
         return;
       }
-      const token = bearerFromRequest(req, expectedBearer);
-      if (!token) {
-        sendJson(res, 401, { error: "unauthorized: bad or missing bearer" });
+      const parsedBearer = bearerFromHeader(req);
+      if (!parsedBearer.ok) {
+        sendJson(res, 401, { error: `unauthorized: ${parsedBearer.reason} bearer` });
+        return;
+      }
+      if (!TOKEN_RE.test(parsedBearer.token)) {
+        sendJson(res, 401, { error: "unauthorized: malformed profile bearer" });
+        return;
+      }
+      const token = parsedBearer.token;
+      const row = store.mcpToken.findByToken(token);
+      if (!row) {
+        sendJson(res, 401, { error: "unauthorized: invalid or revoked profile token" });
         return;
       }
       const harness = req.headers["x-winch-harness"];
@@ -368,31 +372,15 @@ export async function startMcpHttpServer({
       let body;
       if (req.method === "POST") body = await readBody(req);
 
-      const snapshot = profiles.current;
-      let access;
-      if (snapshot) {
-        const parsedHeader = profileTokenFromRequest(req);
-        if (!parsedHeader.ok) {
-          sendJson(res, 401, {
-            error: `unauthorized: ${parsedHeader.reason} X-Winch-Profile-Token`,
-          });
-          return;
-        }
-        const row = store.mcpToken.findByToken(parsedHeader.token);
-        if (!row) {
-          sendJson(res, 401, { error: "unauthorized: invalid or revoked profile token" });
-          return;
-        }
-        access = resolveAccess(snapshot, row.profile);
-      } else {
-        const ignored = singleHeader(req, "x-winch-profile-token");
-        if (ignored.present) {
-          logger?.warn?.(
-            `winch: ignoring X-Winch-Profile-Token because no profiles file is loaded (${fixedProfilesPath})`,
-          );
-        }
-        access = resolveAccess(null, null);
+      const snapshot = permissions.current;
+      if (!snapshot) {
+        sendJson(res, 503, {
+          error: "permissions_unavailable: no permissions file loaded",
+          reason: "permissions_unavailable",
+        });
+        return;
       }
+      const access = resolveAccess(snapshot, row.profile);
 
       if (access.profileNotFound) {
         if (req.method === "POST") sendForbidden(res, body, "profile_not_found");
@@ -425,9 +413,9 @@ export async function startMcpHttpServer({
       req.on("aborted", () => abortController.abort("request_aborted"));
       req.auth = {
         token,
-        clientId: access.profileName ?? "full",
+        clientId: access.profileName ?? "unknown",
         scopes: [],
-        extra: { access, base, profilesPath: fixedProfilesPath, abortSignal: abortController.signal },
+        extra: { access, base, permissionsPath: fixedPermissionsPath, abortSignal: abortController.signal },
       };
       const sid = req.headers["mcp-session-id"];
       const session = typeof sid === "string" && sessions.has(sid)
@@ -445,7 +433,7 @@ export async function startMcpHttpServer({
 
   return new Promise((resolve, reject) => {
     httpServer.once("error", (err) => {
-      profiles.close();
+      permissions.close();
       reject(err);
     });
     httpServer.listen(listenPort, host, () => {
@@ -461,19 +449,21 @@ export async function startMcpHttpServer({
       } catch (err) {
         logger?.warn?.(`winch: failed to register MCP runtime endpoint: ${err?.message ?? err}`);
       }
-      const loaded = profiles.current ? `${profiles.current.profileNames.length} profiles loaded` : "unrestricted (no profiles file)";
+      const loaded = permissions.current
+        ? `${permissions.current.profileNames.length} profiles loaded`
+        : "no permissions file — /mcp fails closed";
       logger?.info?.(
-        `winch: mcp-http on http://${host}:${actualPort}/mcp (Streamable HTTP; WINCH_BEARER auth; ${loaded})`,
+        `winch: mcp-http on http://${host}:${actualPort}/mcp (Streamable HTTP; per-profile bearer auth; ${loaded})`,
       );
       resolve({
         port: actualPort,
         host,
-        profiles,
+        permissions,
         runtimeId: serverId,
         close: () => new Promise((res) => {
           try { store.runtimeEndpoint.remove(serverId); } catch {}
           approvalBroker.close();
-          profiles.close();
+          permissions.close();
           httpServer.close(() => res());
           if (typeof httpServer.closeAllConnections === "function") httpServer.closeAllConnections();
         }),

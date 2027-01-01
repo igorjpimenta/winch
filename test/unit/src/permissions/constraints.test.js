@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConstraint } from "../../../../src/profiles/constraints.js";
-import { parseYaml } from "../../../../src/profiles/yaml.js";
+import { parseConstraint } from "../../../../src/permissions/constraints.js";
+import { parseYaml } from "../../../../src/permissions/yaml.js";
 
-const FILE = "/tmp/profiles.yaml";
+const FILE = "/tmp/permissions.yaml";
 const SCHEMA = {
   type: "object",
   required: ["id"],

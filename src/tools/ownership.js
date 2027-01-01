@@ -1,7 +1,7 @@
 // ownership.js — the ownership precondition shared by direct and dispatched
 // tools. A profile may bypass ownership only through its own bypassOwnership
-// flag (or full access); otherwise the item's assignee must match the caller.
-import { canBypassOwnership } from "../profiles/access.js";
+// flag; otherwise the item's assignee must match the caller.
+import { canBypassOwnership } from "../permissions/access.js";
 
 export function ownershipGate({ access, item, identity, allowUnassigned = false }) {
   if (canBypassOwnership(access)) return { ok: true };

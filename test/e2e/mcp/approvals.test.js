@@ -11,8 +11,6 @@ import { createStore } from "../../../src/store/index.js";
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const BIN = path.join(ROOT, "bin", "winch.js");
 const NODE = process.execPath;
-const BEARER = "e2e-bearer";
-
 const PROFILES = `profiles:
   worker:
     tools:
@@ -50,7 +48,6 @@ function baseEnv(home, dbPath) {
     PATH: process.env.PATH ?? "",
     HOME: home,
     WINCH_DB: dbPath,
-    WINCH_BEARER: BEARER,
     TMPDIR: process.env.TMPDIR ?? tmpdir(),
   };
 }
@@ -68,7 +65,7 @@ function okCli(env, args) {
 
 function seed({ dir, dbPath, home, tasks = 1, artifactChild = false }) {
   mkdirSync(path.join(home, ".winch"), { recursive: true });
-  writeFileSync(path.join(home, ".winch", "profiles.yaml"), PROFILES);
+  writeFileSync(path.join(home, ".winch", "permissions.yaml"), PROFILES);
   const store = createStore({ dbPath });
   const epic = store.epic.create({ title: "E2E", status: "in_progress" });
   const story = store.story.create({ epicId: epic.id, title: "S2E", status: "in_progress" });
@@ -148,7 +145,7 @@ function setup(t, opts = {}) {
   return { dir, home, dbPath, env, ...seeded };
 }
 
-function rpcRaw(base, { token, profileToken, method, params = {}, sessionId = null, id = 1, body = undefined }) {
+function rpcRaw(base, { token, method, params = {}, sessionId = null, id = 1, body = undefined }) {
   const url = new URL(`${base}/mcp`);
   const payload = body !== undefined ? body : JSON.stringify({ jsonrpc: "2.0", id, method, params });
   return new Promise((resolve, reject) => {
@@ -160,9 +157,8 @@ function rpcRaw(base, { token, profileToken, method, params = {}, sessionId = nu
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
-        authorization: `Bearer ${BEARER}`,
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
         "x-winch-harness": "test",
-        ...(profileToken ? { "x-winch-profile-token": profileToken } : {}),
         ...(sessionId ? { "mcp-session-id": sessionId } : {}),
       },
     }, (res) => {
@@ -193,9 +189,9 @@ function rpcRaw(base, { token, profileToken, method, params = {}, sessionId = nu
   });
 }
 
-async function openSession(base, profileToken) {
+async function openSession(base, token) {
   const init = await rpcRaw(base, {
-    profileToken,
+    token,
     method: "initialize",
     params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "e2e", version: "1" } },
     id: 1,
@@ -204,7 +200,7 @@ async function openSession(base, profileToken) {
   const sessionId = init.headers["mcp-session-id"];
   assert.ok(sessionId);
   const ready = await rpcRaw(base, {
-    profileToken,
+    token,
     sessionId,
     body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
   });
@@ -212,9 +208,9 @@ async function openSession(base, profileToken) {
   return sessionId;
 }
 
-function callTool(base, { profileToken, sessionId, name, args = {}, id = 3 }) {
+function callTool(base, { token, sessionId, name, args = {}, id = 3 }) {
   return rpcRaw(base, {
-    profileToken,
+    token,
     sessionId,
     id,
     method: "tools/call",
@@ -249,7 +245,7 @@ test("approve journey: HTTP call blocks, winch hitl lists approval, resolve appr
   const sessionId = await openSession(srv.base, worker);
   const task = f.tasks[0];
   const args = { taskId: task.id, heartbeat: true, comment: "e2e approve", winch_agent: "agent-a", winch_session: "s1" };
-  const callP = callTool(srv.base, { profileToken: worker, sessionId, name: "backlog_update", args, id: 11 });
+  const callP = callTool(srv.base, { token: worker, sessionId, name: "backlog_update", args, id: 11 });
   const { match: row } = await waitForHitl(f.env, (r) => r.approval?.target === task.id && r.approval?.status === "pending");
   assert.equal(row.approval.tool, "backlog_update");
   assert.deepEqual(row.approval.origin, { harness: "test", agent: "agent-a", session: "s1" });
@@ -288,7 +284,7 @@ test("deny journey: CLI deny returns approval_denied with decision details and r
   const sessionId = await openSession(srv.base, worker);
   const task = f.tasks[0];
   const args = { taskId: task.id, heartbeat: true, comment: "e2e deny", winch_agent: "agent-a", winch_session: "s1" };
-  const callP = callTool(srv.base, { profileToken: worker, sessionId, name: "backlog_update", args, id: 21 });
+  const callP = callTool(srv.base, { token: worker, sessionId, name: "backlog_update", args, id: 21 });
   const { match: row } = await waitForHitl(f.env, (r) => r.approval?.target === task.id && r.approval?.status === "pending");
   const resolved = okCli(f.env, ["hitl", "resolve", row.taskId, "--deny", "--note", "too risky"]);
   assert.equal(resolved.decision, "denied");
@@ -306,7 +302,7 @@ test("deny journey: CLI deny returns approval_denied with decision details and r
   assert.equal(body.note, "too risky");
 
   const targetRead = await callTool(srv.base, {
-    profileToken: worker, sessionId, name: "backlog_get", args: { id: task.id, winch_agent: "agent-a", winch_session: "s1" }, id: 22,
+    token: worker, sessionId, name: "backlog_get", args: { id: task.id, winch_agent: "agent-a", winch_session: "s1" }, id: 22,
   });
   assert.equal(targetRead.status, 200, targetRead.text);
   const target = toolBody(targetRead);
@@ -325,10 +321,10 @@ test("duplicate and overlap journey: duplicate returns approval_pending, overlap
   const task = f.tasks[0];
   const argsA = { taskId: task.id, heartbeat: true, comment: "overlap", winch_agent: "agent-a", winch_session: "s1" };
   const argsB = { ...argsA, winch_session: "s2" };
-  const callA = callTool(srv.base, { profileToken: worker, sessionId: sessionA, name: "backlog_update", args: argsA, id: 31 });
+  const callA = callTool(srv.base, { token: worker, sessionId: sessionA, name: "backlog_update", args: argsA, id: 31 });
   const { match: first } = await waitForHitl(f.env, (r) => r.approval?.target === task.id && r.approval?.status === "pending");
 
-  const dup = await callTool(srv.base, { profileToken: worker, sessionId: sessionA, name: "backlog_update", args: argsA, id: 32 });
+  const dup = await callTool(srv.base, { token: worker, sessionId: sessionA, name: "backlog_update", args: argsA, id: 32 });
   assert.equal(dup.status, 200, dup.text);
   assert.equal(dup.message.result.isError, true);
   const dupBody = toolBody(dup);
@@ -336,7 +332,7 @@ test("duplicate and overlap journey: duplicate returns approval_pending, overlap
   assert.equal(dupBody.approvalId, first.approvalId);
   assert.equal(dupBody.hitlItemId, first.taskId);
 
-  const callB = callTool(srv.base, { profileToken: worker, sessionId: sessionB, name: "backlog_update", args: argsB, id: 33 });
+  const callB = callTool(srv.base, { token: worker, sessionId: sessionB, name: "backlog_update", args: argsB, id: 33 });
   const { rows } = await waitForHitl(f.env, (r) => r.approval?.target === task.id && r.approval?.status === "pending" && r.taskId !== first.taskId);
   assert.equal(rows.filter((r) => r.approval?.target === task.id).length, 2);
   const second = rows.find((r) => r.approval?.target === task.id && r.taskId !== first.taskId);
@@ -345,7 +341,7 @@ test("duplicate and overlap journey: duplicate returns approval_pending, overlap
   const deniedA = await callA;
   assert.equal(toolBody(deniedA).status, "approval_denied");
   const targetBlocked = await callTool(srv.base, {
-    profileToken: worker, sessionId: sessionA, name: "backlog_get", args: { id: task.id, winch_agent: "agent-a", winch_session: "s1" }, id: 34,
+    token: worker, sessionId: sessionA, name: "backlog_get", args: { id: task.id, winch_agent: "agent-a", winch_session: "s1" }, id: 34,
   });
   assert.equal(toolBody(targetBlocked).task.status, "blocked");
   assert.equal(okCli(f.env, ["hitl"]).filter((r) => r.approval?.target === task.id).length, 1);
@@ -356,7 +352,7 @@ test("duplicate and overlap journey: duplicate returns approval_pending, overlap
   assert.notEqual(approvedB.message.result.isError, true, approvedB.text);
   assert.equal(toolBody(approvedB).ok, true);
   const targetAfter = await callTool(srv.base, {
-    profileToken: worker, sessionId: sessionA, name: "backlog_get", args: { id: task.id, winch_agent: "agent-a", winch_session: "s1" }, id: 35,
+    token: worker, sessionId: sessionA, name: "backlog_get", args: { id: task.id, winch_agent: "agent-a", winch_session: "s1" }, id: 35,
   });
   assert.equal(toolBody(targetAfter).task.status, "in_progress");
   assert.equal(okCli(f.env, ["hitl"]).filter((r) => r.approval?.target === task.id).length, 0);
@@ -377,9 +373,8 @@ test("disconnect and retry journey: approved offline row stays in_progress until
     headers: {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
-      authorization: `Bearer ${BEARER}`,
+      authorization: `Bearer ${worker}`,
       "x-winch-harness": "test",
-      "x-winch-profile-token": worker,
       "mcp-session-id": sessionId,
     },
   });
@@ -401,7 +396,7 @@ test("disconnect and retry journey: approved offline row stays in_progress until
 
   const retrySession = await openSession(srv.base, worker);
   const retry = await callTool(srv.base, {
-    profileToken: worker, sessionId: retrySession, name: "backlog_update", args, id: 42,
+    token: worker, sessionId: retrySession, name: "backlog_update", args, id: 42,
   });
   assert.equal(retry.status, 200, retry.text);
   assert.notEqual(retry.message.result.isError, true, retry.text);
@@ -427,7 +422,7 @@ test("boundaries journey: profile deny and schema precede ask, unparkable target
   const limitedSession = await openSession(srv.base, limited);
 
   const denied = await callTool(srv.base, {
-    profileToken: limited,
+    token: limited,
     sessionId: limitedSession,
     name: "backlog_update",
     args: { taskId: task.id, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" },
@@ -438,7 +433,7 @@ test("boundaries journey: profile deny and schema precede ask, unparkable target
   assert.equal(denied.message.error.data.reason, "arg_value_denied");
 
   const schemaBad = await callTool(srv.base, {
-    profileToken: worker,
+    token: worker,
     sessionId: workerSession,
     name: "backlog_update",
     args: { taskId: 123, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" },
@@ -452,7 +447,7 @@ test("boundaries journey: profile deny and schema precede ask, unparkable target
   assert.deepEqual(initialApprovals, []);
 
   const callP = callTool(srv.base, {
-    profileToken: worker,
+    token: worker,
     sessionId: workerSession,
     name: "backlog_update",
     args: { taskId: task.id, heartbeat: true, comment: "flags", winch_agent: "agent-a", winch_session: "s1" },
@@ -483,7 +478,7 @@ test("boundaries journey: profile deny and schema precede ask, unparkable target
   assert.equal(JSON.parse(secondResolve.stderr).reason, "already_decided");
 
   const unparkable = await callTool(srv.base, {
-    profileToken: worker,
+    token: worker,
     sessionId: workerSession,
     name: "backlog_update",
     args: { taskId: f.doneTask.id, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" },

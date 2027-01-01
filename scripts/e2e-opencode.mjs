@@ -36,7 +36,13 @@ const stateHome = path.join(root, "state");
 const cfgDir = path.join(cfgHome, "opencode");
 const dataDir = path.join(dataHome, "opencode");
 const project = path.join(root, "project");
-for (const dir of [cfgDir, dataDir, stateHome, project]) fs.mkdirSync(dir, { recursive: true });
+const home = path.join(root, "home");
+const winchDir = path.join(home, ".winch");
+for (const dir of [cfgDir, dataDir, stateHome, project, winchDir]) fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(
+  path.join(winchDir, "permissions.yaml"),
+  "profiles:\n  e2e:\n    tools:\n      backlog_get: {}\n",
+);
 
 // Credentials are the one thing a scratch data directory cannot invent. Copy
 // the user's auth file when present; a missing one fails at the model call with
@@ -50,7 +56,6 @@ try {
   // no credentials to copy
 }
 
-const bearer = `winch-e2e-${Math.random().toString(36).slice(2)}`;
 const dbPath = path.join(root, "winch.sqlite");
 
 function freePort() {
@@ -88,10 +93,15 @@ function writeConfig({ port, withMcp }) {
 
 function seedTask() {
   const store = createStore({ dbPath });
-  const epic = store.epic.create({ title: "e2e", status: "backlog", priority: 50 });
-  const story = store.story.create({ epicId: epic.id, title: "roundtrip" });
-  const task = store.task.create({ storyId: story.id, title: "winch-e2e-marker", executionKind: "manual" });
-  return task;
+  try {
+    const epic = store.epic.create({ title: "e2e", status: "backlog", priority: 50 });
+    const story = store.story.create({ epicId: epic.id, title: "roundtrip" });
+    const task = store.task.create({ storyId: story.id, title: "winch-e2e-marker", executionKind: "manual" });
+    const token = store.mcpToken.add({ profile: "e2e" }).token;
+    return { task, token };
+  } finally {
+    store.close();
+  }
 }
 
 async function waitForServer(port) {
@@ -102,6 +112,7 @@ async function waitForServer(port) {
         method: "POST",
         headers: {
           Authorization: `Bearer ${bearer}`,
+          "X-Winch-Harness": "opencode",
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
         },
@@ -163,6 +174,7 @@ const prompt = (task) =>
   `and reply with only the title it returns.`;
 
 let server;
+let bearer = null;
 let cleaned = false;
 let keepArtifacts = false;
 function cleanup() {
@@ -175,11 +187,12 @@ process.on("exit", cleanup);
 
 try {
   const port = await freePort();
-  const task = seedTask();
+  const { task, token } = seedTask();
+  bearer = token;
   console.error(`e2e-opencode: seeded ${task.id}`);
   console.error(`e2e-opencode: winch MCP on ${port}`);
   server = spawn(process.execPath, [path.join(ROOT, "bin", "winch.js"), "serve", "--mcp", "http", "--port", String(port)], {
-    env: { ...process.env, WINCH_DB: dbPath, WINCH_BEARER: bearer, WINCH_HARNESS: "opencode" },
+    env: { ...process.env, HOME: home, WINCH_DB: dbPath, WINCH_HARNESS: "opencode" },
     stdio: ["ignore", "ignore", "pipe"],
   });
   let serverLog = "";

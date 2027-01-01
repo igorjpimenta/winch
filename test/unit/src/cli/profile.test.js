@@ -18,7 +18,7 @@ function runDbWithEnv(dbPath, env, ...args) {
   });
 }
 
-test("profile token add refuses an absent active profiles file even with last-good", async () => {
+test("profile token add refuses an absent active permissions file even with last-good", async () => {
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const dir = mkdtempSync(path.join(tmpdir(), "winch-cli-"));
@@ -27,12 +27,12 @@ test("profile token add refuses an absent active profiles file even with last-go
     const winch = path.join(dir, ".winch");
     mkdirSync(winch, { recursive: true });
     writeFileSync(
-      path.join(winch, "profiles.yaml.last-good"),
+      path.join(winch, "permissions.yaml.last-good"),
       "profiles:\n  planner:\n    tools:\n      backlog_get: {}\n",
     );
     const r = runDbWithEnv(db, { HOME: dir }, "profile", "token", "add", "--profile", "planner");
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /profiles file not found/);
+    assert.match(r.stderr, /permissions file not found/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -46,7 +46,7 @@ test("profile token add validates one profile, prints the secret once and refres
   try {
     const winch = path.join(dir, ".winch");
     mkdirSync(winch, { recursive: true });
-    const file = path.join(winch, "profiles.yaml");
+    const file = path.join(winch, "permissions.yaml");
     const yaml = "profiles:\n  planner:\n    tools:\n      backlog_get: {}\n";
     writeFileSync(file, yaml);
 
@@ -97,7 +97,7 @@ test("profile token add rejects invalid YAML, falls back to last-good and applie
   try {
     const winch = path.join(dir, ".winch");
     mkdirSync(winch, { recursive: true });
-    const file = path.join(winch, "profiles.yaml");
+    const file = path.join(winch, "permissions.yaml");
     writeFileSync(file, "profiles:\n  planner:\n    tools:\n      backlog_get: {}\n");
     let r = runDbWithEnv(db, { HOME: dir }, "profile", "token", "add", "--profile", "planner");
     assert.equal(r.status, 0);
@@ -113,7 +113,7 @@ test("profile token add rejects invalid YAML, falls back to last-good and applie
     writeFileSync(file, "profiles: {}\n");
     r = runDbWithEnv(db, { HOME: dir }, "profile", "token", "add", "--profile", "planner");
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /refused profiles file/);
+    assert.match(r.stderr, /refused permissions file/);
 
     rmSync(file, { force: true });
     writeFileSync(file, `profiles:

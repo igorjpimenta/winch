@@ -148,10 +148,26 @@ function freePort() {
   });
 }
 
+const E2E_PERMISSIONS = `profiles:
+  e2e:
+    tools:
+      backlog_get: {}
+      backlog_capability_*: {}
+`;
+
+function ensureE2ePermissions(home) {
+  const file = path.join(home, ".winch", "permissions.yaml");
+  if (!existsSync(file)) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, E2E_PERMISSIONS);
+  }
+  return file;
+}
+
 async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, overrides = {} }) {
   const port = await freePort();
+  ensureE2ePermissions(home);
   const env = makeEnv(home, dbPath, {
-    WINCH_BEARER: "e2e-bearer",
     WINCH_HARNESS: "opencode",
     WINCH_GITHUB_TOKEN_KEY: tokenKey,
     ...overrides,
@@ -160,6 +176,7 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
     env.WINCH_E2E_FETCH_SCRIPT = stub.script;
     env.WINCH_E2E_FETCH_LOG = stub.log;
   }
+  const profileToken = okCli(env, ["profile", "token", "add", "--profile", "e2e"]).token;
   const args = [
     ...(stub ? ["--import", STUB] : []),
     BIN, "serve", "--mcp", "http", "--port", String(port), "--host", "127.0.0.1",
@@ -187,7 +204,7 @@ async function startMcp(t, { home, dbPath, tokenKey = TOKEN_KEY, stub = null, ov
   const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
     requestInit: {
       headers: {
-        Authorization: "Bearer e2e-bearer",
+        Authorization: `Bearer ${profileToken}`,
         "X-Winch-Harness": "opencode",
       },
     },

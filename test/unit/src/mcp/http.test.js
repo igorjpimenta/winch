@@ -6,11 +6,10 @@ import path from "node:path";
 import http from "node:http";
 import { createStore } from "../../../../src/store/index.js";
 import { startMcpHttpServer } from "../../../../src/mcp/http.js";
-import { lastGoodPath } from "../../../../src/profiles/index.js";
+import { lastGoodPath } from "../../../../src/permissions/index.js";
 import { TOOL_DEFS } from "../../../../src/tools/definitions.js";
 import { notifyApprovalDecision } from "../../../../src/approvals/runtime.js";
 
-const BEARER = "test-bearer";
 const INIT = {
   jsonrpc: "2.0",
   id: 1,
@@ -56,12 +55,12 @@ const PROFILES = `profiles:
               force: [true]
 `;
 
-let dir, store, srv, profilesPath;
+let dir, store, srv, permissionsPath;
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "winch-mcp-http-"));
   store = createStore({ dbPath: path.join(dir, "store.sqlite") });
-  profilesPath = path.join(dir, "profiles.yaml");
+  permissionsPath = path.join(dir, "permissions.yaml");
 });
 
 afterEach(async () => {
@@ -71,14 +70,14 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function start({ profiles = null, env = { WINCH_BEARER: BEARER, HOME: dir } } = {}) {
-  if (profiles !== null) writeFileSync(profilesPath, profiles);
+async function start({ profiles = null, env = { HOME: dir } } = {}) {
+  if (profiles !== null) writeFileSync(permissionsPath, profiles);
   srv = await startMcpHttpServer({
     store,
     port: 0,
     host: "127.0.0.1",
     env,
-    profilesPath,
+    permissionsPath,
     watchIntervalMs: 50,
   });
   return `http://127.0.0.1:${srv.port}`;
@@ -112,7 +111,7 @@ function rawPost(base, { headers = {}, body = JSON.stringify(INIT) } = {}) {
   });
 }
 
-function rpc(base, { token = BEARER, method, params = {}, sessionId = null, id = 1, body = undefined, headers = {} }) {
+function rpc(base, { token = null, method, params = {}, sessionId = null, id = 1, body = undefined, headers = {} }) {
   const url = new URL(`${base}/mcp`);
   const payload = body !== undefined ? body : JSON.stringify({ jsonrpc: "2.0", id, method, params });
   return new Promise((resolve, reject) => {
@@ -157,13 +156,11 @@ function rpc(base, { token = BEARER, method, params = {}, sessionId = null, id =
   });
 }
 
-async function openSession(base, profileToken = null, token = BEARER) {
-  const headers = profileToken ? { "x-winch-profile-token": profileToken } : {};
+async function openSession(base, token) {
   const init = await rpc(base, {
     token,
     method: "initialize",
     params: INIT.params,
-    headers,
   });
   assert.equal(init.status, 200, `initialize failed: ${init.text}`);
   const sessionId = init.headers["mcp-session-id"];
@@ -171,24 +168,21 @@ async function openSession(base, profileToken = null, token = BEARER) {
   const ready = await rpc(base, {
     token,
     sessionId,
-    headers,
     body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
   });
   assert.ok(ready.status === 202 || ready.status === 200, `initialized notification status ${ready.status}`);
   return sessionId;
 }
 
-async function listTools(base, profileToken, token = BEARER) {
-  const sessionId = await openSession(base, profileToken, token);
-  const headers = profileToken ? { "x-winch-profile-token": profileToken } : {};
-  const res = await rpc(base, { token, sessionId, headers, method: "tools/list", params: {}, id: 2 });
+async function listTools(base, token) {
+  const sessionId = await openSession(base, token);
+  const res = await rpc(base, { token, sessionId, method: "tools/list", params: {}, id: 2 });
   assert.equal(res.status, 200);
   return res.message.result;
 }
 
-async function callTool(base, { profileToken, sessionId, token = BEARER, name, args = {}, id = 3 }) {
-  const headers = profileToken ? { "x-winch-profile-token": profileToken } : {};
-  return rpc(base, { token, sessionId, headers, id, method: "tools/call", params: { name, arguments: args } });
+async function callTool(base, { token, sessionId, name, args = {}, id = 3 }) {
+  return rpc(base, { token, sessionId, id, method: "tools/call", params: { name, arguments: args } });
 }
 
 async function waitFor(fn, timeoutMs = 2000) {
@@ -200,52 +194,42 @@ async function waitFor(fn, timeoutMs = 2000) {
   return false;
 }
 
-test("startup refuses without WINCH_BEARER", async () => {
-  await assert.rejects(
-    () => start({ env: {} }),
-    /refuses without WINCH_BEARER/,
-  );
-  srv = undefined;
-});
-
-test("WINCH_BEARER is mandatory on every request and profile tokens never authenticate alone", async () => {
-  const base = await start({ profiles: null });
+test("startup requires no global bearer and only profile bearers authenticate", async () => {
+  const base = await start({ profiles: PROFILES, env: { HOME: dir, WINCH_BEARER: "ignored-admin-bearer" } });
+  assert.equal((await rawPost(base, { headers: { authorization: "Bearer ignored-admin-bearer" } })).status, 401);
   assert.equal((await rawPost(base, { headers: { authorization: "Bearer wrong" } })).status, 401);
   assert.equal((await rawPost(base, { headers: {} })).status, 401);
   assert.equal((await rawPost(base, { headers: { authorization: "Basic abc" } })).status, 401);
   assert.equal((await rawPost(base, { headers: { authorization: "Bearer" } })).status, 401);
   const tok = store.mcpToken.add({ profile: "planner" }).token;
   assert.equal((await rawPost(base, { headers: { "x-winch-profile-token": tok } })).status, 401);
-  assert.equal((await rawPost(base, { headers: { authorization: `Bearer ${BEARER}` } })).status, 200);
+  assert.equal((await rawPost(base, { headers: { authorization: `Bearer ${tok}` } })).status, 200);
 });
 
-test("absent profiles file gives full access, ignores the profile header and watches for a created file", async () => {
+test("absent permissions file fails closed and watches for a created file", async () => {
   const base = await start({ profiles: null });
-  assert.equal(srv.profiles.loaded, false);
+  assert.equal(srv.permissions.loaded, false);
   const tok = store.mcpToken.add({ profile: "planner" }).token;
-  const ignored = await rawPost(base, {
-    headers: { authorization: `Bearer ${BEARER}`, "x-winch-profile-token": "not-even-valid" },
-  });
-  assert.equal(ignored.status, 200);
-  const sessionId = await openSession(base);
-  const list = await rpc(base, {
-    token: BEARER, sessionId, headers: { "x-winch-profile-token": tok },
-    method: "tools/list", params: {}, id: 2,
-  });
-  assert.equal(list.status, 200);
-  assert.equal(list.message.result.tools.length, TOOL_DEFS.length);
-  assert.equal(list.message.result.cacheScope, "private");
+  assert.equal((await rawPost(base, { headers: {} })).status, 401);
+  const unavailable = await rawPost(base, { headers: { authorization: `Bearer ${tok}` } });
+  assert.equal(unavailable.status, 503);
+  assert.match(unavailable.text, /permissions_unavailable/);
 
-  writeFileSync(profilesPath, PROFILES);
-  assert.equal(await waitFor(() => srv.profiles.loaded), true);
-  const missing = await rawPost(base, {
-    headers: { authorization: `Bearer ${BEARER}` },
-  });
-  assert.equal(missing.status, 401, "once profiles load, the profile token becomes mandatory");
-  const withToken = await rawPost(base, {
-    headers: { authorization: `Bearer ${BEARER}`, "x-winch-profile-token": tok },
-  });
+  writeFileSync(permissionsPath, PROFILES);
+  assert.equal(await waitFor(() => srv.permissions.loaded), true);
+  const withToken = await rawPost(base, { headers: { authorization: `Bearer ${tok}` } });
   assert.equal(withToken.status, 200);
+  const missing = await rawPost(base, { headers: {} });
+  assert.equal(missing.status, 401, "every request needs a profile bearer once permissions load");
+  const list = await listTools(base, tok);
+  assert.equal(list.cacheScope, "private");
+  assert.deepEqual(list.tools.map((tool) => tool.name).sort(), [
+    "backlog_capability_describe",
+    "backlog_capability_list",
+    "backlog_capability_read",
+    "backlog_get",
+    "backlog_plan",
+  ]);
 });
 
 test("loaded profiles scope tools/list by the token's single profile and keep schemas unchanged", async () => {
@@ -276,20 +260,20 @@ test("loaded profiles scope tools/list by the token's single profile and keep sc
   assert.equal(workerNames.includes("backlog_plan"), false);
 });
 
-test("loaded profiles reject missing, malformed, duplicate, invalid and revoked profile tokens with 401", async () => {
+test("loaded profiles reject missing, malformed, duplicate, invalid and revoked profile bearers with 401", async () => {
   const base = await start({ profiles: PROFILES });
   const created = store.mcpToken.add({ profile: "planner" });
   const good = created.token;
-  const h = (extra) => ({ authorization: `Bearer ${BEARER}`, ...extra });
-  assert.equal((await rawPost(base, { headers: h({}) })).status, 401);
-  assert.equal((await rawPost(base, { headers: h({ "x-winch-profile-token": "wmcp_short" }) })).status, 401);
-  assert.equal((await rawPost(base, { headers: h({ "x-winch-profile-token": `${good},${good}` }) })).status, 401);
-  assert.equal((await rawPost(base, { headers: h({ "x-winch-profile-token": "wmcp_" + "A".repeat(43) }) })).status, 401);
-  assert.equal((await rawPost(base, { headers: h({ "x-winch-profile-token": [good, good] }) })).status, 401);
-  assert.equal((await rawPost(base, { headers: h({ authorization: [`Bearer ${BEARER}`, `Bearer ${BEARER}`] }) })).status, 401);
-  assert.equal((await rawPost(base, { headers: h({ "x-winch-profile-token": good }) })).status, 200);
+  const h = (authorization) => (authorization ? { authorization } : {});
+  assert.equal((await rawPost(base, { headers: h() })).status, 401);
+  assert.equal((await rawPost(base, { headers: h(`Bearer wmcp_short`) })).status, 401);
+  assert.equal((await rawPost(base, { headers: h(`Bearer ${good},${good}`) })).status, 401);
+  assert.equal((await rawPost(base, { headers: h(`Bearer wmcp_${"A".repeat(43)}`) })).status, 401);
+  assert.equal((await rawPost(base, { headers: h([`Bearer ${good}`, `Bearer ${good}`]) })).status, 401);
+  assert.equal((await rawPost(base, { headers: { "x-winch-profile-token": good } })).status, 401);
+  assert.equal((await rawPost(base, { headers: h(`Bearer ${good}`) })).status, 200);
   store.mcpToken.revoke(created.id);
-  assert.equal((await rawPost(base, { headers: h({ "x-winch-profile-token": good }) })).status, 401);
+  assert.equal((await rawPost(base, { headers: h(`Bearer ${good}`) })).status, 401);
 });
 
 test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct data.reason", async () => {
@@ -299,7 +283,7 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
   const sessionId = await openSession(base, planner);
 
   const hidden = await callTool(base, {
-    profileToken: planner, sessionId, name: "backlog_capability_bind",
+    token: planner, sessionId, name: "backlog_capability_bind",
     args: { capability: "repo", verb: "bind", args: { remote: "k" } },
   });
   assert.equal(hidden.status, 403);
@@ -307,7 +291,7 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
   assert.equal(hidden.message.error.data.reason, "tool_not_granted");
 
   const ungrantedVerb = await callTool(base, {
-    profileToken: planner, sessionId, name: "backlog_capability_read",
+    token: planner, sessionId, name: "backlog_capability_read",
     args: { name: "repo", verb: "check", itemId: "x" },
   });
   assert.equal(ungrantedVerb.status, 403);
@@ -315,7 +299,7 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
   assert.equal(ungrantedVerb.message.error.data.reason, "verb_not_granted");
 
   const ungrantedCap = await callTool(base, {
-    profileToken: planner, sessionId, name: "backlog_capability_read",
+    token: planner, sessionId, name: "backlog_capability_read",
     args: { name: "workspace", itemId: "x" },
   });
   assert.equal(ungrantedCap.status, 403);
@@ -323,14 +307,14 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
   assert.equal(ungrantedCap.message.error.data.reason, "capability_not_granted");
 
   const argKeyNotAllowed = await callTool(base, {
-    profileToken: planner, sessionId, name: "backlog_capability_read",
+    token: planner, sessionId, name: "backlog_capability_read",
     args: { name: "repo", verb: "list", args: { bogus: true } },
   });
   assert.equal(argKeyNotAllowed.status, 403);
   assert.equal(argKeyNotAllowed.message.error.data.reason, "arg_key_not_allowed");
 
   const argDenied = await callTool(base, {
-    profileToken: worker, sessionId, name: "backlog_capability_bind",
+    token: worker, sessionId, name: "backlog_capability_bind",
     args: { capability: "repo", verb: "bind", itemId: "T", args: { remote: "k", force: true } },
   });
   assert.equal(argDenied.status, 403);
@@ -338,14 +322,14 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
   assert.equal(argDenied.message.error.data.reason, "arg_key_denied");
 
   const valueDenied = await callTool(base, {
-    profileToken: worker, sessionId, name: "backlog_capability_prepare",
+    token: worker, sessionId, name: "backlog_capability_prepare",
     args: { capability: "repo", verb: "checkout", itemId: "T", args: { force: true } },
   });
   assert.equal(valueDenied.status, 403);
   assert.equal(valueDenied.message.error.data.reason, "arg_value_denied");
 
   const directNotAllowed = await callTool(base, {
-    profileToken: planner, sessionId, name: "backlog_get",
+    token: planner, sessionId, name: "backlog_get",
     args: { id: "T", capabilities: ["x"] },
   });
   assert.equal(directNotAllowed.status, 403);
@@ -354,7 +338,7 @@ test("denied tools/call answers HTTP 403 with JSON-RPC -32003 and a distinct dat
   // Profile policy runs before capability admission: planner has no workspace
   // grant, so the wrong-class verb is denied by profile before class checks.
   const wrongClass = await callTool(base, {
-    profileToken: planner, sessionId, name: "backlog_capability_read",
+    token: planner, sessionId, name: "backlog_capability_read",
     args: {
       name: "workspace", verb: "provision", itemId: "T",
       winch_agent: "a", winch_session: "s",
@@ -370,7 +354,7 @@ test("allowed capability calls preserve nested args through HTTP argument valida
   const planner = store.mcpToken.add({ profile: "planner" }).token;
   const sessionId = await openSession(base, planner);
   const res = await callTool(base, {
-    profileToken: planner, sessionId, name: "backlog_capability_read",
+    token: planner, sessionId, name: "backlog_capability_read",
     args: {
       name: "repo", verb: "list", args: { itemId: "TASK-nope" },
       winch_agent: "a", winch_session: "s",
@@ -389,12 +373,12 @@ test("the same session follows the profile token on each request, not connection
 
   const asPlanner = await rpc(base, {
     sessionId,
-    headers: { "x-winch-profile-token": planner },
+    token: planner,
     method: "tools/list", params: {}, id: 4,
   });
   const asWorker = await rpc(base, {
     sessionId,
-    headers: { "x-winch-profile-token": worker },
+    token: worker,
     method: "tools/list", params: {}, id: 5,
   });
   assert.equal(asPlanner.message.result.tools.some((t) => t.name === "backlog_plan"), true);
@@ -407,22 +391,22 @@ test("an invalid reload rejects the file, restores last-good and keeps serving t
   const base = await start({ profiles: PROFILES });
   const planner = store.mcpToken.add({ profile: "planner" }).token;
   const sessionId = await openSession(base, planner);
-  const before = await callTool(base, { profileToken: planner, sessionId, name: "backlog_get", args: { id: "nope" } });
+  const before = await callTool(base, { token: planner, sessionId, name: "backlog_get", args: { id: "nope" } });
   assert.equal(before.status, 200);
 
-  writeFileSync(profilesPath, "profiles:\n  planner:\n    tools:\n      backlog_typo: {}\n");
+  writeFileSync(permissionsPath, "profiles:\n  planner:\n    tools:\n      backlog_typo: {}\n");
   assert.equal(
     await waitFor(() => readdirSync(dir).some((name) => name.endsWith(".rejected"))),
     true,
   );
-  assert.equal(await waitFor(() => existsSync(profilesPath)), true);
-  assert.equal(readFileSync(profilesPath, "utf8"), readFileSync(lastGoodPath(profilesPath), "utf8"));
-  assert.equal(srv.profiles.snapshot.profiles.has("planner"), true);
-  const after = await callTool(base, { profileToken: planner, sessionId, name: "backlog_get", args: { id: "nope" } });
+  assert.equal(await waitFor(() => existsSync(permissionsPath)), true);
+  assert.equal(readFileSync(permissionsPath, "utf8"), readFileSync(lastGoodPath(permissionsPath), "utf8"));
+  assert.equal(srv.permissions.snapshot.profiles.has("planner"), true);
+  const after = await callTool(base, { token: planner, sessionId, name: "backlog_get", args: { id: "nope" } });
   assert.equal(after.status, 200);
   const list = await rpc(base, {
     sessionId,
-    headers: { "x-winch-profile-token": planner },
+    token: planner,
     method: "tools/list", params: {}, id: 9,
   });
   assert.equal(list.status, 200);
@@ -434,44 +418,44 @@ test("a token whose profile disappears from the reloaded file fails closed with 
   const planner = store.mcpToken.add({ profile: "planner" }).token;
   const sessionId = await openSession(base, planner);
 
-  writeFileSync(profilesPath, `profiles:
+  writeFileSync(permissionsPath, `profiles:
   worker:
     tools:
       backlog_get: {}
 `);
   assert.equal(
-    await waitFor(() => !srv.profiles.snapshot.profiles.has("planner") && srv.profiles.snapshot.profiles.has("worker")),
+    await waitFor(() => !srv.permissions.snapshot.profiles.has("planner") && srv.permissions.snapshot.profiles.has("worker")),
     true,
   );
-  const res = await callTool(base, { profileToken: planner, sessionId, name: "backlog_get", args: { id: "nope" } });
+  const res = await callTool(base, { token: planner, sessionId, name: "backlog_get", args: { id: "nope" } });
   assert.equal(res.status, 403);
   assert.equal(res.message.error.code, -32003);
   assert.equal(res.message.error.data.reason, "profile_not_found");
 });
 
 test("startup with invalid profiles refuses without last-good and serves restored last-good when present", async () => {
-  writeFileSync(profilesPath, PROFILES);
+  writeFileSync(permissionsPath, PROFILES);
   const first = await start({ profiles: null });
   const tok = store.mcpToken.add({ profile: "planner" }).token;
-  assert.equal((await rawPost(first, { headers: { authorization: `Bearer ${BEARER}`, "x-winch-profile-token": tok } })).status, 200);
+  assert.equal((await rawPost(first, { headers: { authorization: `Bearer ${tok}` } })).status, 200);
   await srv.close();
   srv = undefined;
-  const good = readFileSync(profilesPath, "utf8");
+  const good = readFileSync(permissionsPath, "utf8");
 
-  writeFileSync(profilesPath, "profiles:\n  planner:\n    tools:\n      missing: {}\n");
+  writeFileSync(permissionsPath, "profiles:\n  planner:\n    tools:\n      missing: {}\n");
   const second = await start({ profiles: null });
-  assert.equal(readFileSync(profilesPath, "utf8"), good);
-  assert.equal((await rawPost(second, { headers: { authorization: `Bearer ${BEARER}`, "x-winch-profile-token": tok } })).status, 200);
+  assert.equal(readFileSync(permissionsPath, "utf8"), good);
+  assert.equal((await rawPost(second, { headers: { authorization: `Bearer ${tok}` } })).status, 200);
   await srv.close();
   srv = undefined;
 
-  rmSync(lastGoodPath(profilesPath), { force: true });
-  rmSync(profilesPath);
-  writeFileSync(profilesPath, "profiles: {}\n");
+  rmSync(lastGoodPath(permissionsPath), { force: true });
+  rmSync(permissionsPath);
+  writeFileSync(permissionsPath, "profiles: {}\n");
   srv = undefined;
   await assert.rejects(
     () => start({ profiles: null }),
-    /refused profiles file/,
+    /refused permissions file/,
   );
 });
 
@@ -505,7 +489,7 @@ function seedClaimedTask(store, { agent = "agent-a", session = "s1" } = {}) {
   return { epic, story, task };
 }
 
-function requestAbortable(base, { token = BEARER, profileToken, method, params, sessionId = null, id = 1 }) {
+function requestAbortable(base, { token, method, params, sessionId = null, id = 1 }) {
   const url = new URL(`${base}/mcp`);
   const req = http.request({
     hostname: url.hostname,
@@ -515,9 +499,8 @@ function requestAbortable(base, { token = BEARER, profileToken, method, params, 
     headers: {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
-      authorization: `Bearer ${token}`,
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
       "x-winch-harness": "test",
-      ...(profileToken ? { "x-winch-profile-token": profileToken } : {}),
       ...(sessionId ? { "mcp-session-id": sessionId } : {}),
     },
   });
@@ -532,7 +515,7 @@ test("ask-gated HTTP call blocks, duplicate returns approval_pending, approve no
   const { task } = seedClaimedTask(store);
   const sessionId = await openSession(base, worker);
   const args = { taskId: task.id, heartbeat: true, comment: "gate me", winch_agent: "agent-a", winch_session: "s1" };
-  const firstP = callTool(base, { profileToken: worker, sessionId, name: "backlog_update", args, id: 11 });
+  const firstP = callTool(base, { token: worker, sessionId, name: "backlog_update", args, id: 11 });
   assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
   const pending = store.approval.list({ status: "pending" })[0];
   assert.equal(store.task.get(task.id).status, "blocked");
@@ -540,7 +523,7 @@ test("ask-gated HTTP call blocks, duplicate returns approval_pending, approve no
   assert.equal(store.task.get(pending.hitlItemId).execution_kind, "approval");
   assert.equal(store.runtimeEndpoint.list().some((row) => row.id === srv.runtimeId), true);
 
-  const dup = await callTool(base, { profileToken: worker, sessionId, name: "backlog_update", args, id: 12 });
+  const dup = await callTool(base, { token: worker, sessionId, name: "backlog_update", args, id: 12 });
   assert.equal(dup.status, 200, dup.text);
   assert.equal(dup.message.result.isError, true);
   const dupBody = JSON.parse(dup.message.result.content[0].text);
@@ -574,7 +557,7 @@ test("ask-gated HTTP deny returns approval_denied and restores target", async ()
   const { task } = seedClaimedTask(store, { agent: "agent-b", session: "s2" });
   const sessionId = await openSession(base, worker);
   const args = { taskId: task.id, heartbeat: true, winch_agent: "agent-b", winch_session: "s2" };
-  const callP = callTool(base, { profileToken: worker, sessionId, name: "backlog_update", args, id: 21 });
+  const callP = callTool(base, { token: worker, sessionId, name: "backlog_update", args, id: 21 });
   assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
   const pending = store.approval.list({ status: "pending" })[0];
   store.approval.decide({ approvalId: pending.id, decision: "denied", decider: "operator", note: "too risky" });
@@ -602,7 +585,7 @@ test("profile denial and schema validation run before ask; unparkable target rej
   const sessionId = await openSession(base, worker);
 
   const schemaBad = await callTool(base, {
-    profileToken: worker, sessionId, name: "backlog_update",
+    token: worker, sessionId, name: "backlog_update",
     args: { taskId: 123, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" }, id: 31,
   });
   assert.equal(schemaBad.status, 200, schemaBad.text);
@@ -613,7 +596,7 @@ test("profile denial and schema validation run before ask; unparkable target rej
 
   const limitedSession = await openSession(base, limited);
   const denied = await callTool(base, {
-    profileToken: limited, sessionId: limitedSession, name: "backlog_update",
+    token: limited, sessionId: limitedSession, name: "backlog_update",
     args: { taskId: task.id, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" }, id: 32,
   });
   assert.equal(denied.status, 403);
@@ -623,7 +606,7 @@ test("profile denial and schema validation run before ask; unparkable target rej
 
   const done = store.task.create({ storyId: story.id, title: "done", status: "done" });
   const unparkable = await callTool(base, {
-    profileToken: worker, sessionId, name: "backlog_update",
+    token: worker, sessionId, name: "backlog_update",
     args: { taskId: done.id, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" }, id: 33,
   });
   assert.equal(unparkable.status, 200, unparkable.text);
@@ -641,9 +624,9 @@ test("overlapping HTTP asks share one park and restore only after the last decis
   const sessionB = await openSession(base, worker);
   const argsA = { taskId: task.id, heartbeat: true, comment: "overlap", winch_agent: "agent-a", winch_session: "s1" };
   const argsB = { ...argsA, winch_session: "s2" };
-  const callA = callTool(base, { profileToken: worker, sessionId: sessionA, name: "backlog_update", args: argsA, id: 41 });
+  const callA = callTool(base, { token: worker, sessionId: sessionA, name: "backlog_update", args: argsA, id: 41 });
   assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
-  const callB = callTool(base, { profileToken: worker, sessionId: sessionB, name: "backlog_update", args: argsB, id: 42 });
+  const callB = callTool(base, { token: worker, sessionId: sessionB, name: "backlog_update", args: argsB, id: 42 });
   assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 2), true);
   const [a, b] = store.approval.list({ status: "pending" });
   assert.deepEqual(store.task.get(task.id).state_json.wait.blockers.sort(), [a.id, b.id].sort());
@@ -670,7 +653,7 @@ test("disconnected HTTP call leaves approval pending and a matching retry consum
   const sessionId = await openSession(base, worker);
   const args = { taskId: task.id, heartbeat: true, winch_agent: "agent-a", winch_session: "s1" };
   const req = requestAbortable(base, {
-    profileToken: worker, method: "tools/call", sessionId, id: 51,
+    token: worker, method: "tools/call", sessionId, id: 51,
     params: { name: "backlog_update", arguments: args },
   });
   assert.equal(await waitFor(() => store.approval.list({ status: "pending" }).length === 1), true);
@@ -683,7 +666,7 @@ test("disconnected HTTP call leaves approval pending and a matching retry consum
   store.approval.decide({ approvalId: pending.id, decision: "approved", decider: "operator" });
   const retrySession = await openSession(base, worker);
   const retry = await callTool(base, {
-    profileToken: worker, sessionId: retrySession, name: "backlog_update", args, id: 52,
+    token: worker, sessionId: retrySession, name: "backlog_update", args, id: 52,
   });
   assert.equal(retry.status, 200, retry.text);
   assert.notEqual(retry.message.result.isError, true, retry.text);
@@ -712,7 +695,7 @@ test("loopback notify endpoint requires runtime bearer and reports waiter outcom
     req.end(body === undefined ? undefined : JSON.stringify(body));
   });
   assert.equal((await post({}, { approvalId: "APR-x" })).status, 401);
-  assert.equal((await post({ authorization: `Bearer ${BEARER}` }, { approvalId: "APR-x" })).status, 401);
+  assert.equal((await post({ authorization: "Bearer not-the-runtime-bearer" }, { approvalId: "APR-x" })).status, 401);
   assert.equal((await post({ authorization: `Bearer ${runtimeRow.token}` }, { approvalId: "APR-x" }, "GET")).status, 405);
   assert.equal((await post({ authorization: `Bearer ${runtimeRow.token}` }, {})).status, 400);
   const noWaiter = await post({ authorization: `Bearer ${runtimeRow.token}` }, { approvalId: "APR-x" });

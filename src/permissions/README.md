@@ -1,15 +1,16 @@
-# Profiles and tokens
+# Permissions and profiles
 
 A comprehensive target-state reference covering every implemented and proposed
 permission pattern lives in [docs/permissions-example.md](../../docs/permissions-example.md)
 and [docs/permissions.example.yaml](../../docs/permissions.example.yaml). The
-`permissions.yaml` rename and root `shared:` block are proposed and not
+`permissions.yaml` filename and `src/permissions` module are implemented on
+this branch; the root `shared:` block (and O01/O02) is proposed and not
 implemented yet.
 
-Profiles live in one file at `~/.winch/profiles.yaml`; none ship by default.
-The installed package includes `profiles.yaml.example` with recommended
+Profiles live in one file at `~/.winch/permissions.yaml`; none ship by default.
+The installed package includes `permissions.yaml.example` with recommended
 profiles and examples to copy into your own file (in the Docker image it is
-`/app/profiles.yaml.example`). A profile grants compiled tool entries; a token
+`/app/permissions.yaml.example`). A profile grants compiled tool entries; a token
 resolves to exactly one profile, so a call is allowed only when that resolved
 profile grants the tool and capability/verb and satisfies its constraints.
 
@@ -136,12 +137,12 @@ profiles:
 
 ### Token lifecycle
 
-`WINCH_BEARER` is mandatory in the environment and as
-`Authorization: Bearer <WINCH_BEARER>` on every HTTP MCP request; it is the only
-authentication gate. Profile tokens are secondary scope credentials sent in
-exactly one `X-Winch-Profile-Token` header per request. They live hashed in the
-`mcp_tokens` SQLite table (SHA-256 hex; raw secret returned once) and are
-managed through the CLI:
+HTTP MCP authenticates with per-profile bearer tokens. There is no environment
+bearer and no separate profile header: every `/mcp` request sends exactly one
+`Authorization: Bearer wmcp_...`, the server resolves the hashed token row in
+SQLite to its single profile, and evaluates that profile's permissions snapshot
+per request. Tokens live hashed in the `mcp_tokens` SQLite table (SHA-256 hex;
+raw secret returned once) and are managed through the CLI:
 
 ```sh
 winch profile token add --profile worker --name laptop
@@ -149,44 +150,46 @@ winch profile token list
 winch profile token revoke MTK-...
 ```
 
-`add` strictly loads `~/.winch/profiles.yaml` (including inheritance and
+`add` strictly loads `~/.winch/permissions.yaml` (including inheritance and
 conflict warnings), requires exactly one `--profile`, rejects an unknown profile
 name, and refreshes `.last-good`. `list` redacts secrets and hashes and includes
 revoked rows; `revoke` takes effect on the next request without a restart.
 
-- **No profiles file loaded:** startup warns and starts the watcher. Requests
-  with a valid `WINCH_BEARER` have full access (all tools, no constraints,
-  ownership bypassed); any `X-Winch-Profile-Token` is ignored for scope with a
-  warning. `WINCH_BEARER` is still required.
-- **Profiles loaded:** the profile token is mandatory. Missing, malformed,
-  duplicate, invalid, or revoked tokens answer `401` and never fall back to full
-  access. An active token whose profile disappeared from the current snapshot
-  fails closed with `403` and `reason: "profile_not_found"`.
+- **No permissions file loaded:** startup warns and starts the watcher, and
+  `/mcp` fails closed. Every authenticated request answers `503` with
+  `reason: "permissions_unavailable"` until a valid permissions file is
+  created; there is no full-access or admin-bearer fallback.
+- **Permissions loaded:** every request needs exactly one valid profile bearer.
+  Missing, malformed, duplicate, invalid, or revoked bearers answer `401` and
+  never fall back to another profile or full access. An active token whose
+  profile disappeared from the current snapshot fails closed with `403` and
+  `reason: "profile_not_found"`.
 - **Denied `tools/call`:** a hidden registered tool, ungranted
   tool/capability/verb, or failed arg constraint answers HTTP `403` with a
   JSON-RPC error body `code: -32003`, `message: "forbidden"`, and a distinct
   `data.reason`: `profile_not_found`, `tool_not_granted`,
   `capability_not_granted`, `verb_not_granted`, `arg_key_not_allowed`,
-  `arg_key_denied`, `arg_value_not_allowed`, or `arg_value_denied`. Profile
-  authorization runs before tool-side class admission, toggle, ownership and
-  schema checks, so an ungranted capability/verb is denied by profile first;
+  `arg_key_denied`, `arg_value_not_allowed`, or `arg_value_denied`. A handler
+  without a resolved access scope fails closed with `permissions_unavailable`.
+  Profile authorization runs before tool-side class admission, toggle, ownership
+  and schema checks, so an ungranted capability/verb is denied by profile first;
   checks that run after authorization remain ordinary rejected tool results.
 - Request scope is read from the token on every request, not pinned to the MCP
-  session. `tools/list` and `tools/call` both require the header on each
-  request when profiles are loaded.
+  session. `tools/list` and `tools/call` both require the bearer on each
+  request.
 
 ### Reload and recovery
 
-The HTTP server watches `~/.winch/profiles.yaml` with a one-second `fs.watchFile`
+The HTTP server watches `~/.winch/permissions.yaml` with a one-second `fs.watchFile`
 poll, debounced and content-hash compared; it also catches a file created after
 an absent start. Sessions read the current snapshot on each request.
 
 - A valid change resolves inheritance, validates, applies deny-wins warnings
   (appending the YAML comment once), atomically swaps the snapshot, and refreshes
-  `~/.winch/profiles.yaml.last-good` with the final accepted bytes. The watcher
+  `~/.winch/permissions.yaml.last-good` with the final accepted bytes. The watcher
   ignores its own warning write because the content hash is unchanged.
 - An invalid change renames the active file to
-  `profiles.yaml.<UTC-YYYYMMDDTHHMMSSZ>.rejected` (a counter suffix resolves
+  `permissions.yaml.<UTC-YYYYMMDDTHHMMSSZ>.rejected` (a counter suffix resolves
   same-second collisions), preserves the original body bytes, and appends a
   comment with the timestamp, error, line/column, and fix hint. If `.last-good`
   exists, it is copied back to the active path and the current snapshot keeps
@@ -199,7 +202,7 @@ an absent start. Sessions read the current snapshot on each request.
   serving; `.last-good` uses the original accepted bytes if the active write did
   not land.
 
-The implementation lives in `src/profiles/` (YAML parsing, constraints, tool
+The implementation lives in `src/permissions/` (YAML parsing, constraints, tool
 compilation, extends/compile orchestration, lifecycle, watcher, and request
 scope/constraint evaluation in `access.js`), `src/store/mcp-tokens.js` (hashed
 token store), and `src/mcp/http.js` (authentication, per-request access, HTTP

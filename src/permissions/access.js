@@ -1,9 +1,9 @@
 // access.js — evaluates one request's profile scope against the tool surface.
 //
 // A token's grant is one compiled profile; there is no union of roles and no
-// fallback widening. When no profiles file is loaded the caller holds full
-// access (OWNERSHIP included), and once profiles load every call must pass the
-// single-profile policy gate.
+// fallback widening. A null snapshot resolves to a deny scope: callers without
+// a loaded permissions file fail closed. A null access argument remains the
+// trusted local-transport path (stdio has no permissions layer yet).
 
 import { isDeepStrictEqual } from "node:util";
 import { TOOL_DEFS } from "../tools/definitions.js";
@@ -18,30 +18,30 @@ const TRANSPORT_ARGS = new Set([
   "_meta",
 ]);
 
-export const FULL_ACCESS = Object.freeze({
-  kind: "full",
-  full: true,
+const UNAVAILABLE_ACCESS = Object.freeze({
+  kind: "empty",
   profileName: null,
   profileNotFound: false,
-  bypassOwnership: true,
-  tools: null,
-  ask: null,
+  unavailable: true,
+  bypassOwnership: false,
+  tools: new Map(),
+  ask: new Map(),
 });
 
-export function fullAccess() {
-  return FULL_ACCESS;
+export function unavailableAccess() {
+  return UNAVAILABLE_ACCESS;
 }
 
 export function resolveAccess(snapshot, profileName) {
-  if (!snapshot) return FULL_ACCESS;
+  if (!snapshot) return UNAVAILABLE_ACCESS;
   const profile = snapshot.profiles?.get?.(profileName) ??
     (snapshot instanceof Map ? snapshot.get(profileName) : null);
   if (!profile) {
     return {
       kind: "empty",
-      full: false,
       profileName,
       profileNotFound: true,
+      unavailable: false,
       bypassOwnership: false,
       tools: new Map(),
       ask: new Map(),
@@ -49,9 +49,9 @@ export function resolveAccess(snapshot, profileName) {
   }
   return {
     kind: "profile",
-    full: false,
     profileName,
     profileNotFound: false,
+    unavailable: false,
     bypassOwnership: Boolean(profile.bypassOwnership),
     tools: profile.tools,
     ask: profile.ask ?? new Map(),
@@ -61,20 +61,18 @@ export function resolveAccess(snapshot, profileName) {
 export const accessForProfile = resolveAccess;
 
 export function accessAllowsTool(access, toolName) {
-  if (!access || access.full) return true;
-  if (access.profileNotFound) return false;
+  if (!access || access.profileNotFound || access.unavailable) return false;
   return Boolean(access.tools?.has(toolName));
 }
 
 export function visibleTools(access, defs = TOOL_DEFS) {
-  if (!access || access.full) return defs;
-  if (access.profileNotFound) return [];
+  if (!access || access.profileNotFound || access.unavailable) return [];
   return defs.filter((def) => access.tools?.has(def.name));
 }
 
 export function canBypassOwnership(access) {
   if (!access) return false;
-  return Boolean(access.full || access.bypassOwnership);
+  return Boolean(access.bypassOwnership);
 }
 
 function denied(reason, message, extra = {}) {
@@ -195,11 +193,17 @@ function checkDispatchAccess(access, grant, args) {
 }
 
 export function authorizeToolCall(access, defOrName, args) {
-  if (!access || access.full) return { ok: true };
+  if (!access) return { ok: true };
+  if (access.unavailable) {
+    return denied(
+      "permissions_unavailable",
+      "permissions policy is unavailable for this request",
+    );
+  }
   if (access.profileNotFound) {
     return denied(
       "profile_not_found",
-      `profile "${access.profileName ?? ""}" is not present in the current profiles file`,
+      `profile "${access.profileName ?? ""}" is not present in the current permissions file`,
     );
   }
   const toolName = typeof defOrName === "string" ? defOrName : defOrName?.name;
@@ -222,7 +226,7 @@ export function assertToolDefRegistered(name) {
 
 
 export function shouldAskToolCall(access, defOrName, args) {
-  if (!access || access.full || access.profileNotFound) return false;
+  if (!access || access.unavailable || access.profileNotFound) return false;
   const toolName = typeof defOrName === "string" ? defOrName : defOrName?.name;
   const ask = access.ask?.get?.(toolName);
   if (!ask) return false;

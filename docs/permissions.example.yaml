@@ -1,11 +1,13 @@
 # Winch permissions — comprehensive target-state example.
 #
 # TARGET STATE, NOT ALL EXECUTABLE ON THIS COMMIT.
-# - The `permissions.yaml` name (renamed from `profiles.yaml`) and the root
-#   `shared:` block are proposed for the permissions/profiles feature and are
-#   not implemented on the current PR head.
-# - The `profiles:` grammar below is implemented today; the shared policies
-#   still under discussion are marked OPEN at the bottom and are not live.
+# - The `permissions.yaml` name (renamed from `profiles.yaml`), the
+#   `permissions.yaml.example` starter and the `src/permissions` module are
+#   implemented on this branch.
+# - The root `shared:` block is proposed for the permissions/profiles feature
+#   and is not implemented yet. The `profiles:` grammar below is implemented
+#   today; shared policies still under discussion are marked OPEN at the bottom
+#   and are not live.
 # - Pattern ids P01-P24 and O01-O02 come from the permission-patterns
 #   inventory. The companion guide is docs/permissions-example.md.
 #
@@ -18,15 +20,16 @@
 # Scope and layering:
 # - `shared:` is the base permission layer for stdio and HTTP. It is not a
 #   profile and no profile token can target it.
-# - `profiles:` are named overlays. HTTP requests select exactly one profile
-#   through `X-Winch-Profile-Token`; each profile inherits `shared:` first,
-#   then its own `extends:` chain.
-# - A profile token is required only when profiles are loaded. With no policy
-#   file loaded, HTTP keeps full access for a valid WINCH_BEARER and ignores
-#   the profile header for scope with a warning (P04).
-# - When profiles load, a missing, duplicate, malformed, invalid or revoked
-#   `X-Winch-Profile-Token` answers 401; an active token whose profile vanished
-#   answers 403 with reason `profile_not_found` (P05).
+# - `profiles:` are named overlays. HTTP requests authenticate with exactly one
+#   profile bearer (`Authorization: Bearer wmcp_...`); the server resolves the
+#   token row to one profile and each profile inherits `shared:` first, then
+#   its own `extends:` chain.
+# - There is no global/admin bearer and no profile-selector header. With no
+#   permissions file loaded, HTTP fails closed: `/mcp` answers 503
+#   `permissions_unavailable` (P04).
+# - When permissions load, a missing, duplicate, malformed, invalid or revoked
+#   profile bearer answers 401; an active token whose profile vanished answers
+#   403 with reason `profile_not_found` (P05).
 #
 # Precedence and load outcomes:
 # - Runtime order is deny > ask > allow: authorization runs before the ask
