@@ -3,7 +3,6 @@
 // poller share this core; neither ever tags, closes an epic for a release, or
 // writes release events.
 
-import { depsResolved, hitlParents, isHitlChild, openHitlChildren } from "./core.js";
 import { HOST, markTokenInvalidated } from "./tokens.js";
 import {
   API_BASE,
@@ -58,8 +57,6 @@ export function emptyOutcomes() {
   return {
     merged: 0,
     closed: 0,
-    hitlClosed: 0,
-    parentsClosed: 0,
     doneTasks: [],
     reopenedTasks: [],
     skipped: [],
@@ -69,8 +66,6 @@ export function emptyOutcomes() {
 function addOutcomes(target, delta) {
   target.merged += delta.merged;
   target.closed += delta.closed;
-  target.hitlClosed += delta.hitlClosed;
-  target.parentsClosed += delta.parentsClosed;
   target.doneTasks.push(...delta.doneTasks);
   target.reopenedTasks.push(...delta.reopenedTasks);
   target.skipped.push(...delta.skipped);
@@ -89,64 +84,19 @@ export function applyPrOutcome(store, prRow) {
   }
   const state = String(prRow.state ?? "").toUpperCase();
   if (state === "MERGED") {
-    if (!task) return out;
-    const children = openHitlChildren(store, task.id);
-    const parents = isHitlChild(task) ? hitlParents(store, task.id) : [];
-    const needsWork = task.status !== "done" || children.length > 0;
-    if (!needsWork) return out;
+    if (!task || task.status === "done") return out;
     const displaced = task.status === "in_progress" && task.assignee_agent
       ? ` (displaced ${task.assignee_agent})`
       : "";
     const label = prRow.title ?? "";
-    const attachTarget = children[0]?.id ?? task.id;
-    if (prRow.url) {
-      store.artifact.add({
-        itemId: attachTarget,
-        kind: "pr",
-        uri: prRow.url,
-        label: `PR #${prRow.number}`,
-      });
-    }
-    for (const child of children) {
-      if (child.status === "done" || child.status === "cancelled") continue;
-      store.task.update(child.id, {
-        status: "done",
-        result_summary: `merged via PR #${prRow.number}: ${label}`,
-        actor: "merge-detector",
-        note: `merged: PR #${prRow.number}`,
-      });
-      out.doneTasks.push(child.id);
-      out.hitlClosed++;
-    }
-    if (task.status !== "done") {
-      store.task.update(task.id, {
-        status: "done",
-        result_summary: `merged via PR #${prRow.number}: ${label}`,
-        actor: "merge-detector",
-        note: `merged: PR #${prRow.number}${displaced}`,
-      });
-      out.doneTasks.push(task.id);
-    }
+    store.task.update(task.id, {
+      status: "done",
+      result_summary: `merged via PR #${prRow.number}: ${label}`,
+      actor: "merge-detector",
+      note: `merged: PR #${prRow.number}${displaced}`,
+    });
+    out.doneTasks.push(task.id);
     store.task.resumeDependencyWaits();
-    const waiting = new Map();
-    for (const parent of parents) waiting.set(parent.id, parent);
-    for (const child of children) {
-      for (const parent of hitlParents(store, child.id)) waiting.set(parent.parent_id ?? parent.id, parent);
-    }
-    for (const parent of waiting.values()) {
-      const cur = store.task.get(parent.id);
-      if (!cur || cur.status === "done" || cur.status === "cancelled" || cur.status === "in_progress") continue;
-      if (!depsResolved(store, cur.id)) continue;
-      store.task.update(cur.id, {
-        status: "done",
-        result_summary: `closed via HITL child (PR #${prRow.number})`,
-        actor: "merge-detector",
-        note: `closed via HITL child: PR #${prRow.number}`,
-      });
-      out.doneTasks.push(cur.id);
-      out.parentsClosed++;
-      store.task.resumeDependencyWaits();
-    }
     out.merged++;
     return out;
   }

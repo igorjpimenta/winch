@@ -24,7 +24,6 @@ import {
 import { createCore, jsonIn, MAX_ATTEMPTS } from "./core.js";
 import { createItemApi } from "./items.js";
 import { createAttemptApi } from "./attempts.js";
-import { createArtifactApi } from "./artifacts.js";
 import { createEpicApi } from "./epics.js";
 import { createStoryApi } from "./stories.js";
 import { createTaskApi } from "./tasks.js";
@@ -73,7 +72,6 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   apis.capability = createCapabilityApi({ core, capabilities, getStore: () => store });
   apis.item = createItemApi({ core, apis });
   apis.attempt = createAttemptApi({ core });
-  apis.artifact = createArtifactApi({ core });
   apis.epic = createEpicApi({ core, apis });
   apis.story = createStoryApi({ core, apis });
 
@@ -141,7 +139,6 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
       get(id) { return db.prepare("SELECT * FROM work_sessions WHERE id=?").get(id) ?? null; },
       forItem(itemId) { return db.prepare("SELECT * FROM work_sessions WHERE item_id=? ORDER BY created_at DESC").all(itemId); },
     },
-    artifact: apis.artifact,
     event: apis.event,
     admission: apis.admission,
     delivery: apis.delivery,
@@ -167,7 +164,7 @@ export function createStore({ dbPath, logger, config: explicitConfig, notifyDisp
   core.setEventHook((eventId) => {
     const row = core.eventById(eventId);
     if (!row) return;
-    observe(store, toEventMessage(store, row, { includeArtifacts: false }), row.created_at ?? Date.now());
+    observe(store, toEventMessage(store, row), row.created_at ?? Date.now());
     scheduleNotify();
   });
 

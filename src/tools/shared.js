@@ -88,46 +88,16 @@ export function warningFields(list) {
   return { warnings };
 }
 
-// Artifacts upstream tasks recorded on this story: addArtifact events,
-// explicit artifact rows, and done-result artifact lists, deduped.
-export function collectStoryArtifacts(store, storyId) {
-  const out = new Set();
-  const story = store.item.get(storyId);
-  if (!story) return [];
-  const tasks = store.item.tree(storyId).filter((r) => r.kind === "task");
-  for (const t of tasks) {
-    for (const e of store.event.listFor(t.id)) {
-      if (typeof e.note === "string" && e.note.startsWith("artifact:")) {
-        out.add(e.note.slice("artifact:".length).trim());
-      }
-    }
-    for (const a of store.artifact.listFor(t.id)) out.add(a.uri);
-    const m = t.result_summary ? t.result_summary.match(/\nartifacts: (.+)$/) : null;
-    if (m) for (const a of m[1].split(",")) out.add(a.trim());
-  }
-  return [...out].filter(Boolean);
-}
-
-// Rendered exclusively from store rows (task/story/epic/artifact events).
+// Rendered exclusively from store rows (task/story/epic/events).
 // No session history, call params, or conversation content can enter this
 // string — that is the handoff contract: a receiver prompt is a projection
 // of the store, nothing else.
-export function renderReceiverPrompt({ task, story, epic, artifacts }) {
+export function renderReceiverPrompt({ task, story, epic }) {
   const parts = [
     `# Task: ${task.title}`,
     task.description ? `## Context\n${task.description}` : null,
     `## Acceptance\n${story?.acceptance ?? "(none recorded)"}`,
-    `## Upstream artifacts\n${artifacts.length ? artifacts.map((a) => `- ${a}`).join("\n") : "(none yet)"}`,
     `## Parent\n${epic?.title ?? "(none)"} — ${story?.title ?? "(none)"}`,
-    `## PR protocol (mandatory when opening a pull request)\n` +
-    `1. Write a real PR description (what changed, why, how it was verified); never put backlog item ids or\n` +
-    `   Backlog:/Backlog-Task: markers in the PR title or body — Winch keeps the task link in its own database.\n` +
-    `2. Attach the PR while in_progress — never at done:\n` +
-    `   backlog_update({ taskId, addArtifact: "<pr-url>", addArtifactKind: "pr" })\n` +
-    `   or open it through the GitHub plugin's repo pr_open verb, which records the link in Winch's database.\n` +
-    `   This spawns the human review child and parks this task on it.\n` +
-    `3. Never call backlog_done while a HITL child is open — the human merge\n` +
-    `   resolves the child; the GitHub plugin sync then closes this task.`,
   ];
   return parts.filter(Boolean).join("\n\n");
 }

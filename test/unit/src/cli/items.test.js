@@ -111,7 +111,7 @@ test("runNext lists agent-ready tasks and excludes human HITL work", (t) => {
   assert.equal(rows[0].epic, epic.id);
 });
 
-test("runHitl lists open HITL children, dedupes parent artifacts and filters status", (t) => {
+test("runHitl lists open HITL children, their parents, and filters status", (t) => {
   const { logs } = capture(t);
   const child = {
     id: "TASK-1",
@@ -138,16 +138,6 @@ test("runHitl lists open HITL children, dedupes parent artifacts and filters sta
         return [child, doneChild];
       },
     },
-    artifact: {
-      listFor(id) {
-        if (id === "TASK-1") return [{ kind: "pr", uri: "u1", label: "PR" }];
-        if (id === "TASK-P") return [
-          { kind: "pr", uri: "u1", label: "duplicate" },
-          { kind: "doc", uri: "u2", label: "spec" },
-        ];
-        return [];
-      },
-    },
     dep: {
       listIncoming(id) {
         return id === "TASK-1" ? [{ from_id: "TASK-P" }] : [];
@@ -165,7 +155,7 @@ test("runHitl lists open HITL children, dedupes parent artifacts and filters sta
   assert.equal(rows.length, 1);
   assert.equal(rows[0].taskId, "TASK-1");
   assert.deepEqual(rows[0].parents.map((p) => p.id), ["TASK-P"]);
-  assert.deepEqual(rows[0].artifacts.map((a) => [a.uri, a.via ?? null]), [["u1", null], ["u2", "TASK-P"]]);
+  assert.equal(Object.hasOwn(rows[0], "artifacts"), false);
   assert.equal(closed, true);
 
   const store2 = { ...store, close() { closed = true; } };
@@ -173,7 +163,7 @@ test("runHitl lists open HITL children, dedupes parent artifacts and filters sta
   assert.deepEqual(JSON.parse(logs[1]).map((r) => r.taskId), ["TASK-2"]);
 });
 
-test("runHitl resolve closes an artifact HITL child and rejects flags/unknowns", async (t) => {
+test("runHitl resolve closes a human-assigned HITL task and rejects flags/unknowns", async (t) => {
   const { logs, errors, exits } = capture(t);
   const store = tempStore(t);
   const epic = store.epic.create({ title: "E" });
@@ -192,7 +182,7 @@ test("runHitl resolve closes an artifact HITL child and rejects flags/unknowns",
     assigned: "human",
     assigneeHarness: "human_in_the_loop",
     executionKind: "gate",
-    childKey: "hitl:pr:test",
+    childKey: "hitl:human:test",
   });
   store.dep.addRaw({ fromId: parent.id, toId: child.id });
   const close = store.close.bind(store);
@@ -217,22 +207,22 @@ test("runHitl resolve closes an artifact HITL child and rejects flags/unknowns",
   assert.match(errors.at(-1), /is not a HITL child/);
   assert.equal(closed, true);
 
-  const artifactFlags = tempStore(t);
-  const artEpic = artifactFlags.epic.create({ title: "E2" });
-  const artStory = artifactFlags.story.create({ epicId: artEpic.id, title: "S2", status: "in_progress" });
-  const artChild = artifactFlags.task.create({
-    storyId: artStory.id, title: "Review2", status: "ready",
+  const humanFlags = tempStore(t);
+  const humanEpic = humanFlags.epic.create({ title: "E2" });
+  const humanStory = humanFlags.story.create({ epicId: humanEpic.id, title: "S2", status: "in_progress" });
+  const humanChild = humanFlags.task.create({
+    storyId: humanStory.id, title: "Review2", status: "ready",
     assigned: "human", assigneeHarness: "human_in_the_loop", executionKind: "gate",
   });
-  const closeArt = artifactFlags.close.bind(artifactFlags);
-  artifactFlags.close = () => {};
+  const closeHuman = humanFlags.close.bind(humanFlags);
+  humanFlags.close = () => {};
   await assert.rejects(
-    () => runHitlResolve({ rest: [artChild.id, "--approve"], openStore: () => artifactFlags }),
+    () => runHitlResolve({ rest: [humanChild.id, "--approve"], openStore: () => humanFlags }),
     /exit:2/,
   );
   assert.match(errors.at(-1), /flags_not_allowed/);
-  assert.equal(artifactFlags.task.get(artChild.id).status, "ready");
-  closeArt();
+  assert.equal(humanFlags.task.get(humanChild.id).status, "ready");
+  closeHuman();
 
   await assert.rejects(
     () => runHitlResolve({ rest: ["TASK-404"], openStore: () => ({ task: { get() { return null; } }, close() {} }) }),

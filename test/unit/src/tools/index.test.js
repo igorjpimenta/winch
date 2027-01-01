@@ -80,27 +80,14 @@ test("backlog_accept_wake takes the planner lease once and fences the stale epoc
 
 // Cross-tool integration: the paths that only work when the modules agree.
 
-test("a claim carries the store-only handoff: acceptance, artifacts, receiver prompt", async () => {
+test("a claim carries the store-only handoff: acceptance and receiver prompt", async () => {
   const { story, task } = h.seedReadyTask();
-  h.store.db.prepare("INSERT INTO item_events(item_id,from_status,to_status,actor,note,created_at) VALUES(?,?,?,?,?,?)")
-    .run(task.id, "ready", "ready", "atlas", "artifact: https://example.test/upstream", Date.now());
   const res = await h.call("backlog_claim", { taskId: task.id });
   const body = JSON.parse(res.content[0].text);
   assert.equal(body.handoff.acceptance_criteria, "AC-1");
-  assert.deepEqual(body.handoff.artifacts, ["https://example.test/upstream"]);
+  assert.equal(Object.hasOwn(body.handoff, "artifacts"), false);
   assert.match(body.handoff.receiverPrompt, /## Acceptance\nAC-1/);
   assert.ok(story.id);
-});
-
-test("an artifact added mid-flight reaches the next claim on the story", async () => {
-  const { story, task } = h.seedReadyTask();
-  const next = h.store.task.create({ storyId: story.id, title: "next", status: "ready", executionKind: "manual", assigned: "atlas", assigneeHarness: "test" });
-  await h.call("backlog_claim", { taskId: task.id });
-  await h.call("backlog_update", { taskId: task.id, addArtifact: "https://example.test/mid" });
-  await h.call("backlog_done", { taskId: task.id, resultSummary: "done" });
-  const claimed = await h.call("backlog_claim", { taskId: next.id });
-  const body = JSON.parse(claimed.content[0].text);
-  assert.ok(body.handoff.artifacts.includes("https://example.test/mid"));
 });
 
 test("plan → claim → done makes the dependent task claimable by its own worker", async () => {

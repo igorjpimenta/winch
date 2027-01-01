@@ -2,9 +2,9 @@
 
 **Promise.** An optional winch plugin that extends the core `repo` capability
 for `github.com` repositories: REST `create` with bind/worktree checkout,
-token-authenticated HTTPS `push`, idempotent `pr_open` with automatic
-review/HITL attachment, and `sync` plus a leased background poll that applies
-merged and closed-unmerged PR outcomes. Every GitHub operation runs through
+token-authenticated HTTPS `push`, idempotent `pr_open` that records the PR
+link, and `sync` plus a leased background poll that applies merged and
+closed-unmerged PR outcomes. Every GitHub operation runs through
 the plugin; `gh` is not required or invoked.
 
 ## Install and enable
@@ -148,7 +148,7 @@ is no separate `github` capability and no standalone GitHub CLI for verbs:
 |---|---|
 | `create` | creates a repository with `POST /user/repos` or `POST /orgs/{owner}/repos` (defaults: `private: true`, `auto_init: true`, `checkout: true`; optional `description`), refuses a task that is already bound before calling GitHub, registers and binds the canonical `github.com/<owner>/<repo>` remote using the API `default_branch`, then checks out the task worktree with the token in git's ephemeral `GIT_CONFIG_COUNT` header env (no `gh`, no credential helper, no token in URLs/argv/errors). `checkout: false` stops after bind; `auto_init: false` requires `checkout: false`. A REST `401` refreshes once and retries, then invalidates with `token_rejected` |
 | `push` | pushes `HEAD:refs/heads/<branch>` to `https://github.com/<owner>/<repo>.git`; the token rides only in the child git environment's ephemeral config header (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`), never argv, config files, URLs or errors. No `--force` exists in v1 |
-| `pr_open` | requires the remote branch to already exist (it never pushes); rejects caller `Backlog:`/`Backlog-Task:`/`Release:` marker lines; requires a non-empty Markdown `body` when creating a PR (what changed, why, how it was verified; follow the repository's PR template when present) and never appends winch item ids or markers; finds/updates an existing open PR for the branch or creates one, stores the epic/task link in `github_pull_requests` in winch's database, upserts the PR row and attaches the `pr` artifact through core `attachArtifact` (idempotent HITL review child) |
+| `pr_open` | requires the remote branch to already exist (it never pushes); rejects caller `Backlog:`/`Backlog-Task:`/`Release:` marker lines; requires a non-empty Markdown `body` when creating a PR (what changed, why, how it was verified; follow the repository's PR template when present) and never appends winch item ids or markers; finds/updates an existing open PR for the branch or creates one, stores the epic/task link in `github_pull_requests` in winch's database, upserts the PR row |
 | `sync` | immediately syncs the task's bound GitHub repo through the shared REST cursor/outcome core, without requiring a local worktree or the poll lease |
 
 ```mermaid
@@ -158,9 +158,9 @@ flowchart LR
   B --> CO["checkout worktree<br/>token in ephemeral GIT_CONFIG env"]
   CO --> P["push<br/>HEAD:refs/heads/branch"]
   P --> PR["pr_open<br/>find or update open PR, or create"]
-  PR --> H["Upsert PR row, attach pr artifact<br/>and HITL review child"]
+  PR --> H["Upsert PR row"]
   H --> M{"PR outcome via sync or poll"}
-  M -->|merged| S["Mark task and HITL child done<br/>cascade ready parents"]
+  M -->|merged| S["Mark task done<br/>resume dependency waits"]
   M -->|closed unmerged| R["Reopen task ready or backlog"]
   M -->|still open| O["Keep task in progress"]
 ```
@@ -212,7 +212,7 @@ closed-PR pages are read newest first with a per-repo `updated_at` cursor and
 60-second overlap; `403`/`429` persist backoff from `Retry-After`/reset headers
 without advancing the cursor; expiring tokens refresh before a tick and
 rejected refresh credentials disable the plugin; `401` invalidates the token.
-Applied outcomes close merged tasks/HITL children and cascade ready parents, or
+Applied outcomes close merged tasks and resume dependency waits, or
 reopen closed-unmerged tasks per the core rules. PR task links live only in
 `github_pull_requests.epic_id` and `task_id`; sync preserves existing links when
 it updates rows and never parses PR bodies for markers. No tag, epic release,
@@ -238,7 +238,7 @@ flowchart LR
   M -->|other error| P["Record error and keep cursor"]
   M -->|200| Q["Upsert PR rows and apply outcome"]
   Q --> R{"PR state"}
-  R -->|MERGED| S["Close task and HITL children<br/>cascade ready parents"]
+  R -->|MERGED| S["Close task<br/>resume dependency waits"]
   R -->|CLOSED unmerged| T["Reopen task ready or backlog"]
   R -->|OPEN| U["Record row only"]
   S --> V["Advance cursor and last_synced_at"]
@@ -280,7 +280,7 @@ flowchart LR
 | `repo-extension.js` | verb schemas/actions and the `github` read extension |
 | `repo-create.js` | REST repository create, bind and token-authenticated checkout |
 | `git-push.js` | token-env HTTPS git push and redaction |
-| `pr.js` | REST PR lookup/create/update, body validation, PR rows and artifact attach |
+| `pr.js` | REST PR lookup/create/update, body validation and PR rows |
 | `sync.js` | REST closed-PR sync, cursor/backoff and merge/close outcomes |
 | `poll.js` | server task, SQLite lease and poll cycles |
 | `core.js` | the sole `@igorjpimenta/winch` public-root import |

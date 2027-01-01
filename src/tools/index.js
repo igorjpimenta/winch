@@ -20,7 +20,7 @@ import { createReadTools } from "./read.js";
 import { createReportTools } from "./report.js";
 
 export { TOOL_DEFS } from "./definitions.js";
-export { collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
+export { renderReceiverPrompt } from "./shared.js";
 
 export function createToolHandlers(store, logger) {
   const baseConfig = store.config;

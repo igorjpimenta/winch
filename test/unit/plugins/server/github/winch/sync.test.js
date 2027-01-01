@@ -10,7 +10,6 @@ import {
   syncRepo,
 } from "../../../../../../plugins/server/github/winch/sync.js";
 import { HOST, evaluateCredentials, parseTokenKey, writeTokenRow } from "../../../../../../plugins/server/github/winch/tokens.js";
-import { attachArtifact } from "../../../../../../plugins/server/github/winch/core.js";
 import {
   TOKEN_KEY,
   fakeFetch,
@@ -76,30 +75,23 @@ test("listGitHubRepos returns only github.com repo rows", async (t) => {
   ]);
 });
 
-test("applyPrOutcome closes merged task and its HITL child once and adds the PR artifact", async (t) => {
+test("applyPrOutcome closes the merged task once", async (t) => {
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
   const url = "https://github.com/acme/site/pull/42";
-  attachArtifact(store, { itemId: task.id, kind: "pr", uri: url, label: "PR #42" });
-  const child = store.item.byChild(task.story_id, `hitl:pr:${url}`, 0);
-  assert.ok(child);
   const row = {
     host: HOST, owner: "acme", repo: "site", number: 42, url, state: "MERGED",
     title: "Task", head: "winch/x", base: "main", epic_id: task.epic_id, task_id: task.id,
   };
   const first = applyPrOutcome(store, row);
   assert.equal(first.merged, 1);
-  assert.equal(first.hitlClosed, 1);
-  assert.equal(first.doneTasks.includes(child.id), true);
-  assert.equal(first.doneTasks.includes(task.id), true);
-  assert.equal(store.task.get(child.id).status, "done");
+  assert.equal(first.hitlClosed, undefined);
+  assert.deepEqual(first.doneTasks, [task.id]);
   assert.equal(store.task.get(task.id).status, "done");
   assert.match(store.task.get(task.id).result_summary, /merged via PR #42/);
-  assert.equal(store.artifact.listFor(task.id).length, 1);
   const second = applyPrOutcome(store, row);
   assert.equal(second.merged, 0);
   assert.deepEqual(second.doneTasks, []);
-  assert.equal(store.artifact.listFor(task.id).length, 1);
 });
 
 test("applyPrOutcome reopens closed unmerged tasks and dissolves blocked gates", async (t) => {

@@ -88,29 +88,16 @@ export function runHitl({ rest, openStore }) {
           : t.status !== "done" && t.status !== "cancelled"
       ))
       .map(({ t, approval }) => {
-        const artifacts = store.artifact.listFor(t.id);
         const parents = store.dep.listIncoming(t.id)
           .map((e) => store.task.get(e.from_id))
           .filter(Boolean)
           .map((p) => ({ id: p.id, title: p.title, status: p.status }));
-        // artifacts.uri is globally unique — a PR attached before spawn
-        // sits on the parent; surface both so the reviewer finds the link.
-        const parentUris = new Set(artifacts.map((a) => a.uri));
-        for (const p of store.dep.listIncoming(t.id)) {
-          for (const a of store.artifact.listFor(p.from_id)) {
-            if (!parentUris.has(a.uri)) {
-              artifacts.push({ ...a, via: p.from_id });
-              parentUris.add(a.uri);
-            }
-          }
-        }
         const base = {
           taskId: t.id,
           title: t.title,
           status: t.status,
           acceptance: t.acceptance,
           executionKind: t.execution_kind ?? null,
-          artifacts: artifacts.map((a) => ({ kind: a.kind, uri: a.uri, label: a.label, via: a.via })),
           parents,
         };
         if (!approval) return base;
@@ -240,14 +227,14 @@ export async function runHitlResolve({ rest, openStore }) {
 
     if (values.approve || values.deny) {
       failJson(
-        `winch hitl resolve: ${taskId} is an artifact HITL child; --approve/--deny apply to approval tasks only`,
+        `winch hitl resolve: ${taskId} is a human-assigned HITL task; --approve/--deny apply to approval tasks only`,
         { reason: "flags_not_allowed", taskId },
         2,
       );
     }
     if (!isHitlChild(task)) {
       failJson(
-        `winch hitl resolve: ${taskId} is not a HITL child (assignee ${task.assignee_agent ?? "none"}) — only human-assigned review children resolve here`,
+        `winch hitl resolve: ${taskId} is not a HITL child (assignee ${task.assignee_agent ?? "none"}) — only human-assigned tasks resolve here`,
         { reason: "not_hitl", taskId },
         2,
       );

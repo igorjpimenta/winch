@@ -1,5 +1,5 @@
 // schema.js — one recursive item tree with lifecycle,
-// attempts, sessions, artifacts and an append-only ledger.
+// attempts, sessions and an append-only ledger.
 //
 // Drizzle owns the table/column types, constraints, indexes, generated
 // columns and relations; drizzle-kit generates the SQL in .migrations/ from
@@ -266,22 +266,6 @@ export const attempts = sqliteTable("attempts", {
   index("idx_attempt_session").on(table.sessionId),
   uniqueIndex("uq_attempt_live").on(table.itemId).where(sql`${table.endedAt} IS NULL`),
   index("idx_attempts_expiry").on(table.status, table.expiresAt),
-]);
-
-export const artifacts = sqliteTable("artifacts", {
-  id: text("id").primaryKey(),
-  itemId: text("item_id").notNull().references(() => items.id, { onDelete: "cascade" }),
-  attemptId: text("attempt_id").references(() => attempts.id, { onDelete: "set null" }),
-  kind: text("kind").notNull(),
-  uri: text("uri").notNull(),
-  sha256: text("sha256"),
-  label: text("label"),
-  createdAt: integer("created_at").notNull(),
-  deletedAt: integer("deleted_at"),
-}, (table) => [
-  uniqueIndex("uq_artifacts_uri").on(table.uri),
-  index("idx_artifacts_item").on(table.itemId),
-  index("idx_artifacts_attempt").on(table.attemptId),
 ]);
 
 export const itemEvents = sqliteTable("item_events", {

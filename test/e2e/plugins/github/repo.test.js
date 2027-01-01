@@ -45,7 +45,6 @@ test("repo create, push, pr_open, and merged sync work through MCP without gh", 
 
   let taskId;
   let epicId;
-  let childIdBeforePr;
   await withStore(home, dbPath, (store) => {
     const { epic, task } = seedTask(store);
     taskId = task.id;
@@ -196,13 +195,8 @@ test("repo create, push, pr_open, and merged sync work through MCP without gh", 
     const prRow = store.db.prepare("SELECT * FROM github_pull_requests WHERE number=7").get();
     assert.equal(prRow.task_id, taskId);
     assert.equal(prRow.epic_id, epicId);
-    const artifact = store.artifact.listFor(taskId).find((a) => a.kind === "pr");
-    assert.equal(artifact.uri, "https://github.com/acme/site/pull/7");
-    const child = store.dep.listOutgoing(taskId)
-      .map((edge) => store.task.get(edge.to_id))
-      .find((task) => task?.assignee_agent === "human");
-    assert.ok(child);
-    childIdBeforePr = child.id;
+    assert.equal(store.task.get(taskId).status, "in_progress");
+    assert.equal(store.item.list({ kind: "task" }).filter((row) => row.assignee_agent === "human").length, 0);
   });
 
   const synced = jsonCall(await callTool(mcp.client, "backlog_capability_prepare", {
@@ -213,14 +207,13 @@ test("repo create, push, pr_open, and merged sync work through MCP without gh", 
   }, { session: "ses-push" }), "sync");
   assert.equal(synced.scanned, 1);
   assert.equal(synced.outcomes.merged, 1);
-  assert.equal(synced.outcomes.hitlClosed, 1);
+  assert.equal(Object.hasOwn(synced.outcomes, "hitlClosed"), false);
   assert.ok(synced.outcomes.doneTasks.includes(taskId));
-  assert.ok(synced.outcomes.doneTasks.includes(childIdBeforePr));
   await mcp.stop();
 
   await withStore(home, dbPath, (store) => {
     assert.equal(store.task.get(taskId).status, "done");
-    assert.equal(store.task.get(childIdBeforePr).status, "done");
+    assert.equal(store.item.list({ kind: "task" }).filter((row) => row.assignee_agent === "human").length, 0);
     assert.equal(store.db.prepare("SELECT state FROM github_pull_requests WHERE number=7").get().state, "MERGED");
   });
 

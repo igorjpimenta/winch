@@ -1,7 +1,7 @@
 // read.js — one read tool, any level: epic, story or task. The row's `kind`
 // selects the level.
 import { depsResolved } from "../store/deps/policy.js";
-import { ok, err, collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
+import { ok, err, renderReceiverPrompt } from "./shared.js";
 import { isApprovalTask } from "../hitl.js";
 
 export function createReadTools({ store, logger }) {
@@ -13,7 +13,6 @@ export function createReadTools({ store, logger }) {
     assigned: t.assignee_agent ?? null,
     tags: t.tags?.length ? t.tags : null,
     result_summary: t.result_summary ?? null,
-    artifacts: store.artifact.listFor(t.id).map((a) => a.uri),
   });
 
   return {
@@ -55,7 +54,6 @@ export function createReadTools({ store, logger }) {
               story: { id: story.id, title: story.title, description: story.description, acceptance: story.acceptance, status: story.status, priority: story.priority },
               epic: epic ? { id: epic.id, title: epic.title, acceptance: epic.acceptance, status: epic.status } : null,
               tasks: store.item.tree(story.id).filter((r) => r.kind === "task").map(taskView),
-              artifacts: collectStoryArtifacts(store, story.id),
             }),
             { status: "ok", agentId: identity.agent, level: "story", id: story.id }
           );
@@ -66,7 +64,6 @@ export function createReadTools({ store, logger }) {
         const epic = task.epic_id ? store.epic.get(task.epic_id) : null;
         const parent = task.parent_id ? store.item.get(task.parent_id) : null;
         const approval = isApprovalTask(task) ? (store.approval?.getByHitlItemId?.(task.id) ?? null) : null;
-        const artifacts = story ? collectStoryArtifacts(store, story.id) : [];
         const requiredTags = Array.isArray(task.tags) && task.tags.length > 0
           ? task.tags
           : Array.isArray(story?.tags) && story.tags.length > 0 ? story.tags : [];
@@ -94,11 +91,10 @@ export function createReadTools({ store, logger }) {
             story: story ? { id: story.id, title: story.title, description: story.description, acceptance: story.acceptance, status: story.status, priority: story.priority } : null,
             epic: epic ? { id: epic.id, title: epic.title, description: epic.description, acceptance: epic.acceptance, status: epic.status, priority: epic.priority } : null,
             ...(approval ? { approval } : {}),
-            artifacts,
             dependencies: deps,
             readiness: { ready: blockers.length === 0, blockers, requiresTags: requiredTags, assignedTo: task.assignee_agent ?? null },
             recentEvents: store.event.listFor(task.id).slice(-10).map((e) => ({ id: e.id, kind: e.kind, actor: e.actor, note: e.note, at: e.created_at })).reverse(),
-            brief: story ? renderReceiverPrompt({ task, story, epic, artifacts }) : null,
+            brief: story ? renderReceiverPrompt({ task, story, epic }) : null,
           }),
           { status: "ok", agentId: identity.agent, level: "task", id: task.id }
         );

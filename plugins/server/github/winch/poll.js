@@ -1,6 +1,6 @@
 // poll.js — background PR poll task and the SQLite-backed single-poller
 // lease. Only the lease holder scans repos; every applied mutation is
-// idempotent so lease expiry handoff cannot duplicate closures or artifacts.
+// idempotent so lease expiry handoff cannot duplicate closures.
 
 import crypto from "node:crypto";
 import { ensureFreshCredentials, refreshStoredCredentials } from "./oauth.js";

@@ -197,7 +197,7 @@ test("openPullRequest refuses a missing remote branch and points at push", async
   assert.equal(mock.calls.some((c) => c.method === "POST" || c.method === "PATCH"), false);
 });
 
-test("openPullRequest creates a PR once with prose body, database link, artifact and HITL child", async (t) => {
+test("openPullRequest creates a PR once with prose body and database link", async (t) => {
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
   const row = bindGithubTask(store, task);
@@ -227,18 +227,11 @@ test("openPullRequest creates a PR once with prose body, database link, artifact
   assert.equal(saved.epic_id, task.epic_id);
   assert.equal(saved.task_id, task.id);
   assert.equal(saved.state, "OPEN");
-  const artifacts = store.artifact.listFor(task.id);
-  assert.equal(artifacts.length, 1);
-  assert.equal(artifacts[0].kind, "pr");
-  assert.equal(artifacts[0].uri, "https://github.com/acme/site/pull/42");
-  const child = store.item.byChild(task.story_id, `hitl:pr:${artifacts[0].uri}`, 0);
-  assert.ok(child);
-  assert.equal(child.assignee_agent, "human");
-  assert.equal(child.assignee_harness, "human_in_the_loop");
-  assert.ok(store.dep.get(task.id, child.id));
+  assert.equal(store.task.list({ storyId: task.story_id }).length, 1);
+  assert.equal(store.task.get(task.id).status, "in_progress");
 });
 
-test("openPullRequest updates an existing PR only when fields change and attaches once", async (t) => {
+test("openPullRequest updates an existing PR only when fields change", async (t) => {
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
   bindGithubTask(store, task);
@@ -261,7 +254,6 @@ test("openPullRequest updates an existing PR only when fields change and attache
 
   const patchesAfterFirst = mock.calls.filter((c) => c.method === "PATCH").length;
   const childrenAfterFirst = store.db.prepare("SELECT COUNT(*) AS n FROM items").get().n;
-  const artifactsAfterFirst = store.artifact.listFor(task.id).length;
 
   const second = await openPullRequest({
     store, itemId: task.id, args: {}, state: { token: "gho_t" }, fetchImpl: mock.fetchImpl, now: () => 200,
@@ -270,7 +262,6 @@ test("openPullRequest updates an existing PR only when fields change and attache
   assert.equal(second.created, false);
   assert.equal(mock.calls.filter((c) => c.method === "PATCH").length, patchesAfterFirst);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM items").get().n, childrenAfterFirst);
-  assert.equal(store.artifact.listFor(task.id).length, artifactsAfterFirst);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests").get().n, 1);
 });
 
@@ -319,10 +310,9 @@ test("openPullRequest handles create race 422 by adopting the winning PR", async
   assert.equal(result.created, false);
   assert.equal(result.updated, false);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM github_pull_requests WHERE number=8").get().n, 1);
-  assert.equal(store.artifact.listFor(task.id).length, 1);
 });
 
-test("openPullRequest refuses non-in_progress tasks without an attached artifact", async (t) => {
+test("openPullRequest refuses non-in_progress tasks", async (t) => {
   const { store } = await makePluginStore(t);
   const { task } = seedTask(store);
   bindGithubTask(store, task);

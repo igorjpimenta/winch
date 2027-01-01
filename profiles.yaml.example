@@ -73,11 +73,11 @@ profiles:
       backlog_accept_wake: {}
       backlog_get: {}
       backlog_update:
-        allow: [taskId, attemptId, leaseEpoch, heartbeat, progressSummary, comment, addArtifact, addArtifactKind]
+        allow: [taskId, attemptId, leaseEpoch, heartbeat, progressSummary, comment]
       backlog_block:
         allow: [taskId, reason, attemptId, leaseEpoch, gateType, blockedBy]
       backlog_done:
-        allow: [taskId, attemptId, leaseEpoch, resultSummary, artifacts]
+        allow: [taskId, attemptId, leaseEpoch, resultSummary]
       backlog_delegate:
         allow: [taskId, agent, title, childKey, visitSeq, description, acceptance, tags, executionKind, executionArgs, reason]
       backlog_capability_read:

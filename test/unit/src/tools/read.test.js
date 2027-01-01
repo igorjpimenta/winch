@@ -41,17 +41,16 @@ test("a task read explains why it is not ready for this agent", async () => {
   assert.equal(foreign.level, "task");
 });
 
-test("a story read returns its tasks, parent epic and artifacts", async () => {
+test("a story read returns its tasks and parent epic", async () => {
   const { epic, story, task } = h.seedReadyTask();
-  h.store.db.prepare("INSERT INTO item_events(item_id,from_status,to_status,actor,note,created_at) VALUES(?,?,?,?,?,?)")
-    .run(task.id, "ready", "ready", "atlas", "artifact: https://example.test/a", Date.now());
   const res = await h.call("backlog_get", { id: story.id });
   assert.equal(res.details.level, "story");
   const body = JSON.parse(res.content[0].text);
   assert.equal(body.story.acceptance, "AC-1");
   assert.equal(body.epic.id, epic.id);
   assert.equal(body.tasks.length, 1);
-  assert.deepEqual(body.artifacts, ["https://example.test/a"]);
+  assert.equal(body.tasks[0].id, task.id);
+  assert.equal(Object.hasOwn(body, "artifacts"), false);
 });
 
 test("an epic read returns the tree a reviewer needs", async () => {
