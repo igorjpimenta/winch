@@ -70,8 +70,8 @@ actions, invalid verb metadata and duplicate read keys when reads merge.
 Extensions use the same verb classes, argument validation, ownership gates and
 result envelope as core verbs. A plugin cannot create a new capability; it
 extends one that exists. Core returns its public plugin surface from
-`@igorjpimenta/winch` (`src/index.js`), including artifact and generic HITL
-helpers; plugins never import core internals.
+`@igorjpimenta/winch` (`src/index.js`), including the version constant and
+`depsResolved`; plugins never import core internals.
 
 ## Migrations
 

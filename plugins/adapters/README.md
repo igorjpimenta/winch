@@ -172,7 +172,7 @@ Two more rows matter to the dispatcher:
 - `epic.completed` — one row per close cycle, written when the epic's last
   story closes (each story closes when its last task does). Wake
   `epics.created_by` with the epic id; the planner calls `backlog_get`,
-  reviews the delivered results and artifacts, and either appends follow-up
+  reviews the delivered results, and either appends follow-up
   tasks (which reopens the epic) or reports it done. Act on each marker once,
   not on every replay.
 

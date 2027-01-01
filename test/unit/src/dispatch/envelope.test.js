@@ -99,12 +99,10 @@ test("a ready birth event does not scan the ready queue", () => {
   }
 });
 
-test("dispatch envelopes skip artifact projection", () => {
+test("dispatch envelopes carry no artifact field", () => {
   const epic = store.epic.create({ title: "E", status: "in_progress" });
   const story = store.story.create({ epicId: epic.id, title: "S", status: "in_progress" });
   const task = store.task.create({ storyId: story.id, title: "T", status: "ready", assigned: "builder", assigneeHarness: "test" });
-  store.artifact.add({ itemId: task.id, kind: "link", uri: "https://example.test/artifact" });
   const row = store.db.prepare("SELECT * FROM item_events WHERE item_id=? ORDER BY id DESC LIMIT 1").get(task.id);
-  assert.deepEqual(toEventMessage(store, row).task.artifacts, ["https://example.test/artifact"]);
-  assert.deepEqual(toEventMessage(store, row, { includeArtifacts: false }).task.artifacts, []);
+  assert.equal(Object.hasOwn(toEventMessage(store, row).task, "artifacts"), false);
 });

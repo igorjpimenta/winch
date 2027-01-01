@@ -169,6 +169,13 @@
       "when": 1797550078817,
       "tag": "0023_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798793702781,
+      "tag": "0024_drop_artifacts",
+      "breakpoints": true
     }
   ]
 }

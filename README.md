@@ -19,8 +19,6 @@ surface.
 - **Dependency DAG** - forward-only deps, cycle-checked, cancelled deps count as resolved.
 - **Webhook wakes** - every work-making transition fans out to consumer webhooks; subscribers wake agents, no polling.
 - **Human gates** - block/resume with gate types; one resume per gate, actor-checked.
-- **Human-gated artifacts** - attaching a `pr`/`release`/`design` artifact spawns a review child for the reserved `human` pair and parks the parent until it resolves.
-- **Content-addressed evidence** - artifacts recorded on close, carried into downstream handoffs.
 
 It is local-first and harness-neutral: OpenCode and OpenClaw ship optional
 adapters, while other harnesses, including Claude Code, connect as generic MCP
@@ -284,11 +282,11 @@ loopback endpoint and starts a claimable session with `opencode run`.
 | `backlog_drop` / `backlog_restore` | disable an epic, story or task that was never claimed, and bring it back; claimed work can only be closed |
 | `backlog_assign` | set an assignee on a task (it claims and delivers) or a story (its owner breaks it into tasks); that row is what wakes the assignee. Null/empty agents are rejected loudly |
 | `backlog_delegate` | split work from a task to another worker (agent or human); each child becomes its own card, the parent parks in `blocked` until all children close, then returns to `ready` for the accountable. `childKey`/`visitSeq` make retries idempotent and start new rounds |
-| `backlog_get` | read an epic, story or task by id - acceptance, results, artifacts, dependencies, readiness |
+| `backlog_get` | read an epic, story or task by id - acceptance, results, dependencies, readiness |
 | `backlog_claim` | claim one task by id, or the highest-priority ready task when the id is omitted; atomic CAS under a lease |
-| `backlog_update` | heartbeat and append progress, comment or artifact to a claimed task; pass the `leaseEpoch` for wake-owned attempts. `addArtifact` accepts a URI or `{uri, kind?, label?}`; kinds in `hitlArtifactKinds` (default `pr`/`release`/`design`) spawn the human review child |
+| `backlog_update` | heartbeat and append progress or a comment to a claimed task; pass the `leaseEpoch` for wake-owned attempts |
 | `backlog_accept_wake` | take the single-flight execution lease for a story/append/review wake before planning |
-| `backlog_done` | close a claimed task with a result; refuses while deps are unmet (`deps_unmet`) or when a HITL artifact is only now being attached (`hitl_at_done`); closing the last task closes its story, and the last story closes the epic and wakes the agent that planned it |
+| `backlog_done` | close a claimed task with a result; refuses while deps are unmet (`deps_unmet`); closing the last task closes its story, and the last story closes the epic and wakes the agent that planned it |
 | `backlog_block` / `backlog_resume` | open a human gate (with optional `gateType` and `blockedBy` dep edge) and resolve it (`actor` optional) |
 
 ## Task lifecycle
@@ -307,24 +305,9 @@ work, but neither value is a caller identity, and agent dispatchers never wake
 it. A block parks it until an operator resumes it; the last task closes its
 story, and the last story closes the epic.
 
-Human-gated artifacts use that same pair. Attaching an artifact whose kind is
-in `hitlArtifactKinds` (`WINCH_HITL_ARTIFACT_KINDS`, default
-`pr,release,design`) while a task is claimed:
-
-1. stores the artifact (URI unique across the store);
-2. spawns a ready child assigned to `human`/`human_in_the_loop`
-   (`execution_kind: gate`, keyed `hitl:<kind>:<uri>` for idempotency);
-3. adds `parent → child` on the dependency DAG and parks the parent in a
-   deps wait — claim and `backlog_done` refuse until the child resolves.
-
 The PR body is ordinary user prose (what changed, why, how it was verified) and
 carries no backlog item ids; the PR-to-task link lives in winch's database and
-the GitHub plugin records it when opening or syncing the PR. The claim
-handoff's `receiverPrompt` states the protocol (attach while `in_progress`,
-never self-complete while a child is open). Resolution is human-only: merge the PR
-and the GitHub plugin's sync/poll closes the child and frees the parent, or
-run `winch hitl resolve <childId> --note "reviewed"` for non-PR kinds. `winch hitl`
-lists the human queue; `winch next` excludes it.
+the GitHub plugin records it when opening or syncing the PR.
 
 MCP profiles can also gate tools or dispatched actions with an `ask` map. An
 ask-marked HTTP call creates a pending human approval task (`execution_kind:
@@ -388,9 +371,9 @@ directory. [Capabilities](src/capabilities/README.md).
 | `serve --mcp http --port N [--host H] [--config JSON\|PATH]` | serve the same tools over Streamable HTTP (shared daemon) |
 | `watch` | one watcher tick (JSON manifest on stdout) |
 | `resume <taskId> [--actor <name>]` | resolve a human gate: blocked to ready |
-| `next` | list the current ready queue (agent work only — human HITL children are excluded) |
-| `hitl [--status S]` | list the human-in-the-loop queue (review children and approval tasks with approval details) |
-| `hitl resolve <itemId> [--approve\|--deny] [--note N]` | decide an approval task (exactly one flag) or close an artifact HITL child (`--note` only) |
+| `next` | list the current ready queue (agent work only — human-assigned work is excluded) |
+| `hitl [--status S]` | list the human-in-the-loop queue (human-assigned tasks and approval tasks with approval details) |
+| `hitl resolve <itemId> [--approve\|--deny] [--note N]` | decide an approval task (exactly one flag) or close a human-assigned HITL task (`--note` only) |
 | `doctor [--fix]` | diagnose plugin manifest pins/installed versions; `--fix` installs exact pinned packages |
 | `plugins <namespace> <subcommand> …` | plugin-provided commands, e.g. `plugins github login\|status\|logout` |
 | `webhook bearer` | generate a dispatch bearer |
@@ -466,7 +449,7 @@ completion is a new ticket linked by dep edge with a `supersedes: ITM-x` note,
 never a rewrite of history.
 
 Rows carry their stored `kind`, the normalized `item` block, and the task-context
-block (`task` with story/epic/acceptance/artifacts) the claim handoff also uses.
+block (`task` with story/epic/acceptance) the claim handoff also uses.
 
 The server never interprets a row - a gate opening is just another event, and
 reminders, digests and dashboards are subscriber code.
@@ -479,7 +462,7 @@ winch's, not the launching harness's.
 Schema lives in `src/store/schema.js` as Drizzle tables. The schema is one recursive
 `items` tree (`kind` = epic/story/task, `parent_id` for nesting), with
 `item_state`, `item_tags`, `item_edges`, `attempts`, `work_sessions`,
-`artifacts`, `item_events`, `admission_queue`, `admission_attempts`,
+`item_events`, `admission_queue`, `admission_attempts`,
 `dispatch_events`, `usage_events`, `tool_events`, `webhook_deliveries`,
 `webhook_delivery_attempts` and `webhooks`. Item ids are opaque; `kind`
 is the discriminator, never an id prefix. `npm run db:generate`
@@ -538,8 +521,7 @@ refuse as likely typos, unknown meta keys are ignored for forward compat.
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits (tick / candidates / blocked list) | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
-| Note caps (progress / result / reason / artifact) | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
-| Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
+| Note caps (progress / result / reason) | `WINCH_NOTE_{PROGRESS,RESULT,REASON}_LIMIT` | 2000 / 4000 / 1000 |
 
 ## Troubleshooting
 

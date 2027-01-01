@@ -41,14 +41,14 @@ test("done rejects a foreign agent and a non-claimed task", async () => {
   assert.equal((await h.call("backlog_done", { taskId: never.task.id, resultSummary: "x" })).details.reason, "not_claimed");
 });
 
-test("done records the result, artifacts and the session", async () => {
+test("done records the result and the session", async () => {
   const { task } = h.seedReadyTask();
   await h.call("backlog_claim", {});
-  const res = await h.call("backlog_done", { taskId: task.id, resultSummary: "shipped", artifacts: ["pr:1"] });
+  const res = await h.call("backlog_done", { taskId: task.id, resultSummary: "shipped" });
   assert.equal(res.details.status, "ok");
   const t = h.store.task.get(task.id);
   assert.equal(t.status, "done");
-  assert.match(t.result_summary, /artifacts: pr:1/);
+  assert.equal(t.result_summary, "shipped");
   const ev = h.store.db.prepare("SELECT * FROM item_events WHERE item_id=? AND kind='task.completed'").get(task.id);
   assert.equal(ev.actor, "atlas");
   assert.equal(h.store.session.get(ev.session_id).session_key, "test:atlas:sess-atlas");

@@ -2,7 +2,7 @@
 import { readyTasks } from "../readiness.js";
 import { identitySessionKey } from "../identity/index.js";
 import { ensureWorkspace } from "../capabilities/workspace/index.js";
-import { ok, err, collectStoryArtifacts, renderReceiverPrompt } from "./shared.js";
+import { ok, err, renderReceiverPrompt } from "./shared.js";
 
 export function createClaimTools({ store, logger }) {
   return {
@@ -34,13 +34,11 @@ export function createClaimTools({ store, logger }) {
             const claimed = store.task.claim({ id: c.task.id, agentId, harness: identity.harness, session: identity.session, sessionKey, watchdogMs: cfg.leaseSeconds * 1000, consumerId: identity.consumer, ownerInstance: identity.instance });
             if (!claimed) continue;
             logger?.info?.(`backlog: ${agentId} claimed ${claimed.id} from the ready queue`);
-            const artifacts = collectStoryArtifacts(store, c.story.id);
             const handoff = {
               reason: "ready-queue claim",
               priority: c.story.priority,
               acceptance_criteria: c.story.acceptance,
-              artifacts,
-              receiverPrompt: renderReceiverPrompt({ task: claimed, story: c.story, epic: c.epic, artifacts }),
+              receiverPrompt: renderReceiverPrompt({ task: claimed, story: c.story, epic: c.epic }),
             };
             return ok(
               JSON.stringify({
@@ -80,7 +78,6 @@ export function createClaimTools({ store, logger }) {
         const claimed = store.task.claim({ id: c.task.id, agentId, harness: identity.harness, session: identity.session, sessionKey, watchdogMs: cfg.leaseSeconds * 1000, consumerId: identity.consumer, ownerInstance: identity.instance });
         if (!claimed) return ok(JSON.stringify({ empty: true, raced: true }), { status: "empty", reason: "claim_raced", agentId, taskId: task.id });
         logger?.info?.(`backlog: ${agentId} claimed ${claimed.id} by id`);
-        const artifacts = collectStoryArtifacts(store, c.story.id);
         return ok(
           JSON.stringify({
             task: claimed,
@@ -90,8 +87,7 @@ export function createClaimTools({ store, logger }) {
               reason: "by-id claim",
               priority: c.story.priority,
               acceptance_criteria: c.story.acceptance,
-              artifacts,
-              receiverPrompt: renderReceiverPrompt({ task: claimed, story: c.story, epic: c.epic, artifacts }),
+              receiverPrompt: renderReceiverPrompt({ task: claimed, story: c.story, epic: c.epic }),
             },
           }),
           { status: "ok", agentId, taskId: claimed.id }

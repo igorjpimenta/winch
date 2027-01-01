@@ -89,21 +89,17 @@ Environment:
 
 Requires OpenClaw ≥ 2026.5.18 (declared as `openclaw.install.minHostVersion`).
 
-## Human artifacts (HITL)
+## Human-in-the-loop (HITL)
 
 This plugin adds no HITL logic — the server owns it. What an OpenClaw session
 needs to know:
 
-- **Agents** get the PR protocol from the claim handoff's `receiverPrompt`:
-  write a real PR description without backlog item ids or markers, attach with
-  `backlog_update({ addArtifact: "<pr-url>", addArtifactKind: "pr" })` (or the
-  GitHub plugin's `pr_open` verb) while `in_progress`, and never `backlog_done`
-  while a review child is open.
-- **Operators** list the human queue with `winch hitl` (not `winch next`,
-  which excludes `human`). Resolve a non-PR child with
-  `winch resolve <taskId> --note "…"`. For PR children, merge on GitHub —
-  `winch resolve <taskId>` (or, for PR children, merge on GitHub so the GitHub
-  plugin's sync closes the child and frees the parent on its next poll).
-- **Wakes never target humans**: the reserved `human`/`human_in_the_loop`
-  pair is excluded from agent wake lists; the gateway will not start a
-  session for a review child.
+- **Approvals** are profile `ask` gates on the HTTP MCP server; a blocked call
+  creates an approval task with `execution_kind: approval`.
+- **Operators** list the human queue with `winch hitl` (not `winch next`, which
+  excludes `human`) and decide approval tasks with
+  `winch hitl resolve <itemId> --approve|--deny`. Human-assigned delegated
+  tasks resolve with `winch hitl resolve <itemId> --note "…"`.
+- **Wakes never target humans**: the reserved `human`/`human_in_the_loop` pair
+  is excluded from agent wake lists; the gateway will not start a session for a
+  human-assigned task.

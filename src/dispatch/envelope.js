@@ -14,7 +14,6 @@
 // Pre-standardization rows still carry `todo` as a task status; map it with
 // `ready` so the append-only history keeps the meaning it was recorded with.
 
-import { collectStoryArtifacts } from "../tools/index.js";
 import { depsResolved } from "../store/deps/policy.js";
 import { HUMAN_AGENT } from "../identity/reserved.js";
 
@@ -48,8 +47,7 @@ export function kindForEvent(row) {
 
 // One envelope shape for history and live rows alike: the stored transition
 // plus the task, story and epic context a subscriber would otherwise fetch
-// once per row. Artifacts come from the same collector the claim handoff
-// uses, so both paths agree on what "the artifacts" means.
+// once per row.
 function unblockedFor(store, row, kind) {
   const terminal = row.to_status === "done" || row.to_status === "cancelled";
   const claims = terminal
@@ -75,7 +73,7 @@ function unblockedFor(store, row, kind) {
   return out;
 }
 
-export function toEventMessage(store, row, { includeArtifacts = true, includeUnblocked = true } = {}) {
+export function toEventMessage(store, row, { includeUnblocked = true } = {}) {
   const kind = kindForEvent(row);
   const item = !row.item_id ? null : store.item.get(row.item_id);
   const itemKind = item?.kind ?? null;
@@ -120,7 +118,6 @@ export function toEventMessage(store, row, { includeArtifacts = true, includeUnb
           story: story ? story.title : null,
           epic: epic ? epic.title : null,
           acceptance: story ? story.acceptance : null,
-          artifacts: includeArtifacts && story ? collectStoryArtifacts(store, story.id) : [],
           assignee: task.assignee_agent,
         }
       : null,

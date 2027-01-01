@@ -21,7 +21,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function addHitlChild(parentId, key = "hitl:pr:test") {
+function addHitlChild(parentId, key = "hitl:human:test") {
   const child = store.task.create({
     storyId: story.id,
     title: "Review",

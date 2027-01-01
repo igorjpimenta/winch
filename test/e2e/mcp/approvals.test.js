@@ -66,7 +66,7 @@ function okCli(env, args) {
   return r.stdout ? JSON.parse(r.stdout) : null;
 }
 
-function seed({ dir, dbPath, home, tasks = 1, artifactChild = false }) {
+function seed({ dir, dbPath, home, tasks = 1, humanChild = false }) {
   mkdirSync(path.join(home, ".winch"), { recursive: true });
   writeFileSync(path.join(home, ".winch", "profiles.yaml"), PROFILES);
   const store = createStore({ dbPath });
@@ -83,7 +83,7 @@ function seed({ dir, dbPath, home, tasks = 1, artifactChild = false }) {
   }
   const doneTask = store.task.create({ storyId: story.id, title: "Done", status: "done" });
   let hitlChild = null;
-  if (artifactChild) {
+  if (humanChild) {
     const reviewParent = store.task.create({
       storyId: story.id, title: "Review parent", status: "ready",
       assigned: "agent-b", assigneeHarness: "test",
@@ -95,7 +95,7 @@ function seed({ dir, dbPath, home, tasks = 1, artifactChild = false }) {
       assigned: "human",
       assigneeHarness: "human_in_the_loop",
       executionKind: "gate",
-      childKey: "hitl:release:e2e",
+      childKey: "hitl:human:e2e",
     });
     store.dep.addRaw({ fromId: reviewParent.id, toId: hitlChild.id });
   }
@@ -418,7 +418,7 @@ test("disconnect and retry journey: approved offline row stays in_progress until
 });
 
 test("boundaries journey: profile deny and schema precede ask, unparkable targets reject, CLI flags are strict", async (t) => {
-  const f = setup(t, { artifactChild: true });
+  const f = setup(t, { humanChild: true });
   const worker = await openToken(f.env, "worker");
   const limited = await openToken(f.env, "limited");
   const srv = await startServer(t, f);
@@ -466,13 +466,13 @@ test("boundaries journey: profile deny and schema precede ask, unparkable target
   const conflict = runCli(f.env, ["hitl", "resolve", row.taskId, "--approve", "--deny"]);
   assert.equal(conflict.code, 2);
   assert.equal(JSON.parse(conflict.stderr).reason, "flag_conflict");
-  const artifactFlag = runCli(f.env, ["hitl", "resolve", f.hitlChild.id, "--approve"]);
-  assert.equal(artifactFlag.code, 2);
-  assert.equal(JSON.parse(artifactFlag.stderr).reason, "flags_not_allowed");
+  const humanFlag = runCli(f.env, ["hitl", "resolve", f.hitlChild.id, "--approve"]);
+  assert.equal(humanFlag.code, 2);
+  assert.equal(JSON.parse(humanFlag.stderr).reason, "flags_not_allowed");
 
-  const artifactNote = okCli(f.env, ["hitl", "resolve", f.hitlChild.id, "--note", "reviewed"]);
-  assert.equal(artifactNote.ok, true);
-  assert.equal(artifactNote.task.status, "done");
+  const humanNote = okCli(f.env, ["hitl", "resolve", f.hitlChild.id, "--note", "reviewed"]);
+  assert.equal(humanNote.ok, true);
+  assert.equal(humanNote.task.status, "done");
 
   const deniedRow = okCli(f.env, ["hitl", "resolve", row.taskId, "--deny", "--note", "no"]);
   assert.equal(deniedRow.decision, "denied");

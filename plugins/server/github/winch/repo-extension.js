@@ -43,7 +43,7 @@ export const verbs = {
   pr_open: {
     class: "prepare",
     network: true,
-    summary: "open or update the task branch pull request, link it in winch's database and attach the review artifact",
+    summary: "open or update the task branch pull request and link it in winch's database",
     args: {
       type: "object",
       additionalProperties: false,

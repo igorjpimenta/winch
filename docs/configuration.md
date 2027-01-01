@@ -27,8 +27,7 @@ overrides starts with dispatch enabled.
 | DB path | `WINCH_DB` | `~/.winch/store.sqlite` |
 | Scan limits | `WINCH_SCAN_LIMIT` / `WINCH_CANDIDATES` / `WINCH_BLOCKED_LIMIT` | 50 / 5 / 20 |
 | Dep cycle-check cap | `WINCH_DFS_NODES` | 500 nodes |
-| Note caps | `WINCH_NOTE_{PROGRESS,RESULT,REASON,ARTIFACT}_LIMIT` | 2000 / 4000 / 1000 / 500 |
-| Artifacts per done | `WINCH_MAX_ARTIFACTS` | 50 |
+| Note caps | `WINCH_NOTE_{PROGRESS,RESULT,REASON}_LIMIT` | 2000 / 4000 / 1000 |
 
 Capability settings are not tuning knobs and have no env form: they live in
 `config_json` on the capability row, written with `winch capability set`, which

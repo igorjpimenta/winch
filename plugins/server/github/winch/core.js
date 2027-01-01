@@ -17,11 +17,5 @@ try {
 
 export const {
   VERSION,
-  attachArtifact,
-  inferArtifactKind,
-  isHitlChild,
-  openHitlChildren,
-  hitlParents,
-  closeHitlAndFreeParents,
   depsResolved,
 } = core;

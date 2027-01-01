@@ -285,8 +285,8 @@ export const TOOL_DEFS = [
       name: "backlog_get",
       description:
         "Read the backlog at any level with one call: pass an epic item id for the whole tree (stories, acceptance, every task, results, " +
-        "artifacts, counts), a story item id for the story with its tasks and parent epic, or a task item id for the task with its story " +
-        "acceptance, epic, artifacts, dependencies and readiness. Read-only; never claims.",
+        "counts), a story item id for the story with its tasks and parent epic, or a task item id for the task with its story " +
+        "acceptance, epic, dependencies and readiness. Read-only; never claims.",
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -334,22 +334,6 @@ export const TOOL_DEFS = [
           heartbeat: { type: "boolean", description: "Refresh liveness (default true)." },
           progressSummary: { type: "string", description: "One-line progress note for the audit trail." },
           comment: { type: "string", description: "Freeform note appended as an audit event." },
-          addArtifact: {
-            description: "Artifact path/URL produced so far; recorded as an audit event and carried into downstream handoffs. String URI or {uri, kind?, label?}. Kinds in config hitlArtifactKinds (default pr/release/design) spawn the human review child.",
-            anyOf: [
-              { type: "string" },
-              {
-                type: "object",
-                properties: {
-                  uri: { type: "string" },
-                  kind: { type: "string" },
-                  label: { type: "string" },
-                },
-                required: ["uri"],
-              },
-            ],
-          },
-          addArtifactKind: { type: "string", description: "Override artifact kind (e.g. pr). Defaults to inference from the URI." },
         },
       },
     },
@@ -367,7 +351,6 @@ export const TOOL_DEFS = [
           attemptId: { type: "string", description: "Attempt id from recovery or claim; fences a stale session out of a newer attempt." },
           leaseEpoch: { type: "integer", description: "Execution lease epoch from claim or recovery; required for wake-owned attempts." },
           resultSummary: { type: "string", description: "One-paragraph outcome (success or failure)." },
-          artifacts: { type: "array", items: { type: "string" }, description: "Paths/URLs of produced artifacts (diff, doc, PR)." },
         },
       },
     },

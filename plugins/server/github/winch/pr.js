@@ -5,7 +5,6 @@
 
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { attachArtifact } from "./core.js";
 import { HOST, assertUsableState, markTokenInvalidated } from "./tokens.js";
 import { redact } from "./oauth.js";
 import { PLUGIN_VERSION } from "./migrations.js";
@@ -255,13 +254,8 @@ export async function openPullRequest({
   let desiredBase = args.base !== undefined ? args.base.trim() : defaultBase(row);
 
   const applyExisting = async (found) => {
-    const url = found.html_url ?? `https://github.com/${owner}/${repo}/pull/${found.number}`;
-    const parentId = task.story_id ?? task.parent_id ?? task.id;
-    const child = store.item.byChild(parentId, `hitl:pr:${url}`, 0);
-    const artifactAttached = store.artifact.listFor(task.id).some((a) => a.uri === url);
-    const alreadyAttached = Boolean(child) && artifactAttached;
-    if (task.status !== "in_progress" && !alreadyAttached) {
-      throw new Error(`pr_open: ${task.id} is ${task.status}, not in_progress — attach the PR artifact while in_progress`);
+    if (task.status !== "in_progress") {
+      throw new Error(`pr_open: ${task.id} is ${task.status}, not in_progress — open the pull request while in_progress`);
     }
     const patch = {};
     if (args.title !== undefined) patch.title = args.title;
@@ -287,7 +281,7 @@ export async function openPullRequest({
     updated = result.updated;
   } else {
     if (task.status !== "in_progress") {
-      throw new Error(`pr_open: ${task.id} is ${task.status}, not in_progress — attach the PR artifact while in_progress`);
+      throw new Error(`pr_open: ${task.id} is ${task.status}, not in_progress — open the pull request while in_progress`);
     }
     const body = typeof args.body === "string" ? renderBody(args.body) : "";
     if (body.trim() === "") {
@@ -331,12 +325,6 @@ export async function openPullRequest({
   record.base = pr.base?.ref ?? desiredBase;
   if (typeof pr.title === "string") record.title = pr.title;
   upsertPullRequestRow(store, record);
-  attachArtifact(store, {
-    itemId: task.id,
-    kind: "pr",
-    uri: record.url,
-    label: `PR #${record.number}`,
-  });
   return {
     itemId: task.id,
     host: HOST,
